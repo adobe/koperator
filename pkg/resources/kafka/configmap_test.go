@@ -1110,7 +1110,10 @@ process.roles=broker,controller
 							},
 						},
 					},
-					ReadOnlyConfig: "migration.broker.controllerQuorumConfigEnabled=true\nmigration.broker.kRaftMode=true",
+					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=true
+migration.broker.nodeIdEnabled=true
+migration.broker.processRoleEnabled=true
+migration.broker.zkConnectEnabled=false`,
 				},
 				{
 					Id: 50,
@@ -1142,7 +1145,10 @@ process.roles=broker,controller
 							},
 						},
 					},
-					ReadOnlyConfig: "migration.broker.controllerQuorumConfigEnabled=false\nmigration.broker.kRaftMode=false",
+					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=false
+migration.broker.nodeIdEnabled=false
+migration.broker.processRoleEnabled=false
+migration.broker.zkConnectEnabled=true`,
 				},
 				{
 					Id: 200,
@@ -1154,7 +1160,10 @@ process.roles=broker,controller
 							},
 						},
 					},
-					ReadOnlyConfig: "migration.broker.controllerQuorumConfigEnabled=true\nmigration.broker.kRaftMode=false",
+					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=true
+migration.broker.nodeIdEnabled=false
+migration.broker.processRoleEnabled=false
+migration.broker.zkConnectEnabled=true`,
 				},
 				{
 					Id: 300,
@@ -1166,7 +1175,10 @@ process.roles=broker,controller
 							},
 						},
 					},
-					ReadOnlyConfig: "migration.broker.controllerQuorumConfigEnabled=false\nmigration.broker.kRaftMode=true",
+					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=false
+migration.broker.nodeIdEnabled=true
+migration.broker.processRoleEnabled=true
+migration.broker.zkConnectEnabled=false`,
 				},
 			},
 			listenersConfig: v1beta1.ListenersConfig{
@@ -1383,7 +1395,10 @@ process.roles=controller
 						Roles:          []string{"broker"},
 						StorageConfigs: []v1beta1.StorageConfig{{MountPath: "/test-kafka-logs"}},
 					},
-					ReadOnlyConfig: "kraft.dynamicControllerQuorum.enabled=true\nmigration.broker.kRaftMode=false",
+					ReadOnlyConfig: `kraft.dynamicControllerQuorum.enabled=true
+migration.broker.nodeIdEnabled=false
+migration.broker.processRoleEnabled=false
+migration.broker.zkConnectEnabled=true`,
 				},
 				{
 					Id: 50,
@@ -1497,6 +1512,90 @@ process.roles=controller
 				require.Equal(t, test.expectedBrokerConfigs[i], generatedConfig)
 			}
 		})
+	}
+}
+
+func TestGenerateBrokerConfigKRaftMigrationFlags(t *testing.T) {
+	t.Parallel()
+
+	mockClient := mocks.NewMockClient(gomock.NewController(t))
+	mockClient.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+	states := []string{"default", "true", "false"}
+	for _, nodeID := range states {
+		for _, processRoles := range states {
+			for _, zkConnect := range states {
+				t.Run(strings.Join([]string{"nodeID", nodeID, "processRoles", processRoles, "zkConnect", zkConnect}, "_"), func(t *testing.T) {
+					flags := map[string]string{
+						kafkautils.MigrationBrokerNodeIdEnabled:      nodeID,
+						kafkautils.MigrationBrokerProcessRoleEnabled: processRoles,
+						kafkautils.MigrationBrokerZkConnectEnabled:   zkConnect,
+					}
+					readOnlyConfig := properties.NewProperties()
+					for key, value := range flags {
+						if value != "default" {
+							require.NoError(t, readOnlyConfig.Set(key, value))
+						}
+					}
+					broker := v1beta1.Broker{
+						Id:             7,
+						ReadOnlyConfig: readOnlyConfig.String(),
+						BrokerConfig:   &v1beta1.BrokerConfig{Roles: []string{"broker"}},
+					}
+					r := Reconciler{
+						Reconciler: resources.Reconciler{
+							Client: mockClient,
+							KafkaCluster: &v1beta1.KafkaCluster{
+								ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+								Spec: v1beta1.KafkaClusterSpec{
+									KRaftMode:   true,
+									Brokers:     []v1beta1.Broker{broker},
+									ZKAddresses: []string{"example.zk:2181"},
+									ZKPath:      "/kafka",
+									ListenersConfig: v1beta1.ListenersConfig{
+										InternalListeners: []v1beta1.InternalListenerConfig{
+											{
+												CommonListenerSpec: v1beta1.CommonListenerSpec{
+													Name:                            "internal",
+													ContainerPort:                   9092,
+													Type:                            v1beta1.SecurityProtocolPlaintext,
+													UsedForInnerBrokerCommunication: true,
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					}
+
+					generated := r.generateBrokerConfig(broker, broker.BrokerConfig, nil, nil, nil, nil, nil, nil, "", nil, logr.Discard())
+					config, err := properties.NewFromString(generated)
+					require.NoError(t, err)
+
+					for _, expected := range []struct {
+						key     string
+						value   string
+						present bool
+					}{
+						{kafkautils.KafkaConfigNodeID, "7", nodeID != "false"},
+						{kafkautils.KafkaConfigBrokerID, "7", nodeID == "false"},
+						{kafkautils.KafkaConfigProcessRoles, "broker", processRoles != "false"},
+						{kafkautils.KafkaConfigZooKeeperConnect, "example.zk:2181/kafka", zkConnect == "true"},
+					} {
+						property, found := config.Get(expected.key)
+						require.Equal(t, expected.present, found, expected.key)
+						if expected.present {
+							require.Equal(t, expected.value, property.Value(), expected.key)
+						}
+					}
+					for key := range flags {
+						_, found := config.Get(key)
+						require.False(t, found, "operator-only flag %s must not reach Kafka", key)
+					}
+				})
+			}
+		}
 	}
 }
 

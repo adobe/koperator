@@ -253,7 +253,7 @@ func configureBrokerKRaftMode(bConfig *v1beta1.BrokerConfig, brokerID int32, kaf
 
 func shouldSetZkConnect(brokerReadOnlyConfig *properties.Properties) bool {
 	migrationBrokerZkConnectEnabled, found := brokerReadOnlyConfig.Get(kafkautils.MigrationBrokerZkConnectEnabled)
-	return found || migrationBrokerZkConnectEnabled.Value() == configValueTrue
+	return found && migrationBrokerZkConnectEnabled.Value() == configValueTrue
 }
 
 func shouldSetProcessRoles(brokerReadOnlyConfig *properties.Properties) bool {
@@ -641,7 +641,9 @@ func (r Reconciler) generateBrokerConfig(broker v1beta1.Broker, brokerConfig *v1
 
 	// Remove the migration broker configuration since its only used as flags to derive other configs
 	finalBrokerConfig.Delete(kafkautils.MigrationBrokerControllerQuorumConfigEnabled)
-	finalBrokerConfig.Delete(kafkautils.MigrationBrokerKRaftMode)
+	finalBrokerConfig.Delete(kafkautils.MigrationBrokerProcessRoleEnabled)
+	finalBrokerConfig.Delete(kafkautils.MigrationBrokerNodeIdEnabled)
+	finalBrokerConfig.Delete(kafkautils.MigrationBrokerZkConnectEnabled)
 	finalBrokerConfig.Delete(kafkautils.DynamicKRaftControllerQuorum)
 
 	finalBrokerConfig.Sort()
