@@ -161,23 +161,27 @@ func configureBrokerKRaftMode(bConfig *v1beta1.BrokerConfig, brokerID int32, kaf
 	brokerReadOnlyConfig *properties.Properties) {
 	controllerListenerName := generateControlPlaneListener(kafkaCluster.Spec.ListenersConfig.InternalListeners)
 
-	// when kRaft is enabled for the cluster, brokers can still be configured to use zookeeper for metadata.
-	// this is to support the zk to kRaft migration where both zookeeper and kRaft controllers are running in parallel.
-	if shouldUseKRaftModeForBroker(brokerReadOnlyConfig) {
+	// Migration flags independently control node.id, process.roles, and zookeeper.connect
+	// to support ZooKeeper-to-KRaft migration and rollback. node.id and process.roles
+	// are enabled by default; disabling node.id restores broker.id.
+	// Keep zookeeper.connect explicitly enabled until migration is finalized.
+	if shouldSetNodeId(brokerReadOnlyConfig) {
 		if err := config.Set(kafkautils.KafkaConfigNodeID, brokerID); err != nil {
 			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigNodeID))
 		}
-
-		if err := config.Set(kafkautils.KafkaConfigProcessRoles, bConfig.Roles); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigProcessRoles))
-		}
-	} else { // use zk mode for broker.
-		// when in zk mode, "broker.id" and "zookeeper.connect" are configured so it will communicate with zookeeper
-		// control.plane.listener.name will not be set in zk mode.  There for it will default to the interbroker listener.
+	} else {
 		if err := config.Set(kafkautils.KafkaConfigBrokerID, brokerID); err != nil {
 			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigBrokerID))
 		}
+	}
 
+	if shouldSetProcessRoles(brokerReadOnlyConfig) {
+		if err := config.Set(kafkautils.KafkaConfigProcessRoles, bConfig.Roles); err != nil {
+			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigProcessRoles))
+		}
+	}
+
+	if shouldSetZkConnect(brokerReadOnlyConfig) {
 		if err := config.Set(kafkautils.KafkaConfigZooKeeperConnect, zookeeperutils.PrepareConnectionAddress(
 			kafkaCluster.Spec.ZKAddresses, kafkaCluster.Spec.GetZkPath())); err != nil {
 			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigZooKeeperConnect))
@@ -247,11 +251,19 @@ func configureBrokerKRaftMode(bConfig *v1beta1.BrokerConfig, brokerID int32, kaf
 	}
 }
 
-// Returns true by default (not in migration configured) OR when MigrationBrokerKRaftMode is set and 'true'.
-// this is to support the zk to kRaft migration
-func shouldUseKRaftModeForBroker(brokerReadOnlyConfig *properties.Properties) bool {
-	migrationBrokerKRaftMode, found := brokerReadOnlyConfig.Get(kafkautils.MigrationBrokerKRaftMode)
-	return !found || migrationBrokerKRaftMode.Value() == configValueTrue
+func shouldSetZkConnect(brokerReadOnlyConfig *properties.Properties) bool {
+	migrationBrokerZkConnectEnabled, found := brokerReadOnlyConfig.Get(kafkautils.MigrationBrokerZkConnectEnabled)
+	return found || migrationBrokerZkConnectEnabled.Value() == configValueTrue
+}
+
+func shouldSetProcessRoles(brokerReadOnlyConfig *properties.Properties) bool {
+	migrationBrokerProcessRole, found := brokerReadOnlyConfig.Get(kafkautils.MigrationBrokerProcessRoleEnabled)
+	return !found || migrationBrokerProcessRole.Value() == configValueTrue
+}
+
+func shouldSetNodeId(brokerReadOnlyConfig *properties.Properties) bool {
+	migrationBrokerNodeId, found := brokerReadOnlyConfig.Get(kafkautils.MigrationBrokerNodeIdEnabled)
+	return !found || migrationBrokerNodeId.Value() == configValueTrue
 }
 
 // Returns true by default (not in migration) OR when MigrationBrokerControllerQuorumConfigEnabled is set and 'true'.

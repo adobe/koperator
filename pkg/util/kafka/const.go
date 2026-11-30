@@ -56,7 +56,9 @@ const (
 // used for zk to kraft migration
 const (
 	MigrationBrokerControllerQuorumConfigEnabled = "migration.broker.controllerQuorumConfigEnabled"
-	MigrationBrokerKRaftMode                     = "migration.broker.kRaftMode"
+	MigrationBrokerProcessRoleEnabled            = "migration.broker.processRoleEnabled"
+	MigrationBrokerNodeIdEnabled                 = "migration.broker.nodeIdEnabled"
+	MigrationBrokerZkConnectEnabled              = "migration.broker.zkConnectEnabled"
 )
 
 // DynamicKRaftControllerQuorum is an operator-only readOnlyConfig flag that opts a broker into a dynamic KRaft controller quorum
