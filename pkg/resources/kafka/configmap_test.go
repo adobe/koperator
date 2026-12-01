@@ -1112,7 +1112,7 @@ process.roles=broker,controller
 					},
 					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=true
 migration.broker.nodeIdEnabled=true
-migration.broker.processRoleEnabled=true
+migration.broker.processRolesEnabled=true
 migration.broker.zkConnectEnabled=false`,
 				},
 				{
@@ -1147,7 +1147,7 @@ migration.broker.zkConnectEnabled=false`,
 					},
 					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=false
 migration.broker.nodeIdEnabled=false
-migration.broker.processRoleEnabled=false
+migration.broker.processRolesEnabled=false
 migration.broker.zkConnectEnabled=true`,
 				},
 				{
@@ -1162,7 +1162,7 @@ migration.broker.zkConnectEnabled=true`,
 					},
 					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=true
 migration.broker.nodeIdEnabled=false
-migration.broker.processRoleEnabled=false
+migration.broker.processRolesEnabled=false
 migration.broker.zkConnectEnabled=true`,
 				},
 				{
@@ -1177,7 +1177,7 @@ migration.broker.zkConnectEnabled=true`,
 					},
 					ReadOnlyConfig: `migration.broker.controllerQuorumConfigEnabled=false
 migration.broker.nodeIdEnabled=true
-migration.broker.processRoleEnabled=true
+migration.broker.processRolesEnabled=true
 migration.broker.zkConnectEnabled=false`,
 				},
 			},
@@ -1397,7 +1397,7 @@ process.roles=controller
 					},
 					ReadOnlyConfig: `kraft.dynamicControllerQuorum.enabled=true
 migration.broker.nodeIdEnabled=false
-migration.broker.processRoleEnabled=false
+migration.broker.processRolesEnabled=false
 migration.broker.zkConnectEnabled=true`,
 				},
 				{
