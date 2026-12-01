@@ -56,7 +56,7 @@ const (
 // used for zk to kraft migration
 const (
 	MigrationBrokerControllerQuorumConfigEnabled = "migration.broker.controllerQuorumConfigEnabled"
-	MigrationBrokerProcessRoleEnabled            = "migration.broker.processRoleEnabled"
+	MigrationBrokerProcessRolesEnabled           = "migration.broker.processRolesEnabled"
 	MigrationBrokerNodeIdEnabled                 = "migration.broker.nodeIdEnabled"
 	MigrationBrokerZkConnectEnabled              = "migration.broker.zkConnectEnabled"
 )

@@ -1527,9 +1527,9 @@ func TestGenerateBrokerConfigKRaftMigrationFlags(t *testing.T) {
 			for _, zkConnect := range states {
 				t.Run(strings.Join([]string{"nodeID", nodeID, "processRoles", processRoles, "zkConnect", zkConnect}, "_"), func(t *testing.T) {
 					flags := map[string]string{
-						kafkautils.MigrationBrokerNodeIdEnabled:      nodeID,
-						kafkautils.MigrationBrokerProcessRoleEnabled: processRoles,
-						kafkautils.MigrationBrokerZkConnectEnabled:   zkConnect,
+						kafkautils.MigrationBrokerNodeIdEnabled:       nodeID,
+						kafkautils.MigrationBrokerProcessRolesEnabled: processRoles,
+						kafkautils.MigrationBrokerZkConnectEnabled:    zkConnect,
 					}
 					readOnlyConfig := properties.NewProperties()
 					for key, value := range flags {
