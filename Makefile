@@ -208,6 +208,7 @@ test-e2e:
 		-v \
 		-timeout 45m \
 		-tags e2e \
+		-run '^TestKoperator$$' \
 		--ginkgo.show-node-events \
 		--ginkgo.trace \
 		--ginkgo.v

@@ -13,4 +13,14 @@ The integration suites cover controller behavior, Cluster Registry watches, Cont
 
 The `e2e` build tag enables the live end-to-end suite. Unit tests in that module use no build tag. To run just those unit tests, use `go -C tests/e2e test ./...`.
 
+To run one scenario, set `E2E_SCENARIO`. For example, run `make test-e2e E2E_SCENARIO=batched-broker-removal`. Each run includes setup and teardown for the selected scenario. Leave `E2E_SCENARIO` empty to run the full suite.
+
+| Scenario | What it checks |
+| --- | --- |
+| `plaintext` | Internal Kafka messaging and metrics |
+| `tls` | Internal Kafka messaging with TLS and metrics |
+| `disk-removal` | Multi-disk removal and disk removal during a configuration change |
+| `batched-broker-removal` | One completed operation for two brokers, recovery of the remaining brokers, and deletion of the removed brokers' volume claims |
+| `kraft` | Internal messaging, metrics, and broker scaling in a KRaft cluster |
+
 CI runs the unit tests once. It runs the integration and end-to-end suites on both Kubernetes versions in [`config/kubernetes-versions.env`](../config/kubernetes-versions.env). Local integration tests use the maximum version by default. Set `ENVTEST_K8S_VERSION` to test a different version.
