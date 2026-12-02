@@ -92,14 +92,14 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-26.04
-    needs: [test-unit, test]
+    needs: [test-unit, test-integration]
     if: ${{ always() }}
 
     steps:
       - name: Require successful unit and integration tests
         env:
           UNIT_RESULT: ${{ needs.test-unit.result }}
-          INTEGRATION_RESULT: ${{ needs.test.result }}
+          INTEGRATION_RESULT: ${{ needs.test-integration.result }}
         run: test "$UNIT_RESULT" = success && test "$INTEGRATION_RESULT" = success
 
       - name: Checkout code
@@ -190,7 +190,7 @@ jobs:
       - name: Run unit tests
         run: make test-unit
 
-  test:
+  test-integration:
     name: Test (Kubernetes ${{ matrix.kubernetes-version }})
     runs-on: ubuntu-26.04
     needs: kubernetes-versions
