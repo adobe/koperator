@@ -18,8 +18,6 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	clusterregv1alpha1 "github.com/cisco-open/cluster-registry-controller/api/v1alpha1"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -59,80 +57,23 @@ var _ = Describe("KafkaClusterController", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	AfterEach(func() {
-		kafkaClusterReconciler.Reset()
-	})
+	DescribeTable("KafkaCluster event routing", func(owned bool) {
+		check := checkWatchChanges(kafkaClusterReconciler, kafkaCluster, owned)
 
-	Describe("Controller should ignore events for KafkaCluster CRs", func() {
-		It("with OwnershipAnnotation is set", func() {
-			By("creating the KafkaCluster CR")
-			expectedNumOfReconciles := 0
-			kafkaCluster.Annotations[clusterregv1alpha1.OwnershipAnnotation] = "id"
-			err := k8sClient.Create(ctx, kafkaCluster)
-			Expect(err).ToNot(HaveOccurred())
-			Eventually(func() int {
-				reconciles := kafkaClusterReconciler.NumOfRequests()
-				log.Info("check reconciles on create", "reconciles", reconciles)
-				return reconciles
-			}, 10).Should(BeNumerically("==", expectedNumOfReconciles))
+		By("creating the KafkaCluster")
+		check(func() error { return k8sClient.Create(ctx, kafkaCluster) })
 
-			By("updating the KafkaCluster CR")
-			kafkaCluster.Spec.Brokers = append(kafkaCluster.Spec.Brokers,
-				v1beta1.Broker{Id: 3, BrokerConfigGroup: defaultBrokerConfigGroup})
-			err = k8sClient.Update(ctx, kafkaCluster)
-			Expect(err).ToNot(HaveOccurred())
-			Eventually(func() int {
-				reconciles := kafkaClusterReconciler.NumOfRequests()
-				log.Info("check reconciles on update", "reconciles", reconciles)
-				return reconciles
-			}, 10).Should(BeNumerically("==", expectedNumOfReconciles))
+		By("updating the KafkaCluster spec")
+		kafkaCluster.Spec.Brokers = append(kafkaCluster.Spec.Brokers,
+			v1beta1.Broker{Id: 3, BrokerConfigGroup: defaultBrokerConfigGroup})
+		check(func() error { return k8sClient.Update(ctx, kafkaCluster) })
 
-			By("deleting the KafkaCluster CR")
-			err = k8sClient.Delete(ctx, kafkaCluster)
-			Expect(err).ToNot(HaveOccurred())
-			Eventually(func() int {
-				reconciles := kafkaClusterReconciler.NumOfRequests()
-				log.Info("check reconciles on delete", "reconciles", reconciles)
-				return reconciles
-			}, 10).Should(BeNumerically("==", expectedNumOfReconciles))
-		})
-	})
-
-	Describe("Controller should not ignore events for KafkaCluster CRs", func() {
-		It("with OwnershipAnnotation not set", func() {
-			By("creating the KafkaCluster CR")
-			expectedNumOfReconciles := 1
-			err := k8sClient.Create(ctx, kafkaCluster)
-			Expect(err).ToNot(HaveOccurred())
-			Eventually(func() int {
-				reconciles := kafkaClusterReconciler.NumOfRequests()
-				log.Info("check reconciles on create", "reconciles", reconciles)
-				return reconciles
-			}, 10).Should(BeNumerically("==", expectedNumOfReconciles))
-
-			By("updating the KafkaCluster CR")
-			expectedNumOfReconciles += 1
-			kafkaCluster.Spec.Brokers = append(kafkaCluster.Spec.Brokers,
-				v1beta1.Broker{Id: 3, BrokerConfigGroup: defaultBrokerConfigGroup})
-			err = k8sClient.Update(ctx, kafkaCluster)
-			Expect(err).ToNot(HaveOccurred())
-			Eventually(func() int {
-				reconciles := kafkaClusterReconciler.NumOfRequests()
-				log.Info("check reconciles on update", "reconciles", reconciles)
-				return reconciles
-			}, 10).Should(BeNumerically("==", expectedNumOfReconciles))
-
-			By("deleting the KafkaCluster CR")
-			expectedNumOfReconciles += 1
-			err = k8sClient.Delete(ctx, kafkaCluster)
-			Expect(err).ToNot(HaveOccurred())
-			Eventually(func() int {
-				reconciles := kafkaClusterReconciler.NumOfRequests()
-				log.Info("check reconciles on delete", "reconciles", reconciles)
-				return reconciles
-			}, 10).Should(BeNumerically("==", expectedNumOfReconciles))
-		})
-	})
+		By("deleting the KafkaCluster")
+		check(func() error { return k8sClient.Delete(ctx, kafkaCluster) })
+	},
+		Entry("with OwnershipAnnotation is set", true),
+		Entry("with OwnershipAnnotation not set", false),
+	)
 
 	Context("Reconcile - Basic Object Lifecycle", func() {
 		It("should successfully create a KafkaCluster CR", func() {

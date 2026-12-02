@@ -158,11 +158,13 @@ install-kustomize: ## Install kustomize.
 	fi
 
 # Run tests
-test: generate fmt vet bin/setup-envtest
+.PHONY: test test-unit test-integration
+test: generate fmt vet bin/setup-envtest ## Run all unit and integration tests.
 	cd api && go test ./...
 	KUBEBUILDER_ASSETS=$$($(BIN_DIR)/setup-envtest --print path --bin-dir $(BIN_DIR) use $(ENVTEST_K8S_VERSION)) \
 	go test ./... \
 		-coverprofile cover.out \
+		-coverpkg=./... \
 		-v \
 		-failfast \
 		-test.v \
@@ -178,6 +180,27 @@ test: generate fmt vet bin/setup-envtest
 	@echo "Running tests in third_party/github.com/banzaicloud/go-cruise-control..."
 	cd third_party/github.com/banzaicloud/go-cruise-control && \
 	go test -v -parallel 2 -failfast ./... -cover -covermode=count -coverprofile cover.out -test.v -test.paniconexit0
+	go -C tests/e2e test -tags= ./...
+
+test-unit: ## Run unit tests across all modules without a Kubernetes control plane.
+	go -C api test ./...
+	integration=$$(go list ./tests/integration/...) && \
+	packages=$$(go list ./... | grep -Fxv "$$integration") && \
+	go test -timeout 1h $$packages
+	go -C properties test ./pkg/... ./internal/...
+	cd third_party/github.com/banzaicloud/operator-tools && \
+	integration=$$(go list ./pkg/reconciler) && \
+	packages=$$(go list ./... | grep -Fxv "$$integration") && \
+	go test $$packages
+	go -C third_party/github.com/banzaicloud/k8s-objectmatcher test ./...
+	go -C third_party/github.com/banzaicloud/go-cruise-control test ./...
+	go -C tests/e2e test -tags= ./...
+
+test-integration: bin/setup-envtest ## Run the integration suites with envtest.
+	KUBEBUILDER_ASSETS=$$("$(BIN_DIR)/setup-envtest" --print path --bin-dir "$(BIN_DIR)" use "$(ENVTEST_K8S_VERSION)") && \
+	export KUBEBUILDER_ASSETS && \
+	go test -v -failfast -timeout 1h ./tests/integration/... && \
+	go -C third_party/github.com/banzaicloud/operator-tools test -v -failfast ./pkg/reconciler
 
 # Run e2e tests. Set IMG_E2E to use a custom operator image; otherwise the chart default is used.
 test-e2e:
@@ -386,7 +409,7 @@ $(BIN_DIR)/addlicense-$(ADDLICENSE_VERSION): ## Download versioned addlicense.
 	@GOBIN=$(BIN_DIR) go install github.com/google/addlicense@v$(ADDLICENSE_VERSION)
 	@mv $(BIN_DIR)/addlicense $(BIN_DIR)/addlicense-$(ADDLICENSE_VERSION)
 
-ADDLICENSE_SOURCE_DIRS := api controllers internal pkg properties scripts tests/e2e
+ADDLICENSE_SOURCE_DIRS := api controllers internal pkg properties scripts tests/e2e tests/integration
 ADDLICENSE_OPTS_IGNORE := -ignore '**/*.yml' -ignore '**/*.yaml' -ignore '**/*.xml'
 
 .PHONY: license-header-check
@@ -432,10 +455,10 @@ $(BIN_DIR)/mockgen-$(MOCKGEN_VERSION): ## Download versioned mockgen.
 .PHONY: mock-generate
 mock-generate: bin/mockgen ## Generate mocks for specified interfaces.
 	$(BIN_DIR)/mockgen \
-		-copyright_file $(BOILERPLATE_DIR)/header.generated.txt \
-		-package mocks \
+		-copyright_file hack/boilerplate/header.generated.txt \
+		-package scalemocks \
 		-source pkg/scale/types.go \
-		-destination controllers/tests/mocks/scale.go
+		-destination internal/testutil/scalemocks/scale.go
 	$(BIN_DIR)/mockgen \
 	    -copyright_file $(BOILERPLATE_DIR)/header.generated.txt \
 	    -package mocks \

@@ -92,14 +92,15 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-26.04
-    needs: test
+    needs: [test-unit, test]
     if: ${{ always() }}
 
     steps:
-      - name: Require successful Kubernetes test matrix
+      - name: Require successful unit and integration tests
         env:
-          TEST_RESULT: ${{ needs.test.result }}
-        run: test "$TEST_RESULT" = success
+          UNIT_RESULT: ${{ needs.test-unit.result }}
+          INTEGRATION_RESULT: ${{ needs.test.result }}
+        run: test "$UNIT_RESULT" = success && test "$INTEGRATION_RESULT" = success
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -170,6 +171,25 @@ jobs:
           path: .licensei.cache
           key: ci-license-v1-${{ hashFiles('**/go.sum') }}
 
+  test-unit:
+    name: Unit tests
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Prepare and check Go source
+        run: make generate fmt vet
+
+      - name: Run unit tests
+        run: make test-unit
+
   test:
     name: Test (Kubernetes ${{ matrix.kubernetes-version }})
     runs-on: ubuntu-26.04
@@ -188,5 +208,5 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run tests
-        run: make test ENVTEST_K8S_VERSION=${{ matrix.kubernetes-version }}
+      - name: Run integration tests
+        run: make test-integration ENVTEST_K8S_VERSION=${{ matrix.kubernetes-version }}
