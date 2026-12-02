@@ -41,7 +41,7 @@ func (v AlertValidators) ValidateAlert() error {
 	}
 
 	if len(violations) > 0 {
-		return emperror.NewWithDetails("alert validation failed %v", violations)
+		return emperror.NewWithDetails("alert validation failed", "violations", violations)
 	}
 
 	return nil
