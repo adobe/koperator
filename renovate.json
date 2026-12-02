@@ -206,8 +206,9 @@
         "ghcr.io/adobe/koperator/kafka"
       ],
       "matchCurrentValue": "/^\\d+\\.\\d+-\\d+\\.\\d+\\.\\d+(-jdk\\d+\\.\\d+\\.\\d+)?$/",
+      "allowedVersions": "/^\\d+\\.\\d+-3\\.\\d+\\.\\d+-jdk25\\.\\d+\\.\\d+$/",
       "versioning": "regex:^(?<compatibility>\\d+\\.\\d+)-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-jdk(?<build>\\d+)\\.\\d+\\.(?<revision>\\d+))?$",
-      "description": "Tag format is <scala_version>-<kafka_version>[-jdk<jdk_version>], e.g. 2.13-3.9.2-jdk21.0.11 or 2.13-4.2.2. Pinning the scala prefix as compatibility and parsing the Kafka release as major.minor.patch permits real Kafka version comparisons. The optional JDK suffix maps its major version to build and update to revision. The Kafka 4.2.2 candidate uses Oracle Java 25; keep published Java 21 defaults until replacement images are published and validated."
+      "description": "Tag format is <scala_version>-<kafka_version>[-jdk<jdk_version>]. Preserve the Scala compatibility prefix and compare Kafka major/minor/patch followed by JDK major/update. Only propose Kafka 3.x images on Java 25 LTS, independently of the Kafka 4.x migration. Existing Java 21 pins remain usable until a Java 25 image is published."
     },
     {
       "groupName": "kafka docker images (major)",
