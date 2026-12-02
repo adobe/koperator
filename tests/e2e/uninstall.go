@@ -244,6 +244,8 @@ func requireRemoveContourCRDs(kubectlOptions k8s.KubectlOptions) {
 
 // requireRemoveNamespace deletes the indicated namespace object
 func requireRemoveNamespace(kubectlOptions k8s.KubectlOptions, namespace string) {
+	// Namespaces are cluster-scoped, so kubectl does not need a namespace flag.
+	kubectlOptions.Namespace = ""
 	ginkgo.It(fmt.Sprintf("Removing namespace %s", namespace), func() {
 		err := deleteK8sResourceNoErrNotFound(kubectlOptions, defaultDeletionTimeout, "namespace", namespace, "--wait")
 		gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
