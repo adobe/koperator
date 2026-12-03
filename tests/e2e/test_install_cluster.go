@@ -36,7 +36,7 @@ func testInstallZookeeperCluster() bool {
 	})
 }
 
-func testInstallKafkaCluster(kafkaClusterManifestPath string) bool { //nolint:unparam // Note: respecting Ginkgo testing interface by returning bool.
+func testInstallKafkaCluster(kafkaClusterManifestPath, readOnlyConfig string) bool { //nolint:unparam // Note: respecting Ginkgo testing interface by returning bool.
 	return ginkgo.When("Installing Kafka cluster", func() {
 		var kubectlOptions k8s.KubectlOptions
 		var err error
@@ -47,6 +47,6 @@ func testInstallKafkaCluster(kafkaClusterManifestPath string) bool { //nolint:un
 		})
 
 		kubectlOptions.Namespace = koperatorLocalHelmDescriptor.Namespace
-		requireCreatingKafkaCluster(kubectlOptions, kafkaClusterManifestPath)
+		requireCreatingKafkaCluster(kubectlOptions, kafkaClusterManifestPath, readOnlyConfig)
 	})
 }

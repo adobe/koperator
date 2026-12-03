@@ -18,27 +18,38 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/gruntwork-io/terratest/modules/k8s"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
+	"sigs.k8s.io/yaml"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
 // requireCreatingKafkaCluster creates a KafkaCluster and
 // checks the success of that operation.
-func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath string) {
+func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath, readOnlyConfig string) {
 	ginkgo.It("Deploying a KafkaCluster", func() {
 		ginkgo.By("Checking existing KafkaClusters")
-		found := isExistingK8SResource(kubectlOptions, kafkaKind, kafkaClusterName)
-		if found {
+		switch {
+		case isExistingK8SResource(kubectlOptions, kafkaKind, kafkaClusterName):
 			ginkgo.By(fmt.Sprintf("KafkaCluster %s already exists\n", kafkaClusterName))
-		} else {
+		case readOnlyConfig == "":
 			ginkgo.By("Deploying a KafkaCluster")
 			applyK8sResourceManifest(kubectlOptions, manifestPath)
+		default:
+			raw, err := os.ReadFile(manifestPath)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			var cluster v1beta1.KafkaCluster
+			gomega.Expect(yaml.Unmarshal(raw, &cluster)).To(gomega.Succeed())
+			cluster.Spec.ReadOnlyConfig += "\n" + readOnlyConfig
+			manifest, err := yaml.Marshal(cluster)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(applyK8sResourceManifestFromString(kubectlOptions, string(manifest))).To(gomega.Succeed())
 		}
 
 		ginkgo.By("Verifying the KafkaCluster state")
