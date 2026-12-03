@@ -29,9 +29,10 @@ import (
 )
 
 type e2eScenario struct {
-	name     string
-	manifest string
-	register func()
+	name           string
+	manifest       string
+	readOnlyConfig string
+	register       func()
 }
 
 var zookeeperScenarios = []e2eScenario{
@@ -70,10 +71,13 @@ var kraftScenarios = []e2eScenario{
 	{
 		name:     "kraft",
 		manifest: "../../config/samples/kraft/simplekafkacluster_kraft.yaml",
+		// Enable ACL administration on the plaintext test cluster.
+		readOnlyConfig: "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer\nsuper.users=User:ANONYMOUS\n",
 		register: func() {
 			testProduceConsumeInternal()
 			testJmxExporter()
 			testKRaftBrokerScaling()
+			testKafkaAdmin()
 		},
 	},
 }
@@ -119,7 +123,7 @@ func selectScenarios(scenarios []e2eScenario, name string) []e2eScenario {
 func registerScenarios(scenarios []e2eScenario) {
 	for _, scenario := range scenarios {
 		ginkgo.When(scenario.name, func() {
-			testInstallKafkaCluster(scenario.manifest)
+			testInstallKafkaCluster(scenario.manifest, scenario.readOnlyConfig)
 			scenario.register()
 			testUninstallKafkaCluster()
 		})
