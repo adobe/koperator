@@ -1,10 +1,8 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
 ARG scala_version=2.13
-# Renovate is pinned to the 3.x line (see the apache/kafka packageRule in renovate.json).
-# Kafka 4.x removes ZooKeeper support entirely (KRaft-only) and needs an operator-side
-# migration; when this repo is ready for that, drop the allowedVersions constraint too.
-ARG KAFKA_VERSION=3.9.2 # renovate: datasource=github-tags depName=apache/kafka
+#Kafka 4 is kRaft only
+ARG KAFKA_VERSION=4.2.2 # renovate: datasource=github-tags depName=apache/kafka
 ARG java_version=25
 ARG java_download_version=${java_version}
 ARG java_download_base_url=https://download.oracle.com/java
@@ -24,9 +22,12 @@ WORKDIR /var/tmp
 
 # Download, verify, extract and clean up Kafka in single layer
 RUN apk add --no-cache gnupg wget && \
-    wget -q $kafka_distro_base_url/$KAFKA_VERSION/$kafka_distro && \
-    wget -q $kafka_distro_base_url/$KAFKA_VERSION/$kafka_distro_asc && \
-    wget -q $kafka_distro_base_url/KEYS && \
+    wget --timeout=30 --tries=3 --progress=dot:mega \
+        "$kafka_distro_base_url/$KAFKA_VERSION/$kafka_distro" && \
+    wget --timeout=30 --tries=3 --progress=dot:mega \
+        "$kafka_distro_base_url/$KAFKA_VERSION/$kafka_distro_asc" && \
+    wget --timeout=30 --tries=3 --progress=dot:mega \
+        "$kafka_distro_base_url/KEYS" && \
     gpg --import KEYS && \
     gpg --verify $kafka_distro_asc $kafka_distro && \
     tar -xzf $kafka_distro && \
@@ -157,7 +158,9 @@ RUN apt-get update && \
     mkdir -p ${KAFKA_HOME}/libs/extensions
 
 COPY --from=kafka_dist /var/tmp/kafka_$scala_version-$KAFKA_VERSION ${KAFKA_HOME}
-COPY opt/kafka/config/log4j.properties ${KAFKA_HOME}/config/log4j.properties
+COPY opt/kafka/config/log4j2.properties ${KAFKA_HOME}/config/log4j2.properties
+
+ENV KAFKA_LOG4J_OPTS="-Dlog4j2.configurationFile=/opt/kafka/config/log4j2.properties"
 
 # Optimize Kafka installation: remove unnecessary files and set permissions
 RUN chmod a+x ${KAFKA_HOME}/bin/*.sh && \
@@ -169,7 +172,7 @@ RUN chmod a+x ${KAFKA_HOME}/bin/*.sh && \
 LABEL org.opencontainers.image.title="Apache Kafka"
 LABEL org.opencontainers.image.description="Apache Kafka with Oracle JDK ${java_version}"
 LABEL org.opencontainers.image.vendor="Adobe"
-LABEL org.opencontainers.image.licenses="Apache-2.0"
+LABEL org.opencontainers.image.licenses="Apache-2.0 AND LicenseRef-Oracle-NFTC"
 LABEL org.opencontainers.image.source="https://github.com/adobe/koperator"
 LABEL org.opencontainers.image.documentation="https://github.com/adobe/koperator/blob/main/docker/kafka/README.md"
 LABEL org.opencontainers.image.version="${VERSION}"

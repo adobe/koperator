@@ -1,9 +1,10 @@
 ARG JMX_EXPORTER_VERSION=1.7.0 # renovate: datasource=github-releases depName=prometheus/jmx_exporter
-
-FROM maven:3-amazoncorretto-25@sha256:d96c6ff2e7a3258e6f0c447340d2284a3404917bb8c5f01c8660cc4066bd382c AS build
+ARG BUILDPLATFORM
+# The Java agent JAR is architecture-independent; compile and test without QEMU.
+FROM --platform=$BUILDPLATFORM maven:3-amazoncorretto-25@sha256:d96c6ff2e7a3258e6f0c447340d2284a3404917bb8c5f01c8660cc4066bd382c AS build
 ARG JMX_EXPORTER_VERSION
 
-# Install tools to download and extract the release tarball
+# The Java 25 builder does not include tar or gzip.
 RUN yum install -y wget tar gzip && yum clean all
 
 # Download and extract the JMX exporter release
