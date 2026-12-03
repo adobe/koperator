@@ -141,9 +141,8 @@ func expectEnvoyConfigMap(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 func expectEnvoyConfigMapZK(svcTemplate string, configMap corev1.ConfigMap) {
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -276,6 +275,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -511,17 +521,65 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "1"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
-//nolint:lll // pinned envoy.yaml render with long access-log format
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyConfigMapKRaft(svcTemplate string, configMap corev1.ConfigMap) {
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -626,6 +684,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -816,6 +885,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
@@ -939,7 +1057,7 @@ func expectEnvoy(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, eListe
 	}
 }
 
-//nolint:lll // pinned envoy.yaml render with long access-log format
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz1(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az1-%s", kafkaCluster.Name)
@@ -1011,9 +1129,8 @@ func expectEnvoyWithConfigAz1(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -1090,6 +1207,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -1237,6 +1365,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
@@ -1303,9 +1480,8 @@ func expectEnvoyWithConfigAz1Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -1387,6 +1563,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -1581,6 +1768,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
@@ -1666,9 +1902,8 @@ func expectEnvoyWithConfigAz2(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -1773,6 +2008,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -1965,11 +2211,60 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "1"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
-//nolint:lll // pinned envoy.yaml render with long access-log format
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2KRaft(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)
@@ -2041,9 +2336,8 @@ func expectEnvoyWithConfigAz2KRaft(ctx context.Context, kafkaCluster *v1beta1.Ka
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -2120,6 +2414,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -2267,6 +2572,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
@@ -2333,9 +2687,8 @@ func expectEnvoyWithConfigAz2Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
 layeredRuntime:
   layers:
   - adminLayer: {}
@@ -2445,6 +2798,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -2683,6 +3047,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "1"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }

@@ -17,6 +17,7 @@ package envoy
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -845,5 +846,76 @@ name: unmatched_sni
 
 	if string(got) != want {
 		t.Errorf("rendered catch-all chain does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// TestAdminRuntimeModifyRegex checks the admin gate lets through exactly the
+// sampling-knob calls from the runbook, and nothing that could set another
+// runtime key. Go's regexp and Envoy's safe_regex are both RE2.
+func TestAdminRuntimeModifyRegex(t *testing.T) {
+	t.Parallel()
+
+	gate := regexp.MustCompile(adminRuntimeModifyRegex)
+
+	for _, path := range []string{
+		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=10000",
+		"/runtime_modify?" + AccessLogRuntimeKeyUnmatched + "=1",
+		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=10000&" + AccessLogRuntimeKeyUnmatched + "=10000",
+		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=&" + AccessLogRuntimeKeyUnmatched + "=",
+	} {
+		if !gate.MatchString(path) {
+			t.Errorf("the admin gate blocks %q, which the runbook relies on", path)
+		}
+	}
+
+	for _, path := range []string{
+		"/runtime_modify",
+		"/runtime_modify?some.random.key=1",
+		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=1&envoy.reloadable_features.x=false",
+		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=1x",
+		"/runtime_modify?%61ccess_log.broker_sni_sample_rate=1",
+		"/runtime_modify/../quitquitquit?" + AccessLogRuntimeKeyBroker + "=1",
+		"/quitquitquit",
+	} {
+		if gate.MatchString(path) {
+			t.Errorf("the admin gate lets %q through", path)
+		}
+	}
+}
+
+// TestGenerateEnvoyConfigAdminGate checks the admin API is only reachable
+// through the gate: the admin itself is on the pipe, the gate owns the admin
+// port, and the gate's cluster points at the pipe.
+func TestGenerateEnvoyConfigAdminGate(t *testing.T) {
+	t.Parallel()
+
+	for _, tlsEnabled := range []bool{true, false} {
+		config := parseRendered(t, renderEnvoyConfig(t, tlsEnabled))
+
+		admin, _ := config["admin"].(map[string]any)
+		adminAddress, _ := admin["address"].(map[string]any)
+		if pipe, _ := adminAddress["pipe"].(map[string]any); pipe["path"] != adminPipePath {
+			t.Errorf("tls=%v: the admin listens on %v, want pipe %q: a TCP admin would bypass the gate", tlsEnabled, adminAddress, adminPipePath)
+		}
+
+		var gates int
+		for _, listener := range allListeners(config) {
+			if listener["name"] != adminGateName {
+				continue
+			}
+			gates++
+			address, _ := listener["address"].(map[string]any)
+			socketAddress, _ := address["socketAddress"].(map[string]any)
+			if socketAddress["portValue"] != float64((&v1beta1.EnvoyConfig{}).GetEnvoyAdminPort()) {
+				t.Errorf("tls=%v: the admin gate listens on %v, want the admin port", tlsEnabled, socketAddress["portValue"])
+			}
+		}
+		if gates != 1 {
+			t.Errorf("tls=%v: expected one admin gate listener, got %d", tlsEnabled, gates)
+		}
+
+		if !slices.Contains(clusterNames(config), adminClusterName) {
+			t.Errorf("tls=%v: no %q cluster, so the admin gate would route nowhere", tlsEnabled, adminClusterName)
+		}
 	}
 }
