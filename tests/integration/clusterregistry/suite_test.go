@@ -36,7 +36,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -70,7 +69,6 @@ var (
 	ctx       context.Context
 	k8sClient client.Client
 	testEnv   *envtest.Environment
-	log       logr.Logger
 
 	kafkaClusterReconciler      *TestReconciler
 	kafkaTopicReconciler        *TestReconciler
@@ -87,7 +85,6 @@ var _ = BeforeSuite(func() {
 
 	ctx = context.Background()
 	logf.SetLogger(zap.New(zap.UseDevMode(true), zap.WriteTo(GinkgoWriter)))
-	log = logf.Log
 
 	By("bootstrapping test environment")
 	stopTimeout, _ := time.ParseDuration("120s")

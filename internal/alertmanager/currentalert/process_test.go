@@ -44,6 +44,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
+func newAlertTestScheme(t testing.TB) *runtime.Scheme {
+	t.Helper()
+	s := runtime.NewScheme()
+	require.NoError(t, scheme.AddToScheme(s))
+	require.NoError(t, v1beta1.AddToScheme(s))
+	return s
+}
+
 func TestDownScaleWithoutBrokerID(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -215,7 +223,7 @@ func assertDownScaleBrokers(t *testing.T, kubeClient client.Client, want []int32
 }
 
 func Test_resizePvc(t *testing.T) {
-	testClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
 
 	// Setup test kafka cluster and pvc
 	setupEnvironment(t, testClient)
@@ -431,7 +439,7 @@ func Test_resizePvc(t *testing.T) {
 }
 
 func Test_addPvc(t *testing.T) {
-	testClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
 
 	// Setup test kafka cluster and pvc
 	setupEnvironment(t, testClient)
@@ -622,7 +630,7 @@ func Test_addPvc(t *testing.T) {
 }
 
 func Test_upScale(t *testing.T) {
-	testClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
 
 	testCases := []struct {
 		testName        string
@@ -776,7 +784,7 @@ func Test_upScale(t *testing.T) {
 }
 
 func Test_downScale(t *testing.T) {
-	testClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
+	testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
 	ctx, cancelFunc := context.WithCancel(context.Background())
 	defer cancelFunc()
 

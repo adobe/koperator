@@ -36,7 +36,7 @@ import (
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	controllerMocks "github.com/banzaicloud/koperator/controllers/tests/mocks"
+	controllerMocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/resources"
 	"github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"

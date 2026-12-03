@@ -59,7 +59,7 @@ import (
 	banzaicloudv1alpha1 "github.com/banzaicloud/koperator/api/v1alpha1"
 	banzaicloudv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/controllers"
-	controllerMocks "github.com/banzaicloud/koperator/controllers/tests/mocks"
+	controllerMocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 	"github.com/banzaicloud/koperator/pkg/jmxextractor"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	// +kubebuilder:scaffold:imports
@@ -89,9 +89,9 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	testEnv = &envtest.Environment{
 		ErrorIfCRDPathMissing: true,
 		CRDDirectoryPaths: []string{
-			filepath.Join("..", "..", "config", "base", "crds"),
-			filepath.Join("..", "..", "config", "test", "crd", "cert-manager"),
-			filepath.Join("..", "..", "config", "test", "crd", "projectcontour"),
+			filepath.Join("..", "..", "..", "config", "base", "crds"),
+			filepath.Join("..", "..", "..", "config", "test", "crd", "cert-manager"),
+			filepath.Join("..", "..", "..", "config", "test", "crd", "projectcontour"),
 		},
 		ControlPlaneStartTimeout: timeout,
 		ControlPlaneStopTimeout:  timeout,
