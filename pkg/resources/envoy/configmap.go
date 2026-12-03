@@ -269,6 +269,158 @@ func newBlackholeCluster() *envoycluster.Cluster {
 	}
 }
 
+// The admin API is served on a Unix socket in the abstract namespace (no file
+// to create, private to the pod's network namespace) and reached through the
+// admin gate: an HTTP listener on the configured admin port that proxies GETs,
+// allows POST /runtime_modify only for the access-log sampling keys, and answers every
+// other request with 403. Envoy itself cannot restrict which runtime keys
+// /runtime_modify sets, nor block its other mutating endpoints
+// (/quitquitquit, /drain_listeners, /healthcheck/fail, /logging, ...).
+const (
+	adminPipePath    = "@koperator-envoy-admin"
+	adminClusterName = "envoy-admin"
+	adminGateName    = "admin_gate"
+)
+
+// adminRuntimeModifyRegex matches the full :path (query string included) of a
+// POST /runtime_modify that sets only the access-log sampling keys, one or both;
+// an empty value resets a key. Anything else, including URL-encoded key names,
+// does not match. It is written out by hand rather than built from the key
+// constants, because Envoy rejects regexes over an RE2 program size of 100;
+// TestAdminRuntimeModifyRegex keeps the two in sync.
+const adminRuntimeModifyRegex = `^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$`
+
+func adminPipeAddress() *envoycore.Address {
+	return &envoycore.Address{
+		Address: &envoycore.Address_Pipe{Pipe: &envoycore.Pipe{Path: adminPipePath}},
+	}
+}
+
+func exactHeaderMatcher(name, value string) *envoyroute.HeaderMatcher {
+	return &envoyroute.HeaderMatcher{
+		Name: name,
+		HeaderMatchSpecifier: &envoyroute.HeaderMatcher_StringMatch{
+			StringMatch: &envoytypesmatcher.StringMatcher{
+				MatchPattern: &envoytypesmatcher.StringMatcher_Exact{Exact: value},
+			},
+		},
+	}
+}
+
+// newAdminGateListener builds the admin gate listener on adminPort.
+func newAdminGateListener(adminPort int32) (*envoylistener.Listener, error) {
+	toAdmin := &envoyroute.Route_Route{
+		Route: &envoyroute.RouteAction{
+			ClusterSpecifier: &envoyroute.RouteAction_Cluster{Cluster: adminClusterName},
+		},
+	}
+	allPaths := &envoyroute.RouteMatch_Prefix{Prefix: "/"}
+
+	pbRouter, err := anypb.New(&envoyhttprouter.Router{})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy admin gate router config")
+	}
+
+	pbHcm, err := anypb.New(&envoyhcm.HttpConnectionManager{
+		StatPrefix: adminGateName,
+		RouteSpecifier: &envoyhcm.HttpConnectionManager_RouteConfig{
+			RouteConfig: &envoyroute.RouteConfiguration{
+				Name: adminGateName,
+				VirtualHosts: []*envoyroute.VirtualHost{{
+					Name:    "admin",
+					Domains: []string{"*"},
+					Routes: []*envoyroute.Route{
+						{
+							// Envoy answers GET on a mutating endpoint with 405.
+							Match: &envoyroute.RouteMatch{
+								PathSpecifier: allPaths,
+								Headers:       []*envoyroute.HeaderMatcher{exactHeaderMatcher(":method", "GET")},
+							},
+							Action: toAdmin,
+						},
+						{
+							Match: &envoyroute.RouteMatch{
+								PathSpecifier: allPaths,
+								Headers: []*envoyroute.HeaderMatcher{
+									exactHeaderMatcher(":method", "POST"),
+									{
+										Name: ":path",
+										HeaderMatchSpecifier: &envoyroute.HeaderMatcher_StringMatch{
+											StringMatch: &envoytypesmatcher.StringMatcher{
+												MatchPattern: &envoytypesmatcher.StringMatcher_SafeRegex{
+													SafeRegex: &envoytypesmatcher.RegexMatcher{Regex: adminRuntimeModifyRegex},
+												},
+											},
+										},
+									},
+								},
+							},
+							Action: toAdmin,
+						},
+						{
+							Match: &envoyroute.RouteMatch{PathSpecifier: allPaths},
+							Action: &envoyroute.Route_DirectResponse{
+								DirectResponse: &envoyroute.DirectResponseAction{
+									Status: 403,
+									Body: &envoycore.DataSource{
+										Specifier: &envoycore.DataSource_InlineString{
+											InlineString: "forbidden by the koperator admin gate\n",
+										},
+									},
+								},
+							},
+						},
+					},
+				}},
+			},
+		},
+		HttpFilters: []*envoyhcm.HttpFilter{{
+			Name:       wellknown.Router,
+			ConfigType: &envoyhcm.HttpFilter_TypedConfig{TypedConfig: pbRouter},
+		}},
+	})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy admin gate config")
+	}
+
+	return &envoylistener.Listener{
+		Name: adminGateName,
+		Address: &envoycore.Address{
+			Address: &envoycore.Address_SocketAddress{
+				SocketAddress: &envoycore.SocketAddress{
+					Address:       bindAddressAny,
+					PortSpecifier: &envoycore.SocketAddress_PortValue{PortValue: uint32(adminPort)},
+				},
+			},
+		},
+		FilterChains: []*envoylistener.FilterChain{{
+			Filters: []*envoylistener.Filter{{
+				Name:       wellknown.HTTPConnectionManager,
+				ConfigType: &envoylistener.Filter_TypedConfig{TypedConfig: pbHcm},
+			}},
+		}},
+	}, nil
+}
+
+// newAdminCluster builds the cluster the admin gate proxies to.
+func newAdminCluster() *envoycluster.Cluster {
+	return &envoycluster.Cluster{
+		Name:                 adminClusterName,
+		ClusterDiscoveryType: &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STATIC},
+		ConnectTimeout:       durationpb.New(time.Second),
+		LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
+			ClusterName: adminClusterName,
+			Endpoints: []*envoyendpoint.LocalityLbEndpoints{{
+				LbEndpoints: []*envoyendpoint.LbEndpoint{{
+					HostIdentifier: &envoyendpoint.LbEndpoint_Endpoint{
+						Endpoint: &envoyendpoint.Endpoint{Address: adminPipeAddress()},
+					},
+				}},
+			}},
+		},
+	}
+}
+
 func (r *Reconciler) configMap(log logr.Logger, extListener v1beta1.ExternalListenerConfig,
 	ingressConfig v1beta1.IngressConfig, ingressConfigName, defaultIngressConfigName string) runtime.Object {
 	eListenerLabelName := util.ConstructEListenerLabelName(ingressConfigName, extListener.Name)
@@ -517,18 +669,7 @@ func GenerateEnvoyFilterChain(tcpProxy *envoytcpproxy.TcpProxy, log logr.Logger)
 // GenerateEnvoyConfig generate envoy configuration file
 func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalListenerConfig, ingressConfig v1beta1.IngressConfig,
 	ingressConfigName, defaultIngressConfigName string, log logr.Logger) string {
-	adminConfig := envoybootstrap.Admin{
-		Address: &envoycore.Address{
-			Address: &envoycore.Address_SocketAddress{
-				SocketAddress: &envoycore.SocketAddress{
-					Address: bindAddressAny,
-					PortSpecifier: &envoycore.SocketAddress_PortValue{
-						PortValue: uint32(ingressConfig.EnvoyConfig.GetEnvoyAdminPort()),
-					},
-				},
-			},
-		},
-	}
+	adminConfig := envoybootstrap.Admin{Address: adminPipeAddress()}
 
 	var listeners []*envoylistener.Listener
 	var clusters []*envoycluster.Cluster
@@ -747,6 +888,13 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 	}
 	listeners = append(listeners, healthCheckListener)
 
+	adminGateListener, err := newAdminGateListener(ingressConfig.EnvoyConfig.GetEnvoyAdminPort())
+	if err != nil {
+		log.Error(err, "Unable to generate envoy admin gate listener")
+		return ""
+	}
+	listeners = append(listeners, adminGateListener)
+
 	// Appended before the anycast cluster to keep the rendered order stable.
 	// Envoy itself does not care about cluster order.
 	if elistener.TLSEnabled() {
@@ -825,6 +973,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 			}},
 		},
 	})
+
+	clusters = append(clusters, newAdminCluster())
 
 	config := envoybootstrap.Bootstrap_StaticResources{
 		Listeners: listeners,
