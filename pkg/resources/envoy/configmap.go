@@ -87,7 +87,7 @@ const accessLogSampleDenominator = envoytypes.FractionalPercent_TEN_THOUSAND
 // format verbs. Envoy does not append a newline, hence the trailing \n.
 const (
 	accessLogFormatPrefix = "[%START_TIME%] chain="
-	accessLogFormatSuffix = " src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%" +
+	accessLogFormatSuffix = " type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%" +
 		" local=%DOWNSTREAM_LOCAL_ADDRESS%" +
 		" sni=\"%REQUESTED_SERVER_NAME%\" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT%" +
 		" duration=%DURATION% flags=%RESPONSE_FLAGS%" +
@@ -95,6 +95,11 @@ const (
 		" upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT%" +
 		" upstream_failure=\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\n"
 )
+
+// accessLogFlushInterval is how often a still-open connection writes an
+// intermediate line (type=TcpPeriodic). Kafka connections live for hours, and
+// without it they would be logged only at close (type=TcpConnectionEnd).
+const accessLogFlushInterval = 60 * time.Second
 
 // accessLogRuntimeLayerName is shown by the /runtime admin endpoint.
 const accessLogRuntimeLayerName = "admin"
@@ -175,12 +180,22 @@ const anycastFilterChainName = "anycast"
 // attachAccessLogSampler adds the sampled access log to tcpProxy. It must run
 // before tcpProxy is marshalled into a filter chain, and the caller must set
 // FilterChain.Name to chainName.
+//
+// Besides the line at close, a line is written once the upstream connects
+// (type=TcpUpstreamConnected) and every accessLogFlushInterval while the
+// connection stays open, so long-lived connections show up while sampling is
+// on. The sampler decides each line independently: below 100%, a connection
+// may be logged at connect but not at close.
 func attachAccessLogSampler(tcpProxy *envoytcpproxy.TcpProxy, chainName, runtimeKey string) error {
 	accessLog, err := newRuntimeSampledAccessLog(chainName, runtimeKey)
 	if err != nil {
 		return err
 	}
 	tcpProxy.AccessLog = []*envoyaccesslog.AccessLog{accessLog}
+	tcpProxy.AccessLogOptions = &envoytcpproxy.TcpProxy_TcpAccessLogOptions{
+		AccessLogFlushInterval:    durationpb.New(accessLogFlushInterval),
+		FlushAccessLogOnConnected: true,
+	}
 
 	return nil
 }

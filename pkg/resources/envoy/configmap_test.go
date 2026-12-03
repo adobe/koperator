@@ -146,7 +146,7 @@ typedConfig:
   logFormat:
     textFormatSource:
       inlineString: |
-        [%START_TIME%] chain=broker_101 src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+        [%START_TIME%] chain=broker_101 type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
   path: /dev/stdout
 `
 
@@ -483,6 +483,12 @@ func TestGenerateEnvoyConfigChainSamplers(t *testing.T) {
 				if !strings.Contains(logFormat, "chain="+name+" ") {
 					t.Errorf("chain %q does not log its own name, making its lines untraceable: %q", name, logFormat)
 				}
+
+				// Without these, a long-lived connection is only logged at close.
+				options, _ := chainNetworkFilterConfig(chain)["accessLogOptions"].(map[string]any)
+				if options["flushAccessLogOnConnected"] != true || options["accessLogFlushInterval"] != "60s" {
+					t.Errorf("chain %q does not flush its access log on connect and every 60s: %v", name, options)
+				}
 			}
 
 			if len(got) != len(want) {
@@ -812,8 +818,11 @@ func TestNewCatchallFilterChainRendersAsValidated(t *testing.T) {
         logFormat:
           textFormatSource:
             inlineString: |
-              [%START_TIME%] chain=unmatched_sni src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+              [%START_TIME%] chain=unmatched_sni type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
         path: /dev/stdout
+    accessLogOptions:
+      accessLogFlushInterval: 60s
+      flushAccessLogOnConnected: true
     cluster: unmatched-sni-blackhole
     statPrefix: unmatched_sni
 name: unmatched_sni
