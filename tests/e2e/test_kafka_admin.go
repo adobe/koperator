@@ -161,7 +161,9 @@ type kafkaAdminBroker struct {
 func (b kafkaAdminBroker) run(ctx context.Context, command string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	// The tools inherit the broker's JVM options, including its bound JMX ports.
 	return k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), ctx, &b.options, append([]string{
-		"exec", b.pod, "-c", "kafka", "--", "/opt/kafka/bin/kafka-" + command + ".sh", "--bootstrap-server", "localhost:29092",
+		"exec", b.pod, "-c", "kafka", "--", "env", "KAFKA_OPTS=", "KAFKA_JVM_PERFORMANCE_OPTS=",
+		"/opt/kafka/bin/kafka-" + command + ".sh", "--bootstrap-server", "localhost:29092",
 	}, args...)...)
 }
