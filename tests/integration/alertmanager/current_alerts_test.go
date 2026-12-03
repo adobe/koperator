@@ -13,28 +13,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package currentalert
+package alertmanager
 
 import (
 	"context"
-	stdlog "log"
-	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/internal/alertmanager/currentalert"
 
-	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"github.com/prometheus/common/model"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -42,57 +39,10 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
-var c client.Client
-var cfg *rest.Config
-
 const (
 	firingAlertStatus   = "firing"
 	resolvedAlertStatus = "resolved"
 )
-
-func TestMain(m *testing.M) {
-	t := &envtest.Environment{
-		CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "config", "base", "crds")},
-	}
-	if err := v1beta1.AddToScheme(scheme.Scheme); err != nil {
-		stdlog.Fatal(err)
-	}
-
-	var err error
-	if cfg, err = t.Start(); err != nil {
-		stdlog.Fatal(err)
-	}
-
-	code := m.Run()
-
-	// Stop the test environment with a timeout to prevent hanging
-	stopDone := make(chan error, 1)
-	go func() {
-		stopDone <- t.Stop()
-	}()
-
-	select {
-	case err := <-stopDone:
-		if err != nil {
-			stdlog.Printf("Warning: failed to stop test environment: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		stdlog.Printf("Warning: test environment stop timed out after 10 seconds")
-	}
-
-	os.Exit(code)
-}
-
-// StartTestManager adds recFn
-func StartTestManager(ctx context.Context, mgr manager.Manager, g *gomega.GomegaWithT) *sync.WaitGroup {
-	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		g.Expect(mgr.Start(ctx)).NotTo(gomega.HaveOccurred())
-		wg.Done()
-	}()
-	return wg
-}
 
 // nolint:unparam
 func ensureCreated(t *testing.T, object runtime.Object, mgr manager.Manager) func() {
@@ -123,27 +73,35 @@ func updateStatus(t *testing.T, object *v1beta1.KafkaCluster, mgr manager.Manage
 
 func TestGetCurrentAlerts(t *testing.T) {
 	g := gomega.NewGomegaWithT(t)
-	gomega.RegisterFailHandler(ginkgo.Fail)
-	defer ginkgo.GinkgoRecover()
+	testEnv := &envtest.Environment{
+		CRDDirectoryPaths:       []string{filepath.Join("..", "..", "..", "config", "base", "crds")},
+		ControlPlaneStopTimeout: 10 * time.Second,
+	}
+	cfg, err := testEnv.Start()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, testEnv.Stop()) })
 
 	log := logf.Log.WithName("alertmanager")
+	testScheme := runtime.NewScheme()
+	require.NoError(t, scheme.AddToScheme(testScheme))
+	require.NoError(t, v1beta1.AddToScheme(testScheme))
 
 	mgr, err := manager.New(cfg, manager.Options{
-		Scheme: scheme.Scheme,
+		Scheme: testScheme,
 		Metrics: metricsserver.Options{
 			BindAddress: "0", // Disable metrics server to avoid port conflicts
 		},
 	})
 	g.Expect(err).NotTo(gomega.HaveOccurred())
-	c = mgr.GetClient()
-	ctx, cancelFunc := context.WithCancel(context.Background())
+	c := mgr.GetClient()
+	ctx, cancel := context.WithCancel(context.Background())
+	mgrDone := make(chan error, 1)
+	go func() { mgrDone <- mgr.Start(ctx) }()
 
-	mgrStopped := StartTestManager(ctx, mgr, g)
-
-	defer func() {
-		cancelFunc()
-		mgrStopped.Wait()
-	}()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-mgrDone)
+	})
 
 	kafkaNamespace := &corev1.Namespace{
 		ObjectMeta: v1.ObjectMeta{
@@ -188,7 +146,7 @@ func TestGetCurrentAlerts(t *testing.T) {
 	// We have to update the status of the KafkaCluster CR separately since create drops changes to status field
 	updateStatus(t, kafkaCluster, mgr)
 
-	alerts1 := GetCurrentAlerts()
+	alerts1 := currentalert.GetCurrentAlerts()
 	if alerts1 == nil {
 		t.Error("expected pointer to Singleton after calling GetCurrentAlerts(), not nil")
 	}
@@ -196,7 +154,7 @@ func TestGetCurrentAlerts(t *testing.T) {
 
 	singleAlerts := alerts1
 
-	testAlert1 := AlertState{
+	testAlert1 := currentalert.AlertState{
 		FingerPrint: model.Fingerprint(1111),
 		Status:      model.AlertStatus(firingAlertStatus),
 		Labels: model.LabelSet{
@@ -210,7 +168,7 @@ func TestGetCurrentAlerts(t *testing.T) {
 		},
 	}
 
-	testAlert2 := AlertState{
+	testAlert2 := currentalert.AlertState{
 		FingerPrint: model.Fingerprint(2222),
 		Status:      model.AlertStatus(resolvedAlertStatus),
 		Labels: model.LabelSet{
@@ -254,7 +212,7 @@ func TestGetCurrentAlerts(t *testing.T) {
 		gomega.Equal(testRollingUpgradeErrorCount),
 		"rolling upgrade error count should match expected error count")
 
-	alerts2 := GetCurrentAlerts()
+	alerts2 := currentalert.GetCurrentAlerts()
 	if alerts2 != singleAlerts {
 		t.Error("Expected same instance in alerts2 but it got a different instance")
 	}
@@ -269,7 +227,7 @@ func TestGetCurrentAlerts(t *testing.T) {
 		t.Error("Listing alerts failed a2")
 	}
 
-	alerts3 := GetCurrentAlerts()
+	alerts3 := currentalert.GetCurrentAlerts()
 	if alerts3.AlertGC(testAlert2) != nil {
 		t.Error("Unable to delete alert a2")
 	}

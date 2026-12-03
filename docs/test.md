@@ -1,1 +1,26 @@
-The documentation of the Koperator project is available at the [Banzai Cloud Documentation Page](https://banzaicloud.com/docs/supertubes/kafka-operator/test/).
+# Testing Koperator
+
+Run the Make commands from the repository root.
+
+| Command | Tests |
+| --- | --- |
+| `make test-unit` | Go tests that do not need a Kubernetes control plane. They live beside the code they test. The command includes `api`, `properties`, the unit tests in `tests/e2e`, and the unit tests in the local `operator-tools`, `k8s-objectmatcher`, and `go-cruise-control` modules. |
+| `make test-integration` | The suites under [`tests/integration`](../tests/integration) and `operator-tools/pkg/reconciler`. They use `envtest` to start a local Kubernetes API server and etcd, its data store. |
+| `make test-e2e` | The live end-to-end suite under [`tests/e2e`](../tests/e2e). It uses the Kubernetes context in `KUBECONFIG`, or in `~/.kube/config` if that variable is unset. Use a disposable cluster such as Kind. |
+| `make test` | All unit and integration tests, with the existing coverage reports. `make check` also runs the linters. |
+
+The integration suites cover controller behavior, Cluster Registry watches, Contour startup, and alert status writes. The local `operator-tools/pkg/reconciler` suite also needs `envtest`, so it runs with integration tests.
+
+The `e2e` build tag enables the live end-to-end suite. Unit tests in that module use no build tag. To run just those unit tests, use `go -C tests/e2e test ./...`.
+
+To run one scenario, set `E2E_SCENARIO`. For example, run `make test-e2e E2E_SCENARIO=batched-broker-removal`. Each run includes setup and teardown for the selected scenario. Leave `E2E_SCENARIO` empty to run the full suite.
+
+| Scenario | What it checks |
+| --- | --- |
+| `plaintext` | Internal Kafka messaging and metrics |
+| `tls` | Internal Kafka messaging with TLS and metrics |
+| `disk-removal` | Multi-disk removal and disk removal during a configuration change |
+| `batched-broker-removal` | One completed operation for two brokers, recovery of the remaining brokers, and deletion of the removed brokers' volume claims |
+| `kraft` | Internal messaging, metrics, broker scaling, and Kafka admin operations in a KRaft cluster |
+
+CI runs the unit tests once. It runs the integration and end-to-end suites on both Kubernetes versions in [`config/kubernetes-versions.env`](../config/kubernetes-versions.env). Local integration tests use the maximum version by default. Set `ENVTEST_K8S_VERSION` to test a different version.

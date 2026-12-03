@@ -19,6 +19,7 @@ package e2e
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/gruntwork-io/terratest/modules/k8s"
@@ -27,9 +28,106 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+type e2eScenario struct {
+	name           string
+	manifest       string
+	readOnlyConfig string
+	register       func()
+}
+
+var zookeeperScenarios = []e2eScenario{
+	{
+		name:     "plaintext",
+		manifest: "../../config/samples/simplekafkacluster.yaml",
+		register: func() {
+			testProduceConsumeInternal()
+			testJmxExporter()
+		},
+	},
+	{
+		name:     "tls",
+		manifest: "../../config/samples/simplekafkacluster_ssl.yaml",
+		register: func() {
+			testProduceConsumeInternalSSL(defaultTLSSecretName)
+			testJmxExporter()
+		},
+	},
+	{
+		name:     "disk-removal",
+		manifest: "../../config/samples/simplekafkacluster_4disk.yaml",
+		register: func() {
+			testMultiDiskRemoval()
+			testConfigChangeWithDiskRemoval()
+		},
+	},
+	{
+		name:     "batched-broker-removal",
+		manifest: "../../config/samples/simplekafkacluster_5broker.yaml",
+		register: func() { testBatchedBrokerRemoval() },
+	},
+}
+
+var kraftScenarios = []e2eScenario{
+	{
+		name:     "kraft",
+		manifest: "../../config/samples/kraft/simplekafkacluster_kraft.yaml",
+		// Enable ACL administration on the plaintext test cluster.
+		readOnlyConfig: "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer\nsuper.users=User:ANONYMOUS\n",
+		register: func() {
+			testProduceConsumeInternal()
+			testJmxExporter()
+			testKRaftBrokerScaling()
+			testKafkaAdmin()
+		},
+	},
+}
+
 func TestKoperator(t *testing.T) {
+	name := os.Getenv("E2E_SCENARIO")
+	zookeeper := selectScenarios(zookeeperScenarios, name)
+	kraft := selectScenarios(kraftScenarios, name)
+	if len(zookeeper)+len(kraft) == 0 {
+		t.Fatalf("unknown E2E_SCENARIO %q; see docs/test.md for the scenario names or leave it empty for the full suite", name)
+	}
+
+	ginkgo.When("Testing e2e test altogether", ginkgo.Ordered, func() {
+		snapshot := &clusterSnapshot{}
+		snapshotCluster(snapshot)
+		testInstall()
+		if len(zookeeper) > 0 {
+			testInstallZookeeperCluster()
+			registerScenarios(zookeeper)
+			testUninstallZookeeperCluster()
+		}
+		registerScenarios(kraft)
+		testUninstall()
+		snapshotClusterAndCompare(snapshot)
+	})
+
 	gomega.RegisterFailHandler(ginkgo.Fail) // Note: Ginkgo - Gomega connector.
 	ginkgo.RunSpecs(t, "Koperator end to end test suite")
+}
+
+func selectScenarios(scenarios []e2eScenario, name string) []e2eScenario {
+	if name == "" {
+		return scenarios
+	}
+	for i := range scenarios {
+		if scenarios[i].name == name {
+			return scenarios[i : i+1]
+		}
+	}
+	return nil
+}
+
+func registerScenarios(scenarios []e2eScenario) {
+	for _, scenario := range scenarios {
+		ginkgo.When(scenario.name, func() {
+			testInstallKafkaCluster(scenario.manifest, scenario.readOnlyConfig)
+			scenario.register()
+			testUninstallKafkaCluster()
+		})
+	}
 }
 
 // totalSpecsToRun and completedSpecCount back the "[k/N]" progress line printed after each spec below.
@@ -67,35 +165,4 @@ var _ = ginkgo.BeforeSuite(func() {
 
 		gomega.Expect(len(pods)).To(gomega.Not(gomega.BeZero()))
 	})
-})
-
-var _ = ginkgo.When("Testing e2e test altogether", ginkgo.Ordered, func() {
-	var snapshottedInfo = &clusterSnapshot{}
-	snapshotCluster(snapshottedInfo)
-	testInstall()
-	testInstallZookeeperCluster()
-	testInstallKafkaCluster("../../config/samples/simplekafkacluster.yaml")
-	testProduceConsumeInternal()
-	testJmxExporter()
-	testUninstallKafkaCluster()
-	testInstallKafkaCluster("../../config/samples/simplekafkacluster_ssl.yaml")
-	testProduceConsumeInternalSSL(defaultTLSSecretName)
-	testJmxExporter()
-	testUninstallKafkaCluster()
-	testInstallKafkaCluster("../../config/samples/simplekafkacluster_4disk.yaml")
-	testMultiDiskRemoval()
-	testConfigChangeWithDiskRemoval()
-	testUninstallKafkaCluster()
-	testInstallKafkaCluster("../../config/samples/simplekafkacluster_5broker.yaml")
-	testBatchedBrokerRemoval()
-	testUninstallKafkaCluster()
-	testUninstallZookeeperCluster()
-	// kraft tests
-	testInstallKafkaCluster("../../config/samples/kraft/simplekafkacluster_kraft.yaml")
-	testProduceConsumeInternal()
-	testJmxExporter()
-	testKRaftBrokerScaling()
-	testUninstallKafkaCluster()
-	testUninstall()
-	snapshotClusterAndCompare(snapshottedInfo)
 })

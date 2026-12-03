@@ -53,7 +53,7 @@ Uses multiple Go modules with local replacements:
 │   │   ├── istioingress/         # Istio ingress
 │   │   ├── contouringress/       # Contour ingress
 │   │   └── templates/            # Common metadata templates
-│   ├── kafkaclient/              # Kafka client (uses Sarama)
+│   ├── kafkaclient/              # Kafka client (uses franz-go)
 │   ├── scale/                    # Scaling logic
 │   ├── webhooks/                 # Admission webhooks
 │   ├── k8sutil/                  # Kubernetes utilities
@@ -128,8 +128,8 @@ make run                 # Run operator locally (outside cluster)
    
    ```bash
    # Unit tests: *_test.go alongside source
-   # Controller tests: controllers/tests/
-   vi controllers/tests/kafkacluster_controller_test.go
+   # Controller integration tests: tests/integration/controllers/
+   vi tests/integration/controllers/kafkacluster_controller_test.go
    ```
 
 6. **Validate**
@@ -223,6 +223,9 @@ Owner references set:
 Framework: Standard Go testing + testify assertions
 
 ```bash
+# Run unit tests across first-party and local dependency modules
+make test-unit
+
 # Run all local non-e2e tests across modules. This is the default test command agents should use.
 make test
 
@@ -236,19 +239,19 @@ go test ./pkg/resources/kafka/...
 go test -v ./controllers/...
 ```
 
-**envtest**: Provides a fake Kubernetes API for controller testing without a real cluster.
+### Integration Tests
 
-### Controller Tests
-
-Location: `controllers/tests/`
-Framework: Ginkgo v2 + Gomega
+Location: `tests/integration/`. These suites use `envtest` to start a local Kubernetes API server and etcd without running workloads.
 
 ```bash
-# Run all controller tests
-go test -v ./controllers/tests/...
+# Run first-party integration tests and the local operator-tools reconciler tests
+make test-integration
+
+# Run all first-party integration tests with envtest binaries available
+go test -v ./tests/integration/...
 
 # Run specific test suite
-go test -v ./controllers/tests/ -ginkgo.focus="KafkaCluster"
+go test -v ./tests/integration/controllers -ginkgo.focus="KafkaCluster"
 ```
 
 **Important patterns**:
@@ -265,6 +268,8 @@ make test-e2e
 ```
 
 Runs actual Kafka operations against test clusters using Kind.
+
+See [Testing Koperator](docs/test.md) for what each target runs.
 
 ## Code Patterns
 
@@ -356,8 +361,8 @@ Expect(client.IgnoreNotFound(err)).NotTo(HaveOccurred())
 - `pkg/resources/nodeportexternalaccess/service.go` - NodePort services
 
 ### Tests
-- `controllers/tests/kafkacluster_controller_test.go` - Main controller tests
-- `controllers/tests/kafkacluster_controller_externalnodeport_test.go` - NodePort tests
+- `tests/integration/controllers/kafkacluster_controller_test.go` - Main controller tests
+- `tests/integration/controllers/kafkacluster_controller_externalnodeport_test.go` - NodePort tests
 - `tests/e2e/koperator_suite_test.go` - E2E test suite
 
 ### Configuration
@@ -424,7 +429,7 @@ GitHub Actions workflows (`.github/workflows/`):
 
 - **controller-runtime** v0.25.3 - Operator framework
 - **k8s.io/*** v0.37.1 - Kubernetes client libraries
-- **IBM/sarama** v1.61.1 - Kafka client
+- **franz-go** v1.22.3 - Kafka client
 - **Ginkgo** v2 - BDD testing framework
 - **cert-manager** v1.21.2 - Certificate management integration
 
@@ -448,7 +453,7 @@ make tidy
 go test -v -run TestName ./path/to/package
 
 # Run Ginkgo tests with focus
-go test -v ./controllers/tests -ginkgo.focus="TestPattern"
+go test -v ./tests/integration/controllers -ginkgo.focus="TestPattern"
 ```
 
 ### CRD Issues

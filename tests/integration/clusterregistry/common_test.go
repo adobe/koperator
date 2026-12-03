@@ -17,11 +17,17 @@ package clusterregistry
 
 import (
 	"context"
+	"sync"
+	"time"
 
-	"github.com/go-logr/logr"
+	clusterregv1alpha1 "github.com/cisco-open/cluster-registry-controller/api/v1alpha1"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -116,49 +122,53 @@ func createMinimalKafkaClusterCR(name, namespace string) *v1beta1.KafkaCluster {
 	}
 }
 
-type ReconcileResult struct {
-	result reconcile.Result
-	err    error
-}
-
 type TestReconciler struct {
-	requests []reconcile.Request
-	result   ReconcileResult
+	mu       sync.Mutex
+	requests map[types.NamespacedName]int
 }
 
-func (r *TestReconciler) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
-	log := logr.FromContextOrDiscard(ctx)
-	if r.requests == nil {
-		r.requests = make([]reconcile.Request, 0)
-	}
-	log.Info("received event")
-	r.requests = append(r.requests, request)
-
-	return r.result.result, r.result.err
+func (r *TestReconciler) Reconcile(_ context.Context, request reconcile.Request) (reconcile.Result, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.requests[request.NamespacedName]++
+	return reconcile.Result{}, nil
 }
 
-func (r *TestReconciler) WithResult(result reconcile.Result, err error) {
-	r.result = ReconcileResult{
-		result: result,
-		err:    err,
-	}
-}
-
-func (r *TestReconciler) Reset() {
-	r.requests = make([]reconcile.Request, 0)
-}
-
-func (r TestReconciler) Requests() []reconcile.Request {
-	return r.requests
-}
-
-func (r TestReconciler) NumOfRequests() int {
-	return len(r.requests)
+func (r *TestReconciler) NumOfRequests(key types.NamespacedName) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.requests[key]
 }
 
 func NewTestReconciler() *TestReconciler {
-	return &TestReconciler{
-		requests: make([]reconcile.Request, 0),
-		result:   ReconcileResult{result: reconcile.Result{}},
+	return &TestReconciler{requests: make(map[types.NamespacedName]int)}
+}
+
+func checkWatchChanges(reconciler *TestReconciler, object client.Object, owned bool) func(func() error) {
+	GinkgoHelper()
+	const poll = 50 * time.Millisecond
+	if owned {
+		By("proving the same watch receives an unannotated object")
+		control := object.DeepCopyObject().(client.Object)
+		control.SetName(object.GetName() + "-watch-control")
+		Expect(k8sClient.Create(ctx, control)).To(Succeed())
+		DeferCleanup(func() error { return client.IgnoreNotFound(k8sClient.Delete(ctx, control)) })
+		Eventually(reconciler.NumOfRequests, 10*time.Second, poll).
+			WithArguments(client.ObjectKeyFromObject(control)).Should(BeNumerically(">", 0))
+		object.SetAnnotations(map[string]string{clusterregv1alpha1.OwnershipAnnotation: "id"})
+	}
+
+	key := client.ObjectKeyFromObject(object)
+	return func(change func() error) {
+		GinkgoHelper()
+		before := reconciler.NumOfRequests(key)
+		Expect(change()).To(Succeed())
+		if owned {
+			Consistently(reconciler.NumOfRequests, time.Second, poll).WithArguments(key).
+				Should(BeZero(), "watch received a request for owned object %s", key)
+			return
+		}
+		Eventually(reconciler.NumOfRequests, 10*time.Second, poll).WithArguments(key).
+			Should(BeNumerically(">", before), "watch did not receive a request for %s", key)
 	}
 }

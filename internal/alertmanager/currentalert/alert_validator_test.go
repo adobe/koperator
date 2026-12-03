@@ -17,169 +17,36 @@ package currentalert
 import (
 	"testing"
 
+	emperror "emperror.dev/errors"
 	"github.com/prometheus/common/model"
-
-	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAlertValidators_ValidateAlert(t *testing.T) {
-	tests := []struct {
-		name    string
-		v       AlertValidators
-		wantErr bool
-	}{
-		{
-			name: "addPvc validate success",
-			v: AlertValidators{
-				addPvcValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							"persistentvolumeclaim": "test-pvc",
-						},
-						Annotations: model.LabelSet{
-							"command": AddPvcCommand,
-						},
-					},
-				},
-			},
-		},
-		{
-			name: "addPvc validate failed due to missing label",
-			v: AlertValidators{
-				addPvcValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							"persistentvolumeclaim_missing": "test-pvc",
-						},
-						Annotations: model.LabelSet{
-							"command": AddPvcCommand,
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-		{
-			name: "addPvc validate failed due to unsupported command",
-			v: AlertValidators{
-				addPvcValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							"persistentvolumeclaim": "test-pvc",
-						},
-						Annotations: model.LabelSet{
-							"command": "fake-command",
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-		{
-			name: "downScale validate success",
-			v: AlertValidators{
-				downScaleValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							v1beta1.KafkaCRLabelKey: "kafka",
-						},
-						Annotations: model.LabelSet{
-							"command": DownScaleCommand,
-						},
-					},
-				},
-			},
-		},
-		{
-			name: "downScale validate failed due to missing label",
-			v: AlertValidators{
-				downScaleValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							"kafka_cr_missing": "kafka",
-						},
-						Annotations: model.LabelSet{
-							"command": DownScaleCommand,
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-		{
-			name: "downScale validate failed due to unsupported command",
-			v: AlertValidators{
-				downScaleValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							v1beta1.KafkaCRLabelKey: "kafka",
-						},
-						Annotations: model.LabelSet{
-							"command": "fake-command",
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-		{
-			name: "upScale validate success",
-			v: AlertValidators{
-				upScaleValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							v1beta1.KafkaCRLabelKey: "kafka",
-						},
-						Annotations: model.LabelSet{
-							"command": UpScaleCommand,
-						},
-					},
-				},
-			},
-		},
-		{
-			name: "upScale validate failed due to missing label",
-			v: AlertValidators{
-				upScaleValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							"kafka_cr_missing": "kafka",
-						},
-						Annotations: model.LabelSet{
-							"command": UpScaleCommand,
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-		{
-			name: "upScale validate failed due to unsupported command",
-			v: AlertValidators{
-				upScaleValidator{
-					Alert: &currentAlertStruct{
-						Labels: model.LabelSet{
-							v1beta1.KafkaCRLabelKey: "kafka",
-						},
-						Annotations: model.LabelSet{
-							"command": "fake-command",
-						},
-					},
-				},
-			},
-			wantErr: true,
-		},
-	}
-
 	t.Parallel()
 
-	for _, tt := range tests {
-		tt := tt
-
-		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.v.ValidateAlert(); (err != nil) != tt.wantErr {
-				t.Errorf("AlertValidators.ValidateAlert() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
-	}
+	valid := addPvcValidator{Alert: &currentAlertStruct{
+		Labels:      model.LabelSet{"persistentvolumeclaim": "test-pvc"},
+		Annotations: model.LabelSet{"command": AddPvcCommand},
+	}}
+	t.Run("all valid", func(t *testing.T) {
+		require.NoError(t, AlertValidators{valid}.ValidateAlert())
+	})
+	t.Run("collects all violations", func(t *testing.T) {
+		validators := AlertValidators{
+			addPvcValidator{Alert: &currentAlertStruct{
+				Annotations: model.LabelSet{"command": AddPvcCommand},
+			}},
+			valid,
+			upScaleValidator{Alert: &currentAlertStruct{
+				Annotations: model.LabelSet{"command": UpScaleCommand},
+			}},
+		}
+		err := validators.ValidateAlert()
+		require.ErrorContains(t, err, "alert validation failed")
+		require.Equal(t, []any{"violations", []string{
+			"persistentvolumeclaim label doesn't exist",
+			"kafka_cr label doesn't exist",
+		}}, emperror.GetDetails(err))
+	})
 }

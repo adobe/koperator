@@ -18,6 +18,9 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +28,9 @@ import (
 	"github.com/gruntwork-io/terratest/modules/k8s"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -35,15 +41,17 @@ const (
 	batchedBrokerRemovalPollInterval = 15 * time.Second
 )
 
-// testBatchedBrokerRemoval applies the 3-broker manifest over the running 5-broker cluster,
-// waits for CruiseControl to complete removal, then asserts exactly one remove_broker
-// CruiseControlOperation was created and only 3 broker pods remain Ready.
+// testBatchedBrokerRemoval removes two brokers from a running five-broker cluster.
+// It verifies the completed operation, the remaining brokers, and the deleted volume claims.
 func testBatchedBrokerRemoval() bool {
 	return ginkgo.When("Batched broker removal: remove two brokers and assert single CC operation", func() {
 		var kubectlOptions k8s.KubectlOptions
-		var err error
+		var cluster v1beta1.KafkaCluster
+		var claimNames []string
+		var operationUID types.UID
 
 		ginkgo.It("Acquiring K8s config and context", func() {
+			var err error
 			kubectlOptions, err = kubectlOptionsForCurrentContext()
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			kubectlOptions.Namespace = koperatorLocalHelmDescriptor.Namespace
@@ -74,62 +82,95 @@ func testBatchedBrokerRemoval() bool {
 			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.BeTrue())
 		})
 
-		ginkgo.It("Removing brokers 3 and 4 from the running KafkaCluster", func() {
-			ginkgo.By("Fetching the running KafkaCluster and patching out brokers 3 and 4")
-			err := removeKafkaClusterBrokers(kubectlOptions, kafkaClusterName, 3, 4)
+		ginkgo.It("Removing brokers 3 and 4 from the running KafkaCluster", func(ctx ginkgo.SpecContext) {
+			raw, err := runKubectlSilent(kubectlOptions, getAction, kafkaKind, kafkaClusterName, "-o", "json")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(json.Unmarshal([]byte(raw), &cluster)).To(gomega.Succeed())
+			gomega.Expect(cluster.UID).NotTo(gomega.BeEmpty())
+
+			ids, err := readyBrokerIDs(ctx, &kubectlOptions)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ids).To(gomega.ConsistOf("0", "1", "2", "3", "4"))
+
+			ops, err := brokerRemovalOperations(kubectlOptions, &cluster)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ops).To(gomega.BeEmpty(), "expected a cluster with no previous broker removals")
+
+			ginkgo.By("Recording the volume claims for brokers 3 and 4")
+			claims, err := k8s.ListPersistentVolumeClaimsContextE(ginkgo.GinkgoT(), ctx, &kubectlOptions, metav1.ListOptions{
+				LabelSelector: v1beta1.KafkaCRLabelKey + "=" + cluster.Name + "," + v1beta1.BrokerIdLabelKey + " in (3,4)",
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			claimBrokers := make(map[string]bool)
+			for _, claim := range claims {
+				claimNames = append(claimNames, claim.Name)
+				claimBrokers[claim.Labels[v1beta1.BrokerIdLabelKey]] = true
+			}
+			gomega.Expect(claimBrokers).To(gomega.HaveKey("3"))
+			gomega.Expect(claimBrokers).To(gomega.HaveKey("4"))
+
+			ginkgo.By("Patching out brokers 3 and 4")
+			err = removeKafkaClusterBrokers(kubectlOptions, cluster.Name, 3, 4)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		})
 
-		ginkgo.It("Waiting for exactly one remove_broker CruiseControlOperation to be created", func() {
-			ginkgo.By("Polling until exactly one remove_broker CruiseControlOperation exists")
-			gomega.Eventually(context.Background(), func() (bool, error) {
-				return hasExactlyOneRemoveBrokerOperation(kubectlOptions)
-			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.BeTrue())
+		ginkgo.It("Waiting for one removal operation for both brokers", func(ctx ginkgo.SpecContext) {
+			gomega.Eventually(ctx, func(g gomega.Gomega) {
+				ops, err := brokerRemovalOperations(kubectlOptions, &cluster)
+				g.Expect(err).NotTo(gomega.HaveOccurred())
+				g.Expect(ops).To(gomega.HaveLen(1))
+				op := &ops[0]
+				g.Expect(strings.Split(op.CurrentTaskParameters()["brokerid"], ",")).To(gomega.ConsistOf("3", "4"))
+				g.Expect(op.UID).NotTo(gomega.BeEmpty())
+				operationUID = op.UID
+			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.Succeed())
 		})
 
-		ginkgo.It("Asserting exactly one remove_broker CruiseControlOperation was created", func() {
-			ok, err := hasExactlyOneRemoveBrokerOperation(kubectlOptions)
+		ginkgo.It("Waiting for the same Cruise Control operation to complete", func(ctx ginkgo.SpecContext) {
+			gomega.Eventually(ctx, func(g gomega.Gomega) {
+				ops, err := brokerRemovalOperations(kubectlOptions, &cluster)
+				g.Expect(err).NotTo(gomega.HaveOccurred())
+				g.Expect(ops).To(gomega.HaveLen(1))
+				op := &ops[0]
+				g.Expect(op.UID).To(gomega.Equal(operationUID))
+				g.Expect(op.CurrentTaskState()).To(gomega.Equal(v1beta1.CruiseControlTaskCompleted),
+					"Cruise Control task: %+v", op.CurrentTask())
+				g.Expect(op.CurrentTaskID()).NotTo(gomega.BeEmpty())
+				g.Expect(op.CurrentTaskFinished()).NotTo(gomega.BeNil())
+			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.Succeed())
+		})
+
+		ginkgo.It("Verifying cluster recovery and deletion of the removed brokers' volume claims", func(ctx ginkgo.SpecContext) {
+			args := append([]string{getAction, "pvc", "--ignore-not-found", "-o", "name"}, claimNames...)
+			gomega.Eventually(ctx, func() (string, error) {
+				return runKubectlSilent(kubectlOptions, args...)
+			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.BeEmpty())
+
+			// Check recovery after PVC protection releases the removed brokers' claims.
+			err := waitForKafkaClusterWithPodStatusCheck(kubectlOptions, cluster.Name, kafkaClusterResourceReadinessTimeout)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(ok).To(gomega.BeTrue(), "expected exactly one remove_broker CruiseControlOperation")
-		})
+			gomega.Eventually(ctx, func() ([]string, error) {
+				return readyBrokerIDs(ctx, &kubectlOptions)
+			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.ConsistOf("0", "1", "2"))
 
-		ginkgo.It("Waiting for brokers 3 and 4 to be removed (only 3 pods remain)", func() {
-			ginkgo.By("Waiting until only 3 kafka broker pods are Ready")
-			gomega.Eventually(context.Background(), func() (bool, error) {
-				return hasExactlyNBrokerPods(kubectlOptions, 3)
-			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.BeTrue())
-		})
-
-		ginkgo.It("Asserting remaining Kafka brokers are healthy", func() {
-			// Broker removal reconciles the cluster; gate on the operator's own ClusterRunning
-			// state and re-resolve the live pod set each poll rather than `kubectl wait`-ing on
-			// a snapshot of pod names that can change while the cluster settles.
-			err := waitForKafkaClusterWithPodStatusCheck(kubectlOptions, kafkaClusterName, kafkaClusterResourceReadinessTimeout)
+			ops, err := brokerRemovalOperations(kubectlOptions, &cluster)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ops).To(gomega.HaveLen(1), "broker removal created duplicate operations")
+			gomega.Expect(ops[0].UID).To(gomega.Equal(operationUID))
 		})
 	})
 }
 
-// hasExactlyOneRemoveBrokerOperation returns true if there is exactly one CruiseControlOperation
-// of type remove_broker in the namespace.
-func hasExactlyOneRemoveBrokerOperation(kubectlOptions k8s.KubectlOptions) (bool, error) {
-	ops, err := getK8sResources(kubectlOptions,
-		[]string{"cruisecontroloperation"},
-		"",
-		"",
-		"-o", "jsonpath={range .items[*]}{.status.currentTask.operation}{'\\n'}{end}",
-	)
+func brokerRemovalOperations(kubectlOptions k8s.KubectlOptions, cluster *v1beta1.KafkaCluster) ([]v1alpha1.CruiseControlOperation, error) {
+	raw, err := runKubectlSilent(kubectlOptions, getAction, "cruisecontroloperations", "-l", v1beta1.KafkaCRLabelKey+"="+cluster.Name, "-o", "json")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-
-	count := 0
-	for _, op := range ops {
-		if op == string(v1alpha1.OperationRemoveBroker) {
-			count++
-		}
+	var list v1alpha1.CruiseControlOperationList
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return nil, err
 	}
-	return count == 1, nil
+	return ownedBrokerRemovals(cluster, list.Items), nil
 }
 
 // hasNoInFlightCruiseControlOperation returns true when no CruiseControlOperation in the namespace
@@ -155,19 +196,25 @@ func hasNoInFlightCruiseControlOperation(kubectlOptions k8s.KubectlOptions) (boo
 	return true, nil
 }
 
-// hasExactlyNBrokerPods returns true when exactly n broker pods exist in the namespace.
-func hasExactlyNBrokerPods(kubectlOptions k8s.KubectlOptions, n int) (bool, error) {
-	pods, err := getK8sResources(kubectlOptions,
-		[]string{"pod"},
-		v1beta1.KafkaCRLabelKey+"="+kafkaClusterName+","+kafkaLabelSelectorBrokers,
-		"",
-		"--field-selector=status.phase=Running",
-		"-o", "name",
-	)
+// readyBrokerIDs lists pods in every phase so an extra pending or terminating pod fails the check.
+func readyBrokerIDs(ctx context.Context, kubectlOptions *k8s.KubectlOptions) ([]string, error) {
+	pods, err := k8s.ListPodsContextE(ginkgo.GinkgoT(), ctx, kubectlOptions, metav1.ListOptions{
+		LabelSelector: v1beta1.KafkaCRLabelKey + "=" + kafkaClusterName + "," + kafkaLabelSelectorBrokers,
+	})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return len(pods) == n, nil
+	ids := make([]string, 0, len(pods))
+	for _, pod := range pods {
+		ready := slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
+			return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
+		})
+		if pod.DeletionTimestamp != nil || !ready {
+			return nil, fmt.Errorf("broker pod %s is terminating or not Ready", pod.Name)
+		}
+		ids = append(ids, pod.Labels[v1beta1.BrokerIdLabelKey])
+	}
+	return ids, nil
 }
 
 // isCruiseControlDeploymentRolledOut returns true when the Cruise Control Deployment has fully

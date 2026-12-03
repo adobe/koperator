@@ -246,20 +246,15 @@ var _ = Describe("KafkaCluster", func() {
 			loadBalancerServiceNameKRaft = fmt.Sprintf("envoy-loadbalancer-test-%s", kafkaClusterKRaft.Name)
 			externalListenerHostNameKRaft = testHostName
 		})
-		It("should reconciles objects properly", func(ctx SpecContext) {
-			expectEnvoy(ctx, kafkaCluster, []string{"test"})
-			expectKafkaMonitoring(ctx, kafkaCluster)
-			expectCruiseControlMonitoring(ctx, kafkaCluster)
-			expectKafka(ctx, kafkaCluster, count)
-			expectCruiseControl(ctx, kafkaCluster)
-		})
-
-		It("should reconciles objects properly for Kafka cluster un KRaft mode", func(ctx SpecContext) {
-			expectEnvoy(ctx, kafkaClusterKRaft, []string{"test"})
-			expectKafkaMonitoring(ctx, kafkaClusterKRaft)
-			expectCruiseControlMonitoring(ctx, kafkaClusterKRaft)
-			expectKafka(ctx, kafkaClusterKRaft, count)
-			expectCruiseControl(ctx, kafkaClusterKRaft)
+		It("reconciles objects for ZooKeeper and KRaft clusters", func(ctx SpecContext) {
+			for _, cluster := range []*v1beta1.KafkaCluster{kafkaCluster, kafkaClusterKRaft} {
+				By("checking reconciled objects for " + cluster.Name)
+				expectEnvoy(ctx, cluster, []string{"test"})
+				expectKafkaMonitoring(ctx, cluster)
+				expectCruiseControlMonitoring(ctx, cluster)
+				expectKafka(ctx, cluster, count)
+				expectCruiseControl(ctx, cluster)
+			}
 		})
 	})
 	When("configuring Kafka cluster in KRaft mode with CLUSTER_ID env var", func() {
