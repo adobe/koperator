@@ -137,6 +137,7 @@ func expectEnvoyConfigMap(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 	}
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyConfigMapZK(svcTemplate string, configMap corev1.ConfigMap) {
 	expected := fmt.Sprintf(`admin:
   address:
@@ -502,6 +503,7 @@ staticResources:
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll // pinned envoy.yaml render with long access-log format
 func expectEnvoyConfigMapKRaft(svcTemplate string, configMap corev1.ConfigMap) {
 	expected := fmt.Sprintf(`admin:
   address:
@@ -916,6 +918,7 @@ func expectEnvoy(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, eListe
 	}
 }
 
+//nolint:lll // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz1(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az1-%s", kafkaCluster.Name)
@@ -1211,6 +1214,7 @@ staticResources:
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz1Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az1-%s", kafkaCluster.Name)
@@ -1545,6 +1549,7 @@ staticResources:
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)
@@ -1919,6 +1924,7 @@ staticResources:
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2KRaft(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)
@@ -2214,6 +2220,7 @@ staticResources:
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)

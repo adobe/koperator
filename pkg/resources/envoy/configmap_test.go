@@ -129,6 +129,8 @@ func TestNewRuntimeSampledAccessLogFormat(t *testing.T) {
 //
 // "broker_101" is only a sample chain name; TestGenerateEnvoyConfigChainSamplers
 // checks that names track their broker ID.
+//
+//nolint:lll // pinned envoy.yaml render with long access-log format
 func TestNewRuntimeSampledAccessLogRendersAsValidated(t *testing.T) {
 	t.Parallel()
 
@@ -788,6 +790,8 @@ type: STATIC
 // (tcp.unmatched_sni.*), so it is compared as a literal rather than via
 // catchallFilterChainName. The whole-object comparison also pins what must be
 // absent: filterChainMatch, transportSocket and idleTimeout.
+//
+//nolint:lll // pinned envoy.yaml render with long access-log format
 func TestNewCatchallFilterChainRendersAsValidated(t *testing.T) {
 	t.Parallel()
 
