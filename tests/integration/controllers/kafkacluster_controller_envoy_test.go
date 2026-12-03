@@ -1575,7 +1575,29 @@ staticResources:
     name: envoy-admin
     type: STATIC
   listeners:
-  - address:
+  - accessLog:
+    - filter:
+        andFilter:
+          filters:
+          - runtimeFilter:
+              percentSampled:
+                denominator: TEN_THOUSAND
+              runtimeKey: access_log.unmatched_sni_sample_rate
+              useIndependentRandomness: true
+          - extensionFilter:
+              name: envoy.access_loggers.extension_filters.cel
+              typedConfig:
+                '@type': type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                expression: xds.filter_chain_name == ''
+      name: envoy.access_loggers.file
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+        logFormat:
+          textFormatSource:
+            inlineString: |
+              [%%START_TIME%%] chain=listener_rejected type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+        path: /dev/stdout
+    address:
       socketAddress:
         address: 0.0.0.0
         portValue: 29092
@@ -2810,7 +2832,29 @@ staticResources:
     name: envoy-admin
     type: STATIC
   listeners:
-  - address:
+  - accessLog:
+    - filter:
+        andFilter:
+          filters:
+          - runtimeFilter:
+              percentSampled:
+                denominator: TEN_THOUSAND
+              runtimeKey: access_log.unmatched_sni_sample_rate
+              useIndependentRandomness: true
+          - extensionFilter:
+              name: envoy.access_loggers.extension_filters.cel
+              typedConfig:
+                '@type': type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                expression: xds.filter_chain_name == ''
+      name: envoy.access_loggers.file
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+        logFormat:
+          textFormatSource:
+            inlineString: |
+              [%%START_TIME%%] chain=listener_rejected type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+        path: /dev/stdout
+    address:
       socketAddress:
         address: 0.0.0.0
         portValue: 29092

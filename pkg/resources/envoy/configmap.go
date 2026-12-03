@@ -30,6 +30,7 @@ import (
 	envoylistener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	envoyroute "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	envoyfileaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/file/v3"
+	celfilterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/filters/cel/v3"
 	envoystdoutaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/stream/v3"
 	envoyhttphealthcheck "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	envoyhttprouter "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
@@ -231,6 +232,52 @@ func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error)
 	filterChain.Name = catchallFilterChainName
 
 	return filterChain, nil
+}
+
+// listenerRejectedLogName labels log lines for connections the listener
+// rejected before any filter chain was chosen, e.g. a malformed PROXY header or
+// a listener filter timeout. No chain would log these otherwise.
+const listenerRejectedLogName = "listener_rejected"
+
+// celAccessLogFilterName is Envoy's CEL access-log filter extension.
+const celAccessLogFilterName = "envoy.access_loggers.extension_filters.cel"
+
+// newListenerRejectedAccessLog builds the listener-level access log, sampled on
+// AccessLogRuntimeKeyUnmatched. Envoy runs a listener's access log for every
+// connection, so a CEL filter keeps only the ones that never reached a filter
+// chain; the rest are already logged by their chain.
+func newListenerRejectedAccessLog() (*envoyaccesslog.AccessLog, error) {
+	accessLog, err := newRuntimeSampledAccessLog(listenerRejectedLogName, AccessLogRuntimeKeyUnmatched)
+	if err != nil {
+		return nil, err
+	}
+
+	pbNoFilterChain, err := anypb.New(&celfilterv3.ExpressionFilter{
+		Expression: "xds.filter_chain_name == ''",
+	})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy CEL access log filter config")
+	}
+
+	accessLog.Filter = &envoyaccesslog.AccessLogFilter{
+		FilterSpecifier: &envoyaccesslog.AccessLogFilter_AndFilter{
+			AndFilter: &envoyaccesslog.AndFilter{
+				Filters: []*envoyaccesslog.AccessLogFilter{
+					accessLog.Filter,
+					{
+						FilterSpecifier: &envoyaccesslog.AccessLogFilter_ExtensionFilter{
+							ExtensionFilter: &envoyaccesslog.ExtensionFilter{
+								Name:       celAccessLogFilterName,
+								ConfigType: &envoyaccesslog.ExtensionFilter_TypedConfig{TypedConfig: pbNoFilterChain},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	return accessLog, nil
 }
 
 // newProxyProtocolListenerFilter builds the PROXY protocol listener filter. It
@@ -868,6 +915,12 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 				log.Error(err, "Unable to generate envoy proxy protocol listener filter")
 				return ""
 			}
+			listenerRejectedLog, err := newListenerRejectedAccessLog()
+			if err != nil {
+				log.Error(err, "Unable to generate envoy listener access log")
+				return ""
+			}
+			newListener.AccessLog = []*envoyaccesslog.AccessLog{listenerRejectedLog}
 			newListener.ListenerFilters = []*envoylistener.ListenerFilter{
 				proxyProtocolFilter,
 				{

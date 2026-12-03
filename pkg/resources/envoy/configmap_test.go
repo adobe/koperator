@@ -919,3 +919,45 @@ func TestGenerateEnvoyConfigAdminGate(t *testing.T) {
 		}
 	}
 }
+
+// TestGenerateEnvoyConfigListenerRejectedLog checks the TLS listener logs the
+// connections its listener filters reject (bad PROXY header, timeouts), which
+// no filter chain sees. The CEL filter is what stops every other connection
+// from being logged twice. Plaintext listeners have no listener filters, so
+// nothing is rejected there and no listener log is rendered.
+func TestGenerateEnvoyConfigListenerRejectedLog(t *testing.T) {
+	t.Parallel()
+
+	for _, tlsEnabled := range []bool{true, false} {
+		var logged int
+		for _, listener := range allListeners(parseRendered(t, renderEnvoyConfig(t, tlsEnabled))) {
+			accessLogs, _ := listener["accessLog"].([]any)
+			if len(accessLogs) == 0 {
+				continue
+			}
+			logged++
+			if !tlsEnabled {
+				t.Errorf("a plaintext listener has a listener access log: %v", accessLogs)
+				continue
+			}
+
+			rendered, err := yaml.Marshal(accessLogs)
+			if err != nil {
+				t.Fatalf("could not marshal the listener access log: %v", err)
+			}
+			for _, want := range []string{
+				"runtimeKey: " + AccessLogRuntimeKeyUnmatched,
+				"name: " + celAccessLogFilterName,
+				"expression: xds.filter_chain_name == ''",
+				"chain=" + listenerRejectedLogName + " ",
+			} {
+				if !strings.Contains(string(rendered), want) {
+					t.Errorf("the listener access log lacks %q:\n%s", want, rendered)
+				}
+			}
+		}
+		if tlsEnabled && logged != 1 {
+			t.Errorf("expected one TLS listener with a listener access log, got %d", logged)
+		}
+	}
+}
