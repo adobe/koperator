@@ -20,6 +20,7 @@ import (
 	"math"
 	"sort"
 
+	"emperror.dev/errors"
 	envoyaccesslog "github.com/envoyproxy/go-control-plane/envoy/config/accesslog/v3"
 	envoybootstrap "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoycluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
@@ -27,6 +28,7 @@ import (
 	envoyendpoint "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoylistener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	envoyroute "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
+	envoyfileaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/file/v3"
 	envoystdoutaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/stream/v3"
 	envoyhttphealthcheck "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	envoyhttprouter "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
@@ -57,6 +59,126 @@ import (
 
 // bindAddressAny is the wildcard address Envoy listeners and clusters bind to.
 const bindAddressAny = "0.0.0.0"
+
+// Runtime keys for the access-log samplers. Each is independently settable at
+// runtime through the Envoy admin API, e.g.
+//
+//	curl -X POST 'localhost:8081/runtime_modify?access_log.broker_sni_sample_rate=10000'
+//
+// Values are numerators over accessLogSampleDenominator, so 10000 is 100% and
+// 0 (the rendered default) disables the log entirely.
+const (
+	// AccessLogRuntimeKeyBroker samples the per-broker and the anycast filter
+	// chains: one knob covers every connection that matched a known SNI.
+	AccessLogRuntimeKeyBroker = "access_log.broker_sni_sample_rate"
+)
+
+// accessLogSampleDenominator gives the runtime knobs a 0-10000 range, so a
+// sample rate can be expressed to two decimal places (1 == 0.01%).
+const accessLogSampleDenominator = envoytypes.FractionalPercent_TEN_THOUSAND
+
+// Access-log line format, split around the chain name. Concatenated rather than
+// built with fmt.Sprintf, because go vet reads Envoy's %COMMAND% operators as
+// format verbs. Envoy does not append a newline, hence the trailing \n.
+const (
+	accessLogFormatPrefix = "[%START_TIME%] chain="
+	accessLogFormatSuffix = " src=%DOWNSTREAM_REMOTE_ADDRESS%" +
+		" local=%DOWNSTREAM_LOCAL_ADDRESS%" +
+		" sni=\"%REQUESTED_SERVER_NAME%\" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT%" +
+		" duration=%DURATION% flags=%RESPONSE_FLAGS%" +
+		" upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST%" +
+		" upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT%" +
+		" upstream_failure=\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\n"
+)
+
+// accessLogRuntimeLayerName is shown by the /runtime admin endpoint.
+const accessLogRuntimeLayerName = "admin"
+
+// newAccessLogRuntimeLayer builds the admin runtime layer that /runtime_modify
+// writes to. Values set this way live only in the Envoy process and are lost on
+// restart.
+func newAccessLogRuntimeLayer() *envoybootstrap.LayeredRuntime {
+	return &envoybootstrap.LayeredRuntime{
+		Layers: []*envoybootstrap.RuntimeLayer{{
+			Name: accessLogRuntimeLayerName,
+			// RuntimeLayer_AdminLayer_ (with the trailing underscore) is the
+			// oneof wrapper; RuntimeLayer_AdminLayer is the message it holds.
+			LayerSpecifier: &envoybootstrap.RuntimeLayer_AdminLayer_{
+				AdminLayer: &envoybootstrap.RuntimeLayer_AdminLayer{},
+			},
+		}},
+	}
+}
+
+// newRuntimeSampledAccessLog builds a /dev/stdout access log for the chain named
+// chainName, sampled at the rate found at runtimeKey. The rendered fallback is
+// 0%, so nothing is logged until runtimeKey is raised through the admin API.
+// chainName is included in every line to tell the chains apart.
+func newRuntimeSampledAccessLog(chainName, runtimeKey string) (*envoyaccesslog.AccessLog, error) {
+	fileAccessLog := &envoyfileaccesslog.FileAccessLog{
+		Path: "/dev/stdout",
+		AccessLogFormat: &envoyfileaccesslog.FileAccessLog_LogFormat{
+			LogFormat: &envoycore.SubstitutionFormatString{
+				Format: &envoycore.SubstitutionFormatString_TextFormatSource{
+					TextFormatSource: &envoycore.DataSource{
+						Specifier: &envoycore.DataSource_InlineString{
+							InlineString: accessLogFormatPrefix + chainName + accessLogFormatSuffix,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	pbstFileAccessLog, err := anypb.New(fileAccessLog)
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy file access log config")
+	}
+
+	return &envoyaccesslog.AccessLog{
+		Name: wellknown.FileAccessLog,
+		Filter: &envoyaccesslog.AccessLogFilter{
+			FilterSpecifier: &envoyaccesslog.AccessLogFilter_RuntimeFilter{
+				RuntimeFilter: &envoyaccesslog.RuntimeFilter{
+					RuntimeKey: runtimeKey,
+					// Numerator left unset: 0%, rendered as a bare denominator.
+					PercentSampled: &envoytypes.FractionalPercent{
+						Denominator: accessLogSampleDenominator,
+					},
+					// Already implied on TCP (there is no x-request-id to
+					// pivot on); set to state the intent explicitly.
+					UseIndependentRandomness: true,
+				},
+			},
+		},
+		ConfigType: &envoyaccesslog.AccessLog_TypedConfig{
+			TypedConfig: pbstFileAccessLog,
+		},
+	}, nil
+}
+
+// brokerFilterChainName names a broker's filter chain. It differs on purpose
+// from the cluster name ("broker-<id>") and the stat prefix ("broker_tcp-<id>").
+func brokerFilterChainName(brokerId int) string {
+	return fmt.Sprintf("broker_%d", brokerId)
+}
+
+// anycastFilterChainName names the anycast chain. Its stat prefix stays
+// "all-brokers" so existing dashboards keep working.
+const anycastFilterChainName = "anycast"
+
+// attachAccessLogSampler adds the sampled access log to tcpProxy. It must run
+// before tcpProxy is marshalled into a filter chain, and the caller must set
+// FilterChain.Name to chainName.
+func attachAccessLogSampler(tcpProxy *envoytcpproxy.TcpProxy, chainName, runtimeKey string) error {
+	accessLog, err := newRuntimeSampledAccessLog(chainName, runtimeKey)
+	if err != nil {
+		return err
+	}
+	tcpProxy.AccessLog = []*envoyaccesslog.AccessLog{accessLog}
+
+	return nil
+}
 
 func (r *Reconciler) configMap(log logr.Logger, extListener v1beta1.ExternalListenerConfig,
 	ingressConfig v1beta1.IngressConfig, ingressConfigName, defaultIngressConfigName string) runtime.Object {
@@ -343,6 +465,12 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 				},
 			}
 
+			brokerChainName := brokerFilterChainName(brokerId)
+			if err := attachAccessLogSampler(tcpProxy, brokerChainName, AccessLogRuntimeKeyBroker); err != nil {
+				log.Error(err, "Unable to generate broker envoy access log")
+				return ""
+			}
+
 			if elistener.TLSEnabled() {
 				filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, func() string {
 					// Broker IDs are always within valid range for int32 conversion
@@ -364,6 +492,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 					return ""
 				}
 			}
+
+			filterChain.Name = brokerChainName
 
 			brokerPort := func() int32 {
 				// Broker IDs are always within valid range for int32 conversion
@@ -440,6 +570,11 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		},
 	}
 
+	if err := attachAccessLogSampler(tcpProxy, anycastFilterChainName, AccessLogRuntimeKeyBroker); err != nil {
+		log.Error(err, "Unable to generate anycast envoy access log")
+		return ""
+	}
+
 	// Create TLS anycast broker listener
 	if elistener.TLSEnabled() {
 		filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, ingressConfig.HostnameOverride, log)
@@ -454,6 +589,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 			return ""
 		}
 	}
+
+	filterChain.Name = anycastFilterChainName
 
 	tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], filterChain)
 
@@ -583,7 +720,11 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 	generatedConfig := envoybootstrap.Bootstrap{
 		Admin:           &adminConfig,
 		StaticResources: &config,
+		// /runtime_modify needs a writable layer, otherwise the sampling keys
+		// cannot be changed.
+		LayeredRuntime: newAccessLogRuntimeLayer(),
 	}
+
 	marshaller := &protojson.MarshalOptions{}
 	marshalledProtobufConfig, err := marshaller.Marshal(&generatedConfig)
 	if err != nil {
