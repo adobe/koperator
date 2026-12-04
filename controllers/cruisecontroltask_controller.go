@@ -53,6 +53,22 @@ const (
 	True                         = "true"
 )
 
+var errCruiseControlClusterInactive = errors.New("KafkaCluster is missing, replaced, or deleting")
+
+func checkCruiseControlClusterActive(ctx context.Context, reader client.Reader, cluster *banzaiv1beta1.KafkaCluster) error {
+	var fresh banzaiv1beta1.KafkaCluster
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(cluster), &fresh); err != nil {
+		if apiErrors.IsNotFound(err) {
+			return errCruiseControlClusterInactive
+		}
+		return err
+	}
+	if fresh.UID != cluster.UID || !fresh.DeletionTimestamp.IsZero() {
+		return errCruiseControlClusterInactive
+	}
+	return nil
+}
+
 // CruiseControlTaskReconciler reconciles a kafka cluster object
 type CruiseControlTaskReconciler struct {
 	client.Client
@@ -82,6 +98,9 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 		return requeueWithError(log, err.Error(), err)
 	}
 
+	if !instance.DeletionTimestamp.IsZero() {
+		return reconciled()
+	}
 	log.Info("reconciling Cruise Control tasks")
 
 	// Get all active tasks reported in status of Kafka Cluster CR
@@ -159,6 +178,9 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 
 		if len(brokerIDs) != 0 {
 			cruiseControlOpRef, err := r.addBrokers(ctx, instance, operationTTLSecondsAfterFinished, brokerIDs)
+			if errors.Is(err, errCruiseControlClusterInactive) {
+				return reconciled()
+			}
 			if err != nil {
 				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for upscale has failed, brokerIDs: %s", brokerIDs), err)
 			}
@@ -193,6 +215,9 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 
 		if len(brokerIDs) != 0 {
 			cruiseControlOpRef, err := r.removeBrokers(ctx, instance, operationTTLSecondsAfterFinished, brokerIDs)
+			if errors.Is(err, errCruiseControlClusterInactive) {
+				return reconciled()
+			}
 			if err != nil {
 				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for downscale has failed, brokerIDs: %s", brokerIDs), err)
 			}
@@ -228,6 +253,9 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 
 		// create the cruise control operation
 		cruiseControlOpRef, err := r.removeDisks(ctx, instance, operationTTLSecondsAfterFinished, brokerLogDirsToRemove)
+		if errors.Is(err, errCruiseControlClusterInactive) {
+			return reconciled()
+		}
 		if err != nil {
 			return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for disk removal has failed, brokerID and brokerIdsToLogDirs: %s", brokerLogDirsToRemove), err)
 		}
@@ -293,18 +321,12 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 			filteredBrokerIDs = brokerIDs
 		}
 
-		var cruiseControlOpRef corev1.LocalObjectReference
-		// when there is at least one not JBOD broker in the kafka cluster CC cannot do the disk rebalance :(
-		if len(brokersNotJBOD) > 0 {
-			cruiseControlOpRef, err = r.rebalanceDisks(ctx, instance, operationTTLSecondsAfterFinished, filteredBrokerIDs, false)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing not JBOD disks has failed, brokerIDs: %s", brokerIDs), err)
-			}
-		} else {
-			cruiseControlOpRef, err = r.rebalanceDisks(ctx, instance, operationTTLSecondsAfterFinished, filteredBrokerIDs, true)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing not JBOD disks has failed, brokerIDs: %s", brokerIDs), err)
-			}
+		cruiseControlOpRef, err := r.rebalanceDisks(ctx, instance, operationTTLSecondsAfterFinished, filteredBrokerIDs, len(brokersNotJBOD) == 0)
+		if errors.Is(err, errCruiseControlClusterInactive) {
+			return reconciled()
+		}
+		if err != nil {
+			return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing disks has failed, brokerIDs: %s", brokerIDs), err)
 		}
 
 		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance) {
@@ -413,6 +435,9 @@ func (r *CruiseControlTaskReconciler) createCCOperation(
 	}
 
 	if err := controllerutil.SetControllerReference(kafkaCluster, operation, r.Scheme); err != nil {
+		return corev1.LocalObjectReference{}, err
+	}
+	if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
 		return corev1.LocalObjectReference{}, err
 	}
 	if err := r.Create(ctx, operation); err != nil {

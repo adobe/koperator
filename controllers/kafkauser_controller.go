@@ -31,6 +31,7 @@ import (
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"github.com/go-logr/logr"
 	certsigningreqv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -148,8 +149,9 @@ var _ reconcile.Reconciler = &KafkaUserReconciler{}
 type KafkaUserReconciler struct {
 	// This client, initialized using mgr.Client() above, is a split client
 	// that reads objects from the cache and writes to the apiserver
-	Client client.Client
-	Scheme *runtime.Scheme
+	Client       client.Client
+	DirectClient client.Reader
+	Scheme       *runtime.Scheme
 }
 
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkausers,verbs=get;list;watch;create;update;patch;delete;deletecollection
@@ -180,12 +182,16 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 		return requeueWithError(reqLogger, err.Error(), err)
 	}
 
-	// Get the referenced kafkacluster
+	deleting := k8sutil.IsMarkedForDeletion(instance.ObjectMeta)
+
+	clusterReader := client.Reader(r.Client)
+	if deleting {
+		clusterReader = r.DirectClient
+	}
 	clusterNamespace := getClusterRefNamespace(instance.Namespace, instance.Spec.ClusterRef)
-	var cluster *v1beta1.KafkaCluster
-	if cluster, err = k8sutil.LookupKafkaCluster(ctx, r.Client, instance.Spec.ClusterRef.Name, clusterNamespace); err != nil {
-		// This shouldn't trigger anymore, but leaving it here as a safetybelt
-		if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
+	cluster, err := k8sutil.LookupKafkaCluster(ctx, clusterReader, instance.Spec.ClusterRef.Name, clusterNamespace)
+	if err != nil {
+		if deleting && apierrors.IsNotFound(err) {
 			reqLogger.Info("Cluster is gone already, there is nothing we can do")
 			if err = r.removeFinalizer(ctx, instance); err != nil {
 				return requeueWithError(reqLogger, "failed to remove finalizer from kafkauser", err)
@@ -195,28 +201,32 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 		return requeueWithError(reqLogger, "failed to lookup referenced cluster", err)
 	}
 
-	var kafkaUser string
+	clusterDeleting := k8sutil.IsMarkedForDeletion(cluster.ObjectMeta)
+	if clusterDeleting && !deleting {
+		return reconciled()
+	}
 
-	if instance.Spec.GetIfCertShouldBeCreated() {
+	createCert := instance.Spec.GetIfCertShouldBeCreated()
+	var pkiManager pkicommon.Manager
+	if createCert {
+		pkiManager = r.pkiManagerForUser(cluster, instance)
+	}
+	if deleting {
+		return r.finalizeKafkaUser(ctx, cluster, instance, pkiManager)
+	}
+
+	var kafkaUser string
+	if createCert {
 		// Validate the KafkaUser instance annotations before creating a certificate request
 		err := instance.Spec.ValidateAnnotations()
 		if err != nil {
 			return requeueWithError(reqLogger, "failed to reconcile kafkauser while validating annotations", err)
 		}
 
-		// Avoid panic if the user wants to create a kafka user but the cluster is in plaintext mode
 		// TODO: refactor this and use webhook to validate if the cluster is eligible to create a kafka user
-		if cluster.Spec.ListenersConfig.SSLSecrets == nil && instance.Spec.PKIBackendSpec == nil {
+		if pkiManager == nil {
 			return requeueWithError(reqLogger, "could not create kafka user since user specific PKI not configured", errors.New("failed to create kafka user"))
 		}
-		var backend v1beta1.PKIBackend
-		if instance.Spec.PKIBackendSpec != nil {
-			backend = v1beta1.PKIBackend(instance.Spec.PKIBackendSpec.PKIBackend)
-		} else {
-			backend = v1beta1.PKIBackendProvided
-		}
-
-		pkiManager := pki.GetPKIManager(r.Client, cluster, backend)
 
 		user, err := pkiManager.ReconcileUserCertificate(ctx, instance, r.Scheme, cluster.Spec.GetKubernetesClusterDomain())
 		if err != nil {
@@ -235,13 +245,6 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 					RequeueAfter: time.Duration(15) * time.Second,
 				}, nil
 			default:
-				if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
-					reqLogger.Info("Kafka user marked for deletion before creating certificates")
-					if err = r.removeFinalizer(ctx, instance); err != nil {
-						return requeueWithError(reqLogger, "failed to remove finalizer from kafkauser", err)
-					}
-					return reconciled()
-				}
 				return requeueWithError(reqLogger, "failed to reconcile user secret", err)
 			}
 		}
@@ -250,20 +253,8 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 			reqLogger.Error(err, "could not get Distinguished Name from the generated TLS certificate", "cert", string(user.Certificate))
 			return ctrl.Result{}, err
 		}
-		// check if marked for deletion and remove created certs
-		if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
-			reqLogger.Info("Kafka user is marked for deletion, revoking certificates")
-			if err = pkiManager.FinalizeUserCertificate(ctx, instance); err != nil {
-				return requeueWithError(reqLogger, "failed to finalize user certificate", err)
-			}
-		}
 	} else {
 		kafkaUser = fmt.Sprintf("CN=%s", instance.Name)
-	}
-
-	// check if marked for deletion and remove kafka ACLs
-	if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
-		return r.checkFinalizers(ctx, cluster, instance, kafkaUser)
 	}
 
 	// ensure a kafkaCluster label
@@ -311,6 +302,16 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 	return reconciled()
 }
 
+func (r *KafkaUserReconciler) pkiManagerForUser(cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser) pkicommon.Manager {
+	if user.Spec.PKIBackendSpec != nil {
+		return pki.GetPKIManager(r.Client, cluster, v1beta1.PKIBackend(user.Spec.PKIBackendSpec.PKIBackend))
+	}
+	if cluster.Spec.ListenersConfig.SSLSecrets != nil {
+		return pki.GetPKIManager(r.Client, cluster, v1beta1.PKIBackendProvided)
+	}
+	return nil
+}
+
 func (r *KafkaUserReconciler) ensureClusterLabel(ctx context.Context, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser) (*v1alpha1.KafkaUser, error) {
 	labels := applyClusterRefLabel(cluster, user.GetLabels())
 	if !reflect.DeepEqual(labels, user.GetLabels()) {
@@ -330,20 +331,26 @@ func (r *KafkaUserReconciler) updateAndFetchLatest(ctx context.Context, user *v1
 	return user, nil
 }
 
-func (r *KafkaUserReconciler) checkFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster, instance *v1alpha1.KafkaUser, user string) (reconcile.Result, error) {
+func (r *KafkaUserReconciler) finalizeKafkaUser(ctx context.Context, cluster *v1beta1.KafkaCluster, instance *v1alpha1.KafkaUser,
+	pkiManager pkicommon.Manager,
+) (reconcile.Result, error) {
 	reqLogger := logr.FromContextOrDiscard(ctx)
-	// run finalizers
-	var err error
-	if apiutil.StringSliceContains(instance.GetFinalizers(), userFinalizer) {
-		if len(instance.Spec.TopicGrants) > 0 {
-			for _, topicGrant := range instance.Spec.TopicGrants {
-				if err = r.finalizeKafkaUserACLs(reqLogger, cluster, user, topicGrant.PatternType); err != nil {
-					return requeueWithError(reqLogger, "failed to finalize kafkauser", err)
-				}
-			}
+	hasFinalizer := apiutil.StringSliceContains(instance.Finalizers, userFinalizer)
+	if hasFinalizer && len(instance.Spec.TopicGrants) > 0 {
+		if cluster.Spec.KRaftMode && k8sutil.IsMarkedForDeletion(cluster.ObjectMeta) {
+			reqLogger.Info("Skipping Kafka ACL cleanup during KRaft cluster teardown", "user", instance.Name)
+		} else if err := r.finalizeKafkaUserACLs(ctx, cluster, instance); err != nil {
+			return requeueWithError(reqLogger, "failed to finalize kafkauser ACLs", err)
 		}
-		// remove finalizer
-		if err = r.removeFinalizer(ctx, instance); err != nil {
+	}
+	if pkiManager != nil {
+		reqLogger.Info("Kafka user is marked for deletion, revoking certificates")
+		if err := pkiManager.FinalizeUserCertificate(ctx, instance); err != nil {
+			return requeueWithError(reqLogger, "failed to finalize user certificate", err)
+		}
+	}
+	if hasFinalizer {
+		if err := r.removeFinalizer(ctx, instance); err != nil {
 			return requeueWithError(reqLogger, "failed to remove finalizer from kafkauser", err)
 		}
 	}
@@ -356,22 +363,28 @@ func (r *KafkaUserReconciler) removeFinalizer(ctx context.Context, user *v1alpha
 	return err
 }
 
-func (r *KafkaUserReconciler) finalizeKafkaUserACLs(reqLogger logr.Logger, cluster *v1beta1.KafkaCluster, user string, patternType v1alpha1.KafkaPatternType) error {
-	if k8sutil.IsMarkedForDeletion(cluster.ObjectMeta) {
-		reqLogger.Info("Cluster is being deleted, skipping ACL deletion")
-		return nil
+func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser) error {
+	principal := fmt.Sprintf("CN=%s", user.Name)
+	if user.Spec.GetIfCertShouldBeCreated() {
+		var secret corev1.Secret
+		if err := r.DirectClient.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: user.Spec.SecretName}, &secret); err != nil {
+			return fmt.Errorf("read existing user certificate for ACL cleanup: %w", err)
+		}
+		cert := pkicommon.UserCertificate{Certificate: secret.Data[corev1.TLSCertKey]}
+		dn, err := cert.GetDistinguishedName()
+		if err != nil {
+			return fmt.Errorf("read user certificate subject for ACL cleanup: %w", err)
+		}
+		principal = dn
 	}
-	var err error
-	reqLogger.Info("Deleting user ACLs from kafka")
+
+	logr.FromContextOrDiscard(ctx).Info("Deleting user ACLs from Kafka", "user", user.Name)
 	broker, close, err := newKafkaFromCluster(r.Client, cluster)
 	if err != nil {
 		return err
 	}
 	defer close()
-	if err = broker.DeleteUserACLs(user, patternType); err != nil {
-		return err
-	}
-	return nil
+	return broker.DeleteUserACLs(principal, user.Spec.TopicGrants)
 }
 
 func (r *KafkaUserReconciler) addFinalizer(reqLogger logr.Logger, user *v1alpha1.KafkaUser) {

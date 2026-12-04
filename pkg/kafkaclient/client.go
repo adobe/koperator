@@ -64,7 +64,7 @@ type KafkaClient interface {
 	DescribeTopic(string) (*TopicMetadata, error)
 	CreateUserACLs(v1alpha1.KafkaAccessType, v1alpha1.KafkaPatternType, string, string) error
 	ListUserACLs() ([]ACL, error)
-	DeleteUserACLs(string, v1alpha1.KafkaPatternType) error
+	DeleteUserACLs(string, []v1alpha1.UserTopicGrant) error
 
 	Brokers() map[int32]string
 	DescribeCluster() ([]Broker, int32, error)

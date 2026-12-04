@@ -19,6 +19,8 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"emperror.dev/errors"
@@ -224,6 +226,18 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		return reconciled()
 	}
 
+	fresh := &v1beta1.KafkaCluster{}
+	if err := r.DirectClient.Get(ctx, client.ObjectKeyFromObject(cluster), fresh); err != nil {
+		if apiErrors.IsNotFound(err) {
+			return reconciled()
+		}
+		return requeueWithError(log, "failed to refresh deleting kafkacluster", err)
+	}
+	if fresh.UID != cluster.UID || !apiutil.StringSliceContains(fresh.Finalizers, clusterFinalizer) {
+		return reconciled()
+	}
+	cluster = fresh
+
 	var err error
 
 	var namespaces []string
@@ -264,25 +278,27 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		}
 	}
 
-	// If any of the topics still exist, it means their finalizer is still running.
-	// Wait to make sure we have fully cleaned up zookeeper. Also if we delete
-	// our kafkausers before all topics are finished cleaning up, we will lose
-	// our controller certificate.
-	log.Info("Ensuring all topics have finished cleaning up")
-	var childTopics v1alpha1.KafkaTopicList
-	if err = r.List(
-		ctx,
-		&childTopics,
-		client.InNamespace(metav1.NamespaceAll),
-		client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)},
-	); err != nil {
+	// Wait for the topic resources to disappear before continuing teardown.
+	if topic, err := r.topicBlockingTeardown(ctx, cluster); err != nil {
 		return requeueWithError(log, "failed to list kafkatopics", err)
+	} else if topic != "" {
+		log.Info("Still waiting for KafkaTopic deletion", "topic", topic)
+		return requeueAfter(3)
 	}
-	if len(childTopics.Items) > 0 {
-		log.Info(fmt.Sprintf("Still waiting for the following topics to be deleted: %v", topicListToStrSlice(childTopics)))
-		return ctrl.Result{
-			RequeueAfter: time.Duration(3) * time.Second,
-		}, nil
+
+	if cluster.Spec.KRaftMode {
+		wait, err := r.reconcileBrokerFirstTeardown(ctx, cluster, time.Now())
+		if err != nil {
+			return requeueWithError(log, "failed to finalize KRaft brokers", err)
+		}
+		if wait > 0 {
+			return ctrl.Result{RequeueAfter: wait}, nil
+		}
+	} else if waiting, err := r.reconcileZooKeeperUserACLTeardown(ctx, cluster); err != nil {
+		return requeueWithError(log, "failed to start ZooKeeper user ACL cleanup", err)
+	} else if waiting {
+		log.Info("Still waiting for KafkaUser ACL cleanup")
+		return requeueAfter(3)
 	}
 
 	// If we haven't deleted all kafkausers yet, iterate namespaces and delete all kafkausers
@@ -307,8 +323,6 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		}
 	}
 	if cluster.Spec.ListenersConfig.SSLSecrets != nil {
-		// Do any necessary PKI cleanup - a PKI backend should make sure any
-		// user finalizations are done before it does its final cleanup
 		log.Info("Tearing down any PKI resources for the kafkacluster")
 		if err = pki.GetPKIManager(r.Client, cluster, v1beta1.PKIBackendProvided).FinalizePKI(ctx); err != nil {
 			// Use errors.As for consistency with the rest of the controller
@@ -335,12 +349,51 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 	return ctrl.Result{}, nil
 }
 
-func topicListToStrSlice(list v1alpha1.KafkaTopicList) []string {
-	names := make([]string, 0)
-	for _, topic := range list.Items {
-		names = append(names, fmt.Sprintf("%s/%s", topic.Namespace, topic.Name))
+func (r *KafkaClusterReconciler) topicBlockingTeardown(ctx context.Context, cluster *v1beta1.KafkaCluster) (string, error) {
+	for _, ns := range r.teardownListNamespaces() {
+		var topics v1alpha1.KafkaTopicList
+		// A cached empty list cannot authorize broker shutdown.
+		if err := r.DirectClient.List(ctx, &topics, client.InNamespace(strings.TrimSpace(ns)),
+			client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)}); err != nil {
+			return "", err
+		}
+		if len(topics.Items) > 0 {
+			return client.ObjectKeyFromObject(&topics.Items[0]).String(), nil
+		}
 	}
-	return names
+	return "", nil
+}
+
+// Delete users with ACLs first so broker and operator credentials survive until ACL cleanup finishes.
+func (r *KafkaClusterReconciler) reconcileZooKeeperUserACLTeardown(ctx context.Context, cluster *v1beta1.KafkaCluster) (bool, error) {
+	waiting := false
+	for _, ns := range r.teardownListNamespaces() {
+		var users v1alpha1.KafkaUserList
+		if err := r.DirectClient.List(ctx, &users, client.InNamespace(strings.TrimSpace(ns)),
+			client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)}); err != nil {
+			return false, err
+		}
+		for i := range users.Items {
+			user := &users.Items[i]
+			if len(user.Spec.TopicGrants) == 0 || !apiutil.StringSliceContains(user.Finalizers, userFinalizer) {
+				continue
+			}
+			if user.DeletionTimestamp.IsZero() {
+				if err := r.Delete(ctx, user, client.Preconditions{UID: &user.UID, ResourceVersion: &user.ResourceVersion}); client.IgnoreNotFound(err) != nil {
+					return false, err
+				}
+			}
+			waiting = true
+		}
+	}
+	return waiting, nil
+}
+
+func (r *KafkaClusterReconciler) teardownListNamespaces() []string {
+	if len(r.Namespaces) == 0 || slices.ContainsFunc(r.Namespaces, func(ns string) bool { return strings.TrimSpace(ns) == "" }) {
+		return []string{metav1.NamespaceAll}
+	}
+	return r.Namespaces
 }
 
 func (r *KafkaClusterReconciler) ensureFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster) (updated *v1beta1.KafkaCluster, err error) {

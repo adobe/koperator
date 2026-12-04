@@ -21,6 +21,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kmsg"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
@@ -81,10 +83,12 @@ func (m *mockKafkaClient) CreateTopic(opts *CreateTopicOptions) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.topics[opts.Name]; exists {
-		return errors.New("already exists")
+		return kerr.TopicAlreadyExists
 	}
-	m.topics[opts.Name] = TopicDetail{
-		NumPartitions: opts.Partitions, ReplicationFactor: opts.ReplicationFactor, ConfigEntries: opts.Config,
+	if !opts.ValidateOnly {
+		m.topics[opts.Name] = TopicDetail{
+			NumPartitions: opts.Partitions, ReplicationFactor: opts.ReplicationFactor, ConfigEntries: opts.Config,
+		}
 	}
 	return nil
 }
@@ -93,7 +97,7 @@ func (m *mockKafkaClient) DeleteTopic(name string, _ bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.topics[name]; !exists {
-		return errors.New("does not exist")
+		return kerr.UnknownTopicOrPartition
 	}
 	delete(m.topics, name)
 	return nil
@@ -137,10 +141,7 @@ func (m *mockKafkaClient) CreateUserACLs(access v1alpha1.KafkaAccessType, patter
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, binding := range append(common, specific...) {
-		m.acls[ACL{
-			ResourceType: binding.ResourceType.String(), ResourceName: binding.ResourceName, PatternType: binding.ResourcePatternType.String(),
-			Principal: binding.Principal, Host: binding.Host, Operation: binding.Operation.String(), Permission: binding.PermissionType.String(),
-		}] = struct{}{}
+		m.acls[mockACL(binding)] = struct{}{}
 	}
 	return nil
 }
@@ -151,12 +152,24 @@ func (m *mockKafkaClient) ListUserACLs() ([]ACL, error) {
 	return slices.Collect(maps.Keys(m.acls)), nil
 }
 
-func (m *mockKafkaClient) DeleteUserACLs(_ string, _ v1alpha1.KafkaPatternType) error {
+func (m *mockKafkaClient) DeleteUserACLs(dn string, grants []v1alpha1.UserTopicGrant) error {
+	bindings, err := userACLsToDelete(dn, grants)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// The controller test fixture calls this method to reset the mock.
-	clear(m.acls)
+	for _, binding := range bindings {
+		delete(m.acls, mockACL(binding))
+	}
 	return nil
+}
+
+func mockACL(binding kmsg.CreateACLsRequestCreation) ACL {
+	return ACL{
+		ResourceType: binding.ResourceType.String(), ResourceName: binding.ResourceName, PatternType: binding.ResourcePatternType.String(),
+		Principal: binding.Principal, Host: binding.Host, Operation: binding.Operation.String(), Permission: binding.PermissionType.String(),
+	}
 }
 
 func (m *mockKafkaClient) ReplicaHealth() ([]int32, []int32, error) { return nil, nil, nil }

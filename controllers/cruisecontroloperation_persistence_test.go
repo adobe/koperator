@@ -174,12 +174,13 @@ func TestCruiseControlResultPersistence(t *testing.T) {
 					List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 						options := (&client.ListOptions{}).ApplyOptions(opts)
 						require.Equal(t, "ns", options.Namespace)
-						if tt.conflicts == 0 && tt.mode == "" {
-							require.Nil(t, options.LabelSelector, "scheduling uses the full namespace list")
-						}
+						require.Nil(t, options.LabelSelector, "scheduling uses the full namespace list")
 						return c.List(ctx, list, opts...)
 					},
 					Get: func(ctx context.Context, c client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if _, parent := obj.(*v1beta1.KafkaCluster); parent {
+							return c.Get(ctx, k, obj, opts...)
+						}
 						reads++
 						require.Equal(t, key, k, "refresh the selected operation, not the reconcile request")
 						require.Positive(t, writes, "refresh only after a conflicting write")

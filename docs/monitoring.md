@@ -46,8 +46,12 @@ API-server read, without resubmitting the request. A failed refresh or a change
 to the submitted task or its target cluster stops the retry. This does not
 apply to `/state` health probes.
 
-During deletion the operator keeps polling the original task ID. A stop
-acknowledgement does not count as completion of that task. A rejected stop
+When you delete an operation, the operator polls and stops its task only while
+the original KafkaCluster is live. If the cluster is deleting, gone, or
+replaced, the operator removes its finalizer without polling or stopping the
+task.
+
+A stop acknowledgement does not count as completion of a task. A rejected stop
 records a failure without the request URL or raw error text and leaves the
 finalizer in place. If a later poll omits the original task ID, the operator
 treats the missing result as a failure and can finish deletion without confirming
