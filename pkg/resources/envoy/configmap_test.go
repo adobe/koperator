@@ -144,7 +144,7 @@ typedConfig:
   logFormat:
     textFormatSource:
       inlineString: |
-        [%START_TIME%] chain=broker_101 src=%DOWNSTREAM_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+        [%START_TIME%] chain=broker_101 src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
   path: /dev/stdout
 `
 
@@ -495,6 +495,84 @@ func TestGenerateEnvoyConfigChainSamplers(t *testing.T) {
 	}
 }
 
+// allListeners returns every rendered listener.
+func allListeners(config map[string]any) []map[string]any {
+	staticResources, _ := config["staticResources"].(map[string]any)
+	listeners, _ := staticResources["listeners"].([]any)
+
+	result := make([]map[string]any, 0, len(listeners))
+	for _, entry := range listeners {
+		if listenerMap, ok := entry.(map[string]any); ok {
+			result = append(result, listenerMap)
+		}
+	}
+
+	return result
+}
+
+// listenerFilterNames returns the listener filter names of every listener that
+// has any, in rendered order.
+func listenerFilterNames(config map[string]any) [][]string {
+	var result [][]string
+
+	for _, listenerMap := range allListeners(config) {
+		filters, _ := listenerMap["listenerFilters"].([]any)
+		if len(filters) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(filters))
+		for _, entry := range filters {
+			filter, _ := entry.(map[string]any)
+			name, _ := filter["name"].(string)
+			names = append(names, name)
+		}
+		result = append(result, names)
+	}
+
+	return result
+}
+
+// TestGenerateEnvoyConfigProxyProtocol checks where the PROXY protocol listener
+// filter is rendered: on every TLS listener. It must come before tls_inspector, because the PROXY
+// header precedes the ClientHello, and must keep accepting connections that
+// carry no header, or the ingress breaks until the load balancer sends one.
+func TestGenerateEnvoyConfigProxyProtocol(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		name       string
+		tlsEnabled bool
+		want       [][]string
+	}{
+		{name: "tls listener", tlsEnabled: true, want: [][]string{{wellknown.ProxyProtocol, "tls_inspector"}}},
+		{name: "plaintext listener", tlsEnabled: false, want: nil},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := parseRendered(t, renderEnvoyConfig(t, testCase.tlsEnabled))
+
+			if got := listenerFilterNames(config); !slices.EqualFunc(got, testCase.want, slices.Equal[[]string]) {
+				t.Errorf("listener filters = %v, want %v", got, testCase.want)
+			}
+
+			for _, listenerMap := range allListeners(config) {
+				filters, _ := listenerMap["listenerFilters"].([]any)
+				for _, entry := range filters {
+					filter, _ := entry.(map[string]any)
+					if filter["name"] != wellknown.ProxyProtocol {
+						continue
+					}
+					typedConfig, _ := filter["typedConfig"].(map[string]any)
+					if typedConfig["allowRequestsWithoutProxyProtocol"] != true {
+						t.Error("the PROXY protocol filter rejects connections without a PROXY header, which breaks the ingress until the load balancer sends one")
+					}
+				}
+			}
+		})
+	}
+}
+
 // clusterNames lists the clusters in rendered order.
 func clusterNames(config map[string]any) []string {
 	staticResources, _ := config["staticResources"].(map[string]any)
@@ -730,7 +808,7 @@ func TestNewCatchallFilterChainRendersAsValidated(t *testing.T) {
         logFormat:
           textFormatSource:
             inlineString: |
-              [%START_TIME%] chain=unmatched_sni src=%DOWNSTREAM_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+              [%START_TIME%] chain=unmatched_sni src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
         path: /dev/stdout
     cluster: unmatched-sni-blackhole
     statPrefix: unmatched_sni
