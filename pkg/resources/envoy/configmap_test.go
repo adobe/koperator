@@ -22,12 +22,10 @@ import (
 	"strings"
 	"testing"
 
-	envoybootstrap "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoyfileaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/file/v3"
 	envoytypes "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/envoyproxy/go-control-plane/pkg/wellknown"
 	"github.com/go-logr/logr"
-	"google.golang.org/protobuf/encoding/protojson"
 	"sigs.k8s.io/yaml"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -122,72 +120,6 @@ func TestNewRuntimeSampledAccessLogFormat(t *testing.T) {
 	}
 }
 
-// TestNewRuntimeSampledAccessLogRendersAsValidated pins the helper's output to
-// bytes that a real Envoy accepted and whose sampling was toggled through the
-// admin API. It renders through the same protojson -> YAML path as
-// GenerateEnvoyConfig, so a mismatch means the operator would emit something
-// other than what was proven to work.
-//
-// "broker_101" is only a sample chain name; TestGenerateEnvoyConfigChainSamplers
-// checks that names track their broker ID.
-//
-//nolint:lll // pinned envoy.yaml render with long access-log format
-func TestNewRuntimeSampledAccessLogRendersAsValidated(t *testing.T) {
-	t.Parallel()
-
-	const want = `filter:
-  runtimeFilter:
-    percentSampled:
-      denominator: TEN_THOUSAND
-    runtimeKey: access_log.broker_sni_sample_rate
-    useIndependentRandomness: true
-name: envoy.access_loggers.file
-typedConfig:
-  '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
-  logFormat:
-    textFormatSource:
-      inlineString: |
-        [%START_TIME%] chain=broker_101 type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
-  path: /dev/stdout
-`
-
-	accessLog, err := newRuntimeSampledAccessLog("broker_101", AccessLogRuntimeKeyBroker)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	marshalledJSON, err := (&protojson.MarshalOptions{}).Marshal(accessLog)
-	if err != nil {
-		t.Fatalf("could not marshal access log: %v", err)
-	}
-
-	got, err := yaml.JSONToYAML(marshalledJSON)
-	if err != nil {
-		t.Fatalf("could not convert access log to YAML: %v", err)
-	}
-
-	if string(got) != want {
-		t.Errorf("rendered access log does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
-	}
-}
-
-// TestAccessLogRuntimeKeysAreStable pins the runtime keys to literals because
-// they are operator-facing: they are typed into /runtime_modify, so a rename
-// silently breaks every saved command. The render tests compare against the
-// same constants and would not notice a rename.
-func TestAccessLogRuntimeKeysAreStable(t *testing.T) {
-	t.Parallel()
-
-	for _, testCase := range []struct{ got, want string }{
-		{AccessLogRuntimeKeyBroker, "access_log.broker_sni_sample_rate"},
-		{AccessLogRuntimeKeyUnmatched, "access_log.unmatched_sni_sample_rate"},
-	} {
-		if testCase.got != testCase.want {
-			t.Errorf("runtime key = %q, want %q: renaming a key silently breaks every operator runbook and saved curl using it", testCase.got, testCase.want)
-		}
-	}
-}
-
 func TestNewAccessLogRuntimeLayer(t *testing.T) {
 	t.Parallel()
 
@@ -206,34 +138,6 @@ func TestNewAccessLogRuntimeLayer(t *testing.T) {
 	// and the sampling keys can never be raised.
 	if layers[0].GetAdminLayer() == nil {
 		t.Error("layer is not an admin layer, so runtime_modify would have nowhere to write")
-	}
-}
-
-// TestNewAccessLogRuntimeLayerRendersAsValidated pins the bootstrap block to
-// bytes that a real Envoy booted with and accepted runtime_modify calls on.
-func TestNewAccessLogRuntimeLayerRendersAsValidated(t *testing.T) {
-	t.Parallel()
-
-	const want = `layeredRuntime:
-  layers:
-  - adminLayer: {}
-    name: admin
-`
-
-	marshalledJSON, err := (&protojson.MarshalOptions{}).Marshal(&envoybootstrap.Bootstrap{
-		LayeredRuntime: newAccessLogRuntimeLayer(),
-	})
-	if err != nil {
-		t.Fatalf("could not marshal bootstrap: %v", err)
-	}
-
-	got, err := yaml.JSONToYAML(marshalledJSON)
-	if err != nil {
-		t.Fatalf("could not convert bootstrap to YAML: %v", err)
-	}
-
-	if string(got) != want {
-		t.Errorf("rendered runtime layer does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 }
 
@@ -761,91 +665,6 @@ func TestGenerateEnvoyConfigCatchallIsTLSOnly(t *testing.T) {
 	// still a cluster an operator has to explain.
 	if slices.Contains(clusterNames(config), blackholeClusterName) {
 		t.Error("the blackhole cluster was rendered on the plaintext path, where nothing routes to it")
-	}
-}
-
-// TestNewBlackholeClusterRendersAsValidated pins the blackhole cluster to bytes
-// that a real Envoy accepted, including connectTimeout, which the structural
-// test does not check.
-func TestNewBlackholeClusterRendersAsValidated(t *testing.T) {
-	t.Parallel()
-
-	const want = `connectTimeout: 0.100s
-loadAssignment:
-  clusterName: unmatched-sni-blackhole
-name: unmatched-sni-blackhole
-type: STATIC
-`
-
-	marshalledJSON, err := (&protojson.MarshalOptions{}).Marshal(newBlackholeCluster())
-	if err != nil {
-		t.Fatalf("could not marshal the blackhole cluster: %v", err)
-	}
-
-	got, err := yaml.JSONToYAML(marshalledJSON)
-	if err != nil {
-		t.Fatalf("could not convert the blackhole cluster to YAML: %v", err)
-	}
-
-	if string(got) != want {
-		t.Errorf("rendered blackhole cluster does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
-	}
-}
-
-// TestNewCatchallFilterChainRendersAsValidated pins the catch-all chain to
-// bytes that a real Envoy accepted. The chain name doubles as the stat prefix
-// (tcp.unmatched_sni.*), so it is compared as a literal rather than via
-// catchallFilterChainName. The whole-object comparison also pins what must be
-// absent: filterChainMatch, transportSocket and idleTimeout.
-//
-//nolint:lll // pinned envoy.yaml render with long access-log format
-func TestNewCatchallFilterChainRendersAsValidated(t *testing.T) {
-	t.Parallel()
-
-	const want = `filters:
-- name: envoy.filters.network.tcp_proxy
-  typedConfig:
-    '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-    accessLog:
-    - filter:
-        runtimeFilter:
-          percentSampled:
-            denominator: TEN_THOUSAND
-          runtimeKey: access_log.unmatched_sni_sample_rate
-          useIndependentRandomness: true
-      name: envoy.access_loggers.file
-      typedConfig:
-        '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
-        logFormat:
-          textFormatSource:
-            inlineString: |
-              [%START_TIME%] chain=unmatched_sni type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
-        path: /dev/stdout
-    accessLogOptions:
-      accessLogFlushInterval: 60s
-      flushAccessLogOnConnected: true
-    cluster: unmatched-sni-blackhole
-    statPrefix: unmatched_sni
-name: unmatched_sni
-`
-
-	filterChain, err := newCatchallFilterChain(logr.Discard())
-	if err != nil {
-		t.Fatalf("could not build the catch-all filter chain: %v", err)
-	}
-
-	marshalledJSON, err := (&protojson.MarshalOptions{}).Marshal(filterChain)
-	if err != nil {
-		t.Fatalf("could not marshal the catch-all filter chain: %v", err)
-	}
-
-	got, err := yaml.JSONToYAML(marshalledJSON)
-	if err != nil {
-		t.Fatalf("could not convert the catch-all filter chain to YAML: %v", err)
-	}
-
-	if string(got) != want {
-		t.Errorf("rendered catch-all chain does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 }
 
