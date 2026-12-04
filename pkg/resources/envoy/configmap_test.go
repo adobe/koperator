@@ -36,7 +36,7 @@ import (
 func TestNewRuntimeSampledAccessLog(t *testing.T) {
 	t.Parallel()
 
-	accessLog, err := newRuntimeSampledAccessLog("broker_101", AccessLogRuntimeKeyBroker)
+	accessLog, err := newRuntimeSampledAccessLog("broker_101", accessLogRuntimeKeyBroker)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -50,8 +50,8 @@ func TestNewRuntimeSampledAccessLog(t *testing.T) {
 		t.Fatal("filter is not a runtime filter")
 	}
 
-	if runtimeFilter.GetRuntimeKey() != AccessLogRuntimeKeyBroker {
-		t.Errorf("runtimeKey = %q, want %q", runtimeFilter.GetRuntimeKey(), AccessLogRuntimeKeyBroker)
+	if runtimeFilter.GetRuntimeKey() != accessLogRuntimeKeyBroker {
+		t.Errorf("runtimeKey = %q, want %q", runtimeFilter.GetRuntimeKey(), accessLogRuntimeKeyBroker)
 	}
 
 	if !runtimeFilter.GetUseIndependentRandomness() {
@@ -83,9 +83,9 @@ func TestNewRuntimeSampledAccessLogFormat(t *testing.T) {
 		chainName  string
 		runtimeKey string
 	}{
-		{testName: "per-broker chain", chainName: "broker_101", runtimeKey: AccessLogRuntimeKeyBroker},
-		{testName: "anycast chain", chainName: "anycast", runtimeKey: AccessLogRuntimeKeyBroker},
-		{testName: "catch-all chain", chainName: "unmatched_sni", runtimeKey: AccessLogRuntimeKeyUnmatched},
+		{testName: "per-broker chain", chainName: "broker_101", runtimeKey: accessLogRuntimeKeyBroker},
+		{testName: "anycast chain", chainName: "anycast", runtimeKey: accessLogRuntimeKeyBroker},
+		{testName: "catch-all chain", chainName: "unmatched_sni", runtimeKey: accessLogRuntimeKeyUnmatched},
 	}
 
 	for _, testCase := range testCases {
@@ -359,13 +359,13 @@ func TestGenerateEnvoyConfigChainSamplers(t *testing.T) {
 			// Every broker gets its own chain, and all of them share a single
 			// runtime key with the anycast chain: one admin call covers every
 			// connection that matched a known SNI.
-			want := map[string]string{anycastFilterChainName: AccessLogRuntimeKeyBroker}
+			want := map[string]string{anycastFilterChainName: accessLogRuntimeKeyBroker}
 			for _, brokerID := range testBrokerIDs {
-				want[fmt.Sprintf("broker_%d", brokerID)] = AccessLogRuntimeKeyBroker
+				want[fmt.Sprintf("broker_%d", brokerID)] = accessLogRuntimeKeyBroker
 			}
 			if testCase.tlsEnabled {
 				// The catch-all exists only where chains are selected by SNI.
-				want[catchallFilterChainName] = AccessLogRuntimeKeyUnmatched
+				want[catchallFilterChainName] = accessLogRuntimeKeyUnmatched
 			}
 			got := make(map[string]string, len(want))
 
@@ -677,10 +677,10 @@ func TestAdminRuntimeModifyRegex(t *testing.T) {
 	gate := regexp.MustCompile(adminRuntimeModifyRegex)
 
 	for _, path := range []string{
-		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=10000",
-		"/runtime_modify?" + AccessLogRuntimeKeyUnmatched + "=1",
-		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=10000&" + AccessLogRuntimeKeyUnmatched + "=10000",
-		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=&" + AccessLogRuntimeKeyUnmatched + "=",
+		"/runtime_modify?" + accessLogRuntimeKeyBroker + "=10000",
+		"/runtime_modify?" + accessLogRuntimeKeyUnmatched + "=1",
+		"/runtime_modify?" + accessLogRuntimeKeyBroker + "=10000&" + accessLogRuntimeKeyUnmatched + "=10000",
+		"/runtime_modify?" + accessLogRuntimeKeyBroker + "=&" + accessLogRuntimeKeyUnmatched + "=",
 	} {
 		if !gate.MatchString(path) {
 			t.Errorf("the admin gate blocks %q, which the runbook relies on", path)
@@ -690,10 +690,10 @@ func TestAdminRuntimeModifyRegex(t *testing.T) {
 	for _, path := range []string{
 		"/runtime_modify",
 		"/runtime_modify?some.random.key=1",
-		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=1&envoy.reloadable_features.x=false",
-		"/runtime_modify?" + AccessLogRuntimeKeyBroker + "=1x",
+		"/runtime_modify?" + accessLogRuntimeKeyBroker + "=1&envoy.reloadable_features.x=false",
+		"/runtime_modify?" + accessLogRuntimeKeyBroker + "=1x",
 		"/runtime_modify?%61ccess_log.broker_sni_sample_rate=1",
-		"/runtime_modify/../quitquitquit?" + AccessLogRuntimeKeyBroker + "=1",
+		"/runtime_modify/../quitquitquit?" + accessLogRuntimeKeyBroker + "=1",
 		"/quitquitquit",
 	} {
 		if gate.MatchString(path) {
@@ -765,7 +765,7 @@ func TestGenerateEnvoyConfigListenerRejectedLog(t *testing.T) {
 				t.Fatalf("could not marshal the listener access log: %v", err)
 			}
 			for _, want := range []string{
-				"runtimeKey: " + AccessLogRuntimeKeyUnmatched,
+				"runtimeKey: " + accessLogRuntimeKeyUnmatched,
 				"name: " + celAccessLogFilterName,
 				"expression: xds.filter_chain_name == ''",
 				"chain=" + listenerRejectedLogName + " ",

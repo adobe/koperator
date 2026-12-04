@@ -63,29 +63,20 @@ import (
 // bindAddressAny is the wildcard address Envoy listeners and clusters bind to.
 const bindAddressAny = "0.0.0.0"
 
-// Runtime keys for the access-log samplers. Each is independently settable at
-// runtime through the Envoy admin API, e.g.
-//
-//	curl -X POST 'localhost:8081/runtime_modify?access_log.broker_sni_sample_rate=10000'
-//
-// Values are numerators over accessLogSampleDenominator, so 10000 is 100% and
-// 0 (the rendered default) disables the log entirely.
+// Access-log sampling runtime keys, set via POST /runtime_modify on the admin port.
+// Values are numerators over accessLogSampleDenominator; the rendered default is 0.
 const (
-	// AccessLogRuntimeKeyBroker samples the per-broker and the anycast filter
-	// chains: one knob covers every connection that matched a known SNI.
-	AccessLogRuntimeKeyBroker = "access_log.broker_sni_sample_rate"
-	// AccessLogRuntimeKeyUnmatched samples the catch-all filter chain, which
-	// receives every connection no more specific chain claimed.
-	AccessLogRuntimeKeyUnmatched = "access_log.unmatched_sni_sample_rate"
+	// accessLogRuntimeKeyBroker samples the broker and anycast chains.
+	accessLogRuntimeKeyBroker = "access_log.broker_sni_sample_rate"
+	// accessLogRuntimeKeyUnmatched samples the catch-all chain and listener rejections.
+	accessLogRuntimeKeyUnmatched = "access_log.unmatched_sni_sample_rate"
 )
 
-// accessLogSampleDenominator gives the runtime knobs a 0-10000 range, so a
-// sample rate can be expressed to two decimal places (1 == 0.01%).
+// accessLogSampleDenominator gives the knobs a 0-10000 range (1 == 0.01%).
 const accessLogSampleDenominator = envoytypes.FractionalPercent_TEN_THOUSAND
 
-// Access-log line format, split around the chain name. Concatenated rather than
-// built with fmt.Sprintf, because go vet reads Envoy's %COMMAND% operators as
-// format verbs. Envoy does not append a newline, hence the trailing \n.
+// Access-log format, split around the chain name. Not built with fmt.Sprintf because
+// go vet reads Envoy's %COMMAND% operators as format verbs.
 const (
 	accessLogFormatPrefix = "[%START_TIME%] chain="
 	accessLogFormatSuffix = " type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%" +
@@ -97,23 +88,17 @@ const (
 		" upstream_failure=\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\n"
 )
 
-// accessLogFlushInterval is how often a still-open connection writes an
-// intermediate line (type=TcpPeriodic). Kafka connections live for hours, and
-// without it they would be logged only at close (type=TcpConnectionEnd).
+// accessLogFlushInterval makes long-lived connections log periodically, not only at close.
 const accessLogFlushInterval = 60 * time.Second
 
 // accessLogRuntimeLayerName is shown by the /runtime admin endpoint.
 const accessLogRuntimeLayerName = "admin"
 
-// newAccessLogRuntimeLayer builds the admin runtime layer that /runtime_modify
-// writes to. Values set this way live only in the Envoy process and are lost on
-// restart.
+// newAccessLogRuntimeLayer builds the in-memory layer /runtime_modify writes to (lost on restart).
 func newAccessLogRuntimeLayer() *envoybootstrap.LayeredRuntime {
 	return &envoybootstrap.LayeredRuntime{
 		Layers: []*envoybootstrap.RuntimeLayer{{
 			Name: accessLogRuntimeLayerName,
-			// RuntimeLayer_AdminLayer_ (with the trailing underscore) is the
-			// oneof wrapper; RuntimeLayer_AdminLayer is the message it holds.
 			LayerSpecifier: &envoybootstrap.RuntimeLayer_AdminLayer_{
 				AdminLayer: &envoybootstrap.RuntimeLayer_AdminLayer{},
 			},
@@ -121,10 +106,7 @@ func newAccessLogRuntimeLayer() *envoybootstrap.LayeredRuntime {
 	}
 }
 
-// newRuntimeSampledAccessLog builds a /dev/stdout access log for the chain named
-// chainName, sampled at the rate found at runtimeKey. The rendered fallback is
-// 0%, so nothing is logged until runtimeKey is raised through the admin API.
-// chainName is included in every line to tell the chains apart.
+// newRuntimeSampledAccessLog builds a stdout access log for chainName, sampled on runtimeKey.
 func newRuntimeSampledAccessLog(chainName, runtimeKey string) (*envoyaccesslog.AccessLog, error) {
 	fileAccessLog := &envoyfileaccesslog.FileAccessLog{
 		Path: "/dev/stdout",
@@ -168,25 +150,15 @@ func newRuntimeSampledAccessLog(chainName, runtimeKey string) (*envoyaccesslog.A
 	}, nil
 }
 
-// brokerFilterChainName names a broker's filter chain. It differs on purpose
-// from the cluster name ("broker-<id>") and the stat prefix ("broker_tcp-<id>").
 func brokerFilterChainName(brokerId int) string {
 	return fmt.Sprintf("broker_%d", brokerId)
 }
 
-// anycastFilterChainName names the anycast chain. Its stat prefix stays
-// "all-brokers" so existing dashboards keep working.
 const anycastFilterChainName = "anycast"
 
-// attachAccessLogSampler adds the sampled access log to tcpProxy. It must run
-// before tcpProxy is marshalled into a filter chain, and the caller must set
-// FilterChain.Name to chainName.
-//
-// Besides the line at close, a line is written once the upstream connects
-// (type=TcpUpstreamConnected) and every accessLogFlushInterval while the
-// connection stays open, so long-lived connections show up while sampling is
-// on. The sampler decides each line independently: below 100%, a connection
-// may be logged at connect but not at close.
+// attachAccessLogSampler adds the sampled access log to tcpProxy; the caller must name the
+// filter chain chainName. Lines are also written on upstream connect and every
+// accessLogFlushInterval, each sampled independently.
 func attachAccessLogSampler(tcpProxy *envoytcpproxy.TcpProxy, chainName, runtimeKey string) error {
 	accessLog, err := newRuntimeSampledAccessLog(chainName, runtimeKey)
 	if err != nil {
@@ -201,18 +173,14 @@ func attachAccessLogSampler(tcpProxy *envoytcpproxy.TcpProxy, chainName, runtime
 	return nil
 }
 
-// catchallFilterChainName names the chain that receives connections no broker
-// or anycast chain matched (plaintext, unknown or missing SNI). It doubles as
-// the chain's stat prefix.
+// catchallFilterChainName is the chain for unknown or missing SNI; also its stat prefix.
 const catchallFilterChainName = "unmatched_sni"
 
-// blackholeClusterName is the endpoint-less cluster the catch-all routes to:
-// the connection is logged, then fails with flags=UH.
+// blackholeClusterName is the endpoint-less cluster the catch-all routes to (flags=UH).
 const blackholeClusterName = "unmatched-sni-blackhole"
 
-// newCatchallFilterChain builds the catch-all chain. It has no FilterChainMatch,
-// which makes it the fallback, and no TransportSocket, because the traffic it
-// receives is often not valid TLS and a failed handshake would skip the log.
+// newCatchallFilterChain builds the catch-all chain: no FilterChainMatch, so it is the
+// fallback, and no TransportSocket, so non-TLS traffic is still logged.
 func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error) {
 	tcpProxy := &envoytcpproxy.TcpProxy{
 		StatPrefix: catchallFilterChainName,
@@ -221,7 +189,7 @@ func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error)
 		},
 	}
 
-	if err := attachAccessLogSampler(tcpProxy, catchallFilterChainName, AccessLogRuntimeKeyUnmatched); err != nil {
+	if err := attachAccessLogSampler(tcpProxy, catchallFilterChainName, accessLogRuntimeKeyUnmatched); err != nil {
 		return nil, err
 	}
 
@@ -234,20 +202,16 @@ func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error)
 	return filterChain, nil
 }
 
-// listenerRejectedLogName labels log lines for connections the listener
-// rejected before any filter chain was chosen, e.g. a malformed PROXY header or
-// a listener filter timeout. No chain would log these otherwise.
+// listenerRejectedLogName labels connections closed before a chain was chosen,
+// e.g. a malformed PROXY header or a listener filter timeout.
 const listenerRejectedLogName = "listener_rejected"
 
-// celAccessLogFilterName is Envoy's CEL access-log filter extension.
 const celAccessLogFilterName = "envoy.access_loggers.extension_filters.cel"
 
-// newListenerRejectedAccessLog builds the listener-level access log, sampled on
-// AccessLogRuntimeKeyUnmatched. Envoy runs a listener's access log for every
-// connection, so a CEL filter keeps only the ones that never reached a filter
-// chain; the rest are already logged by their chain.
+// newListenerRejectedAccessLog builds the listener access log. Envoy runs it for every
+// connection, so a CEL filter keeps only those that never reached a chain.
 func newListenerRejectedAccessLog() (*envoyaccesslog.AccessLog, error) {
-	accessLog, err := newRuntimeSampledAccessLog(listenerRejectedLogName, AccessLogRuntimeKeyUnmatched)
+	accessLog, err := newRuntimeSampledAccessLog(listenerRejectedLogName, accessLogRuntimeKeyUnmatched)
 	if err != nil {
 		return nil, err
 	}
@@ -280,13 +244,9 @@ func newListenerRejectedAccessLog() (*envoyaccesslog.AccessLog, error) {
 	return accessLog, nil
 }
 
-// newProxyProtocolListenerFilter builds the PROXY protocol listener filter. It
-// must precede tls_inspector, because the PROXY header arrives before the TLS
-// ClientHello. When a header is present, src= in the access log is the client
-// it names and peer= is the directly connected address (the load balancer).
-// Connections without a header are still accepted, so the filter is safe to
-// render before the load balancer sends one; until then, though, any client can
-// send its own header and set src= to an address of its choosing.
+// newProxyProtocolListenerFilter must precede tls_inspector, as the PROXY header comes
+// before the ClientHello. Headerless connections are accepted, so until the load balancer
+// sends PROXY, clients can set src= themselves; peer= is always the direct address.
 func newProxyProtocolListenerFilter() (*envoylistener.ListenerFilter, error) {
 	pbProxyProtocol, err := anypb.New(&proxyprotocolv3.ProxyProtocol{
 		AllowRequestsWithoutProxyProtocol: true,
@@ -303,8 +263,7 @@ func newProxyProtocolListenerFilter() (*envoylistener.ListenerFilter, error) {
 	}, nil
 }
 
-// newBlackholeCluster builds the blackhole cluster. Envoy rejects a STATIC
-// cluster without a LoadAssignment, so an empty one is set.
+// newBlackholeCluster sets an empty LoadAssignment, which Envoy requires for STATIC clusters.
 func newBlackholeCluster() *envoycluster.Cluster {
 	return &envoycluster.Cluster{
 		Name:                 blackholeClusterName,
@@ -316,25 +275,18 @@ func newBlackholeCluster() *envoycluster.Cluster {
 	}
 }
 
-// The admin API is served on a Unix socket in the abstract namespace (no file
-// to create, private to the pod's network namespace) and reached through the
-// admin gate: an HTTP listener on the configured admin port that proxies GETs,
-// allows POST /runtime_modify only for the access-log sampling keys, and answers every
-// other request with 403. Envoy itself cannot restrict which runtime keys
-// /runtime_modify sets, nor block its other mutating endpoints
-// (/quitquitquit, /drain_listeners, /healthcheck/fail, /logging, ...).
+// The admin API listens on an abstract Unix socket, private to the pod. The admin port is
+// served by a gate that proxies GETs, allows POST /runtime_modify only for the sampling
+// keys and answers 403 otherwise; Envoy cannot restrict these by itself.
 const (
 	adminPipePath    = "@koperator-envoy-admin"
 	adminClusterName = "envoy-admin"
 	adminGateName    = "admin_gate"
 )
 
-// adminRuntimeModifyRegex matches the full :path (query string included) of a
-// POST /runtime_modify that sets only the access-log sampling keys, one or both;
-// an empty value resets a key. Anything else, including URL-encoded key names,
-// does not match. It is written out by hand rather than built from the key
-// constants, because Envoy rejects regexes over an RE2 program size of 100;
-// TestAdminRuntimeModifyRegex keeps the two in sync.
+// adminRuntimeModifyRegex matches a /runtime_modify :path setting only the sampling keys.
+// Hand-written because Envoy caps RE2 program size at 100; TestAdminRuntimeModifyRegex
+// keeps it in sync with the key constants.
 const adminRuntimeModifyRegex = `^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$`
 
 func adminPipeAddress() *envoycore.Address {
@@ -354,7 +306,6 @@ func exactHeaderMatcher(name, value string) *envoyroute.HeaderMatcher {
 	}
 }
 
-// newAdminGateListener builds the admin gate listener on adminPort.
 func newAdminGateListener(adminPort int32) (*envoylistener.Listener, error) {
 	toAdmin := &envoyroute.Route_Route{
 		Route: &envoyroute.RouteAction{
@@ -449,7 +400,6 @@ func newAdminGateListener(adminPort int32) (*envoylistener.Listener, error) {
 	}, nil
 }
 
-// newAdminCluster builds the cluster the admin gate proxies to.
 func newAdminCluster() *envoycluster.Cluster {
 	return &envoycluster.Cluster{
 		Name:                 adminClusterName,
@@ -743,7 +693,7 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 			}
 
 			brokerChainName := brokerFilterChainName(brokerId)
-			if err := attachAccessLogSampler(tcpProxy, brokerChainName, AccessLogRuntimeKeyBroker); err != nil {
+			if err := attachAccessLogSampler(tcpProxy, brokerChainName, accessLogRuntimeKeyBroker); err != nil {
 				log.Error(err, "Unable to generate broker envoy access log")
 				return ""
 			}
@@ -847,7 +797,7 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		},
 	}
 
-	if err := attachAccessLogSampler(tcpProxy, anycastFilterChainName, AccessLogRuntimeKeyBroker); err != nil {
+	if err := attachAccessLogSampler(tcpProxy, anycastFilterChainName, accessLogRuntimeKeyBroker); err != nil {
 		log.Error(err, "Unable to generate anycast envoy access log")
 		return ""
 	}
@@ -871,9 +821,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 
 	tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], filterChain)
 
-	// The catch-all is appended last, for readability. TLS only: on the
-	// plaintext path each listener already has an unrestricted chain, and
-	// Envoy rejects two chains with identical match rules.
+	// TLS only: plaintext listeners already have an unrestricted chain, and Envoy
+	// rejects two chains with identical match rules.
 	if elistener.TLSEnabled() {
 		catchallChain, err := newCatchallFilterChain(log)
 		if err != nil {
@@ -948,8 +897,6 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 	}
 	listeners = append(listeners, adminGateListener)
 
-	// Appended before the anycast cluster to keep the rendered order stable.
-	// Envoy itself does not care about cluster order.
 	if elistener.TLSEnabled() {
 		clusters = append(clusters, newBlackholeCluster())
 	}
@@ -1036,11 +983,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 	generatedConfig := envoybootstrap.Bootstrap{
 		Admin:           &adminConfig,
 		StaticResources: &config,
-		// /runtime_modify needs a writable layer, otherwise the sampling keys
-		// cannot be changed.
-		LayeredRuntime: newAccessLogRuntimeLayer(),
+		LayeredRuntime:  newAccessLogRuntimeLayer(),
 	}
-
 	marshaller := &protojson.MarshalOptions{}
 	marshalledProtobufConfig, err := marshaller.Marshal(&generatedConfig)
 	if err != nil {
