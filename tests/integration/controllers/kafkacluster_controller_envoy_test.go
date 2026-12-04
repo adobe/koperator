@@ -143,6 +143,10 @@ func expectEnvoyConfigMapZK(svcTemplate string, configMap corev1.ConfigMap) {
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -281,10 +285,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -307,10 +327,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-1
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-1
+      name: broker_1
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -333,10 +369,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -359,10 +411,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -440,6 +508,10 @@ func expectEnvoyConfigMapKRaft(svcTemplate string, configMap corev1.ConfigMap) {
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -550,10 +622,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -576,10 +664,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -602,10 +706,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -870,6 +990,10 @@ func expectEnvoyWithConfigAz1(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -952,10 +1076,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -978,10 +1118,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1119,6 +1275,10 @@ func expectEnvoyWithConfigAz1Tls(kafkaCluster *v1beta1.KafkaCluster) {
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -1205,10 +1365,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -1230,10 +1406,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -1405,6 +1597,10 @@ func expectEnvoyWithConfigAz2(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -1515,10 +1711,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-1
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-1
+      name: broker_1
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1541,10 +1753,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1567,10 +1795,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1718,6 +1962,10 @@ func expectEnvoyWithConfigAz2KRaft(ctx context.Context, kafkaCluster *v1beta1.Ka
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -1800,10 +2048,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1826,10 +2090,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1967,6 +2247,10 @@ func expectEnvoyWithConfigAz2Tls(kafkaCluster *v1beta1.KafkaCluster) {
     socketAddress:
       address: 0.0.0.0
       portValue: 8081
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -2081,10 +2365,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-1
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-1
+      name: broker_1
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -2106,10 +2406,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -2131,10 +2447,26 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
