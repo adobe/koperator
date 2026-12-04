@@ -1309,6 +1309,11 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 0.100s
+    loadAssignment:
+      clusterName: unmatched-sni-blackhole
+    name: unmatched-sni-blackhole
+    type: STATIC
   - circuitBreakers:
       thresholds:
       - maxConnections: 1000000000
@@ -1439,6 +1444,28 @@ staticResources:
             tlsParams:
               tlsMaximumProtocolVersion: TLSv1_3
               tlsMinimumProtocolVersion: TLSv1_2
+    - filters:
+      - name: envoy.filters.network.tcp_proxy
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.unmatched_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=unmatched_sni src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          cluster: unmatched-sni-blackhole
+          statPrefix: unmatched_sni
+      name: unmatched_sni
     listenerFilters:
     - name: tls_inspector
       typedConfig:
@@ -2309,6 +2336,11 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 0.100s
+    loadAssignment:
+      clusterName: unmatched-sni-blackhole
+    name: unmatched-sni-blackhole
+    type: STATIC
   - circuitBreakers:
       thresholds:
       - maxConnections: 1000000000
@@ -2480,6 +2512,28 @@ staticResources:
             tlsParams:
               tlsMaximumProtocolVersion: TLSv1_3
               tlsMinimumProtocolVersion: TLSv1_2
+    - filters:
+      - name: envoy.filters.network.tcp_proxy
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.unmatched_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=unmatched_sni src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          cluster: unmatched-sni-blackhole
+          statPrefix: unmatched_sni
+      name: unmatched_sni
     listenerFilters:
     - name: tls_inspector
       typedConfig:

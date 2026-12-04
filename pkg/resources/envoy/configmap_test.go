@@ -17,6 +17,7 @@ package envoy
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,7 @@ import (
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/util"
+	envoyutils "github.com/banzaicloud/koperator/pkg/util/envoy"
 )
 
 func TestNewRuntimeSampledAccessLog(t *testing.T) {
@@ -84,6 +86,7 @@ func TestNewRuntimeSampledAccessLogFormat(t *testing.T) {
 	}{
 		{testName: "per-broker chain", chainName: "broker_101", runtimeKey: AccessLogRuntimeKeyBroker},
 		{testName: "anycast chain", chainName: "anycast", runtimeKey: AccessLogRuntimeKeyBroker},
+		{testName: "catch-all chain", chainName: "unmatched_sni", runtimeKey: AccessLogRuntimeKeyUnmatched},
 	}
 
 	for _, testCase := range testCases {
@@ -174,6 +177,7 @@ func TestAccessLogRuntimeKeysAreStable(t *testing.T) {
 
 	for _, testCase := range []struct{ got, want string }{
 		{AccessLogRuntimeKeyBroker, "access_log.broker_sni_sample_rate"},
+		{AccessLogRuntimeKeyUnmatched, "access_log.unmatched_sni_sample_rate"},
 	} {
 		if testCase.got != testCase.want {
 			t.Errorf("runtime key = %q, want %q: renaming a key silently breaks every operator runbook and saved curl using it", testCase.got, testCase.want)
@@ -452,6 +456,10 @@ func TestGenerateEnvoyConfigChainSamplers(t *testing.T) {
 			for _, brokerID := range testBrokerIDs {
 				want[fmt.Sprintf("broker_%d", brokerID)] = AccessLogRuntimeKeyBroker
 			}
+			if testCase.tlsEnabled {
+				// The catch-all exists only where chains are selected by SNI.
+				want[catchallFilterChainName] = AccessLogRuntimeKeyUnmatched
+			}
 			got := make(map[string]string, len(want))
 
 			for _, chain := range allFilterChains(config) {
@@ -484,5 +492,267 @@ func TestGenerateEnvoyConfigChainSamplers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// clusterNames lists the clusters in rendered order.
+func clusterNames(config map[string]any) []string {
+	staticResources, _ := config["staticResources"].(map[string]any)
+	clusters, _ := staticResources["clusters"].([]any)
+
+	names := make([]string, 0, len(clusters))
+	for _, entry := range clusters {
+		cluster, _ := entry.(map[string]any)
+		name, _ := cluster["name"].(string)
+		names = append(names, name)
+	}
+
+	return names
+}
+
+// tlsListenerChainNames returns the chain names of the SNI listener, in
+// rendered order, using "" for an unnamed chain. The TLS listener is the one
+// carrying tls_inspector.
+func tlsListenerChainNames(t *testing.T, config map[string]any) []string {
+	t.Helper()
+
+	staticResources, _ := config["staticResources"].(map[string]any)
+	listeners, _ := staticResources["listeners"].([]any)
+
+	var names []string
+	found := 0
+
+	for _, listener := range listeners {
+		listenerMap, _ := listener.(map[string]any)
+		listenerFilters, _ := listenerMap["listenerFilters"].([]any)
+
+		hasTLSInspector := false
+		for _, entry := range listenerFilters {
+			listenerFilter, _ := entry.(map[string]any)
+			if name, _ := listenerFilter["name"].(string); strings.Contains(name, "tls_inspector") {
+				hasTLSInspector = true
+			}
+		}
+		if !hasTLSInspector {
+			continue
+		}
+
+		found++
+		names = nil
+		chains, _ := listenerMap["filterChains"].([]any)
+		for _, entry := range chains {
+			chain, _ := entry.(map[string]any)
+			name, _ := chain["name"].(string)
+			names = append(names, name)
+		}
+	}
+
+	if found != 1 {
+		t.Fatalf("expected exactly one tls_inspector listener, found %d", found)
+	}
+
+	return names
+}
+
+// TestGenerateEnvoyConfigCatchallChain covers the behaviour change of this
+// feature: connections that used to die unmatched are claimed by a chain and
+// routed to an endpoint-less cluster. Envoy picks the most specific match
+// regardless of order, but the chain is still rendered last so the config
+// reads the way it behaves.
+func TestGenerateEnvoyConfigCatchallChain(t *testing.T) {
+	t.Parallel()
+
+	config := parseRendered(t, renderEnvoyConfig(t, true))
+
+	chainNames := tlsListenerChainNames(t, config)
+	if len(chainNames) == 0 || chainNames[len(chainNames)-1] != catchallFilterChainName {
+		t.Fatalf("the catch-all chain must be rendered last on the TLS listener, got %v", chainNames)
+	}
+	// It must not be the only chain either, or the brokers stopped rendering
+	// and everything would fall through to the blackhole.
+	if len(chainNames) != len(testBrokerIDs)+2 {
+		t.Fatalf("expected %d broker chains plus anycast plus the catch-all, got %v", len(testBrokerIDs), chainNames)
+	}
+
+	var catchall map[string]any
+	for _, chain := range allFilterChains(config) {
+		if chain["name"] == catchallFilterChainName {
+			catchall = chain
+		}
+	}
+	if catchall == nil {
+		t.Fatal("no catch-all chain was rendered")
+	}
+
+	// No match rules: that is what makes it a catch-all. With one it would
+	// silently catch nothing, and the knob would look broken rather than unused.
+	if match, ok := catchall["filterChainMatch"]; ok {
+		t.Errorf("the catch-all chain carries a filterChainMatch %v, so it would no longer catch unmatched traffic", match)
+	}
+	// No transport socket: traffic landing here is frequently not valid TLS for
+	// us, and a failed handshake would kill the connection before the access log
+	// could fire - losing exactly the line we added it for.
+	if _, ok := catchall["transportSocket"]; ok {
+		t.Error("the catch-all chain terminates TLS, which would drop unmatched connections before they are logged")
+	}
+
+	tcpProxy := chainNetworkFilterConfig(catchall)
+	if tcpProxy["cluster"] != blackholeClusterName {
+		t.Errorf("the catch-all routes to %v, want the blackhole cluster %q", tcpProxy["cluster"], blackholeClusterName)
+	}
+	if tcpProxy["statPrefix"] != catchallFilterChainName {
+		t.Errorf("the catch-all has stat prefix %v, want %q", tcpProxy["statPrefix"], catchallFilterChainName)
+	}
+	// Nothing to connect to, so neither knob means anything here. They are
+	// asserted absent because the validated config did not carry them.
+	for _, unwanted := range []string{"idleTimeout", "maxConnectAttempts"} {
+		if _, ok := tcpProxy[unwanted]; ok {
+			t.Errorf("the catch-all TcpProxy carries %q, which has no meaning without an upstream", unwanted)
+		}
+	}
+}
+
+// TestGenerateEnvoyConfigBlackholeCluster checks the cluster the catch-all
+// points at. Its emptiness is the feature: the connection fails, but only after
+// the access log has fired.
+func TestGenerateEnvoyConfigBlackholeCluster(t *testing.T) {
+	t.Parallel()
+
+	config := parseRendered(t, renderEnvoyConfig(t, true))
+
+	names := clusterNames(config)
+	blackhole := slices.Index(names, blackholeClusterName)
+	if blackhole < 0 {
+		t.Fatalf("no blackhole cluster was rendered, so the catch-all would point at nothing: %v", names)
+	}
+	// Ordering is not meaningful to Envoy; this keeps the rendered output stable.
+	if anycast := slices.Index(names, envoyutils.AllBrokerEnvoyConfigName); blackhole != anycast-1 {
+		t.Errorf("expected the blackhole cluster immediately before %q, got %v", envoyutils.AllBrokerEnvoyConfigName, names)
+	}
+
+	staticResources, _ := config["staticResources"].(map[string]any)
+	clusters, _ := staticResources["clusters"].([]any)
+	cluster, _ := clusters[blackhole].(map[string]any)
+
+	if cluster["type"] != "STATIC" {
+		t.Errorf("the blackhole cluster is of type %v, want STATIC: any other type would make Envoy resolve or discover endpoints", cluster["type"])
+	}
+
+	// A load assignment naming the cluster but listing no endpoints. Envoy
+	// rejects a STATIC cluster with no load assignment at all, so this cannot
+	// simply be omitted.
+	loadAssignment, ok := cluster["loadAssignment"].(map[string]any)
+	if !ok {
+		t.Fatal("the blackhole cluster has no loadAssignment, which Envoy rejects for a STATIC cluster")
+	}
+	if loadAssignment["clusterName"] != blackholeClusterName {
+		t.Errorf("the blackhole loadAssignment names %v, want %q", loadAssignment["clusterName"], blackholeClusterName)
+	}
+	if endpoints, ok := loadAssignment["endpoints"]; ok {
+		t.Errorf("the blackhole cluster has endpoints %v, so unmatched traffic would be proxied somewhere real", endpoints)
+	}
+}
+
+// TestGenerateEnvoyConfigCatchallIsTLSOnly pins the catch-all to the SNI
+// listener.
+//
+// On the plaintext path every broker has its own port and a single chain with
+// no match rules, so adding a second unrestricted chain would give one listener
+// two chains with identical match rules - which Envoy rejects outright, taking
+// the whole ingress down rather than degrading.
+func TestGenerateEnvoyConfigCatchallIsTLSOnly(t *testing.T) {
+	t.Parallel()
+
+	config := parseRendered(t, renderEnvoyConfig(t, false))
+
+	for _, chain := range allFilterChains(config) {
+		if chain["name"] == catchallFilterChainName {
+			t.Error("a catch-all chain was rendered on the plaintext path, where it would collide with the per-broker chains")
+		}
+	}
+	// The cluster is pointless without the chain, and an unused cluster is
+	// still a cluster an operator has to explain.
+	if slices.Contains(clusterNames(config), blackholeClusterName) {
+		t.Error("the blackhole cluster was rendered on the plaintext path, where nothing routes to it")
+	}
+}
+
+// TestNewBlackholeClusterRendersAsValidated pins the blackhole cluster to bytes
+// that a real Envoy accepted, including connectTimeout, which the structural
+// test does not check.
+func TestNewBlackholeClusterRendersAsValidated(t *testing.T) {
+	t.Parallel()
+
+	const want = `connectTimeout: 0.100s
+loadAssignment:
+  clusterName: unmatched-sni-blackhole
+name: unmatched-sni-blackhole
+type: STATIC
+`
+
+	marshalledJSON, err := (&protojson.MarshalOptions{}).Marshal(newBlackholeCluster())
+	if err != nil {
+		t.Fatalf("could not marshal the blackhole cluster: %v", err)
+	}
+
+	got, err := yaml.JSONToYAML(marshalledJSON)
+	if err != nil {
+		t.Fatalf("could not convert the blackhole cluster to YAML: %v", err)
+	}
+
+	if string(got) != want {
+		t.Errorf("rendered blackhole cluster does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// TestNewCatchallFilterChainRendersAsValidated pins the catch-all chain to
+// bytes that a real Envoy accepted. The chain name doubles as the stat prefix
+// (tcp.unmatched_sni.*), so it is compared as a literal rather than via
+// catchallFilterChainName. The whole-object comparison also pins what must be
+// absent: filterChainMatch, transportSocket and idleTimeout.
+func TestNewCatchallFilterChainRendersAsValidated(t *testing.T) {
+	t.Parallel()
+
+	const want = `filters:
+- name: envoy.filters.network.tcp_proxy
+  typedConfig:
+    '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+    accessLog:
+    - filter:
+        runtimeFilter:
+          percentSampled:
+            denominator: TEN_THOUSAND
+          runtimeKey: access_log.unmatched_sni_sample_rate
+          useIndependentRandomness: true
+      name: envoy.access_loggers.file
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+        logFormat:
+          textFormatSource:
+            inlineString: |
+              [%START_TIME%] chain=unmatched_sni src=%DOWNSTREAM_REMOTE_ADDRESS% local=%DOWNSTREAM_LOCAL_ADDRESS% sni="%REQUESTED_SERVER_NAME%" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT% duration=%DURATION% flags=%RESPONSE_FLAGS% upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST% upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT% upstream_failure="%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+        path: /dev/stdout
+    cluster: unmatched-sni-blackhole
+    statPrefix: unmatched_sni
+name: unmatched_sni
+`
+
+	filterChain, err := newCatchallFilterChain(logr.Discard())
+	if err != nil {
+		t.Fatalf("could not build the catch-all filter chain: %v", err)
+	}
+
+	marshalledJSON, err := (&protojson.MarshalOptions{}).Marshal(filterChain)
+	if err != nil {
+		t.Fatalf("could not marshal the catch-all filter chain: %v", err)
+	}
+
+	got, err := yaml.JSONToYAML(marshalledJSON)
+	if err != nil {
+		t.Fatalf("could not convert the catch-all filter chain to YAML: %v", err)
+	}
+
+	if string(got) != want {
+		t.Errorf("rendered catch-all chain does not match the validated config\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 }
