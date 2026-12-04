@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
 	"emperror.dev/errors"
 	envoyaccesslog "github.com/envoyproxy/go-control-plane/envoy/config/accesslog/v3"
@@ -71,6 +72,9 @@ const (
 	// AccessLogRuntimeKeyBroker samples the per-broker and the anycast filter
 	// chains: one knob covers every connection that matched a known SNI.
 	AccessLogRuntimeKeyBroker = "access_log.broker_sni_sample_rate"
+	// AccessLogRuntimeKeyUnmatched samples the catch-all filter chain, which
+	// receives every connection no more specific chain claimed.
+	AccessLogRuntimeKeyUnmatched = "access_log.unmatched_sni_sample_rate"
 )
 
 // accessLogSampleDenominator gives the runtime knobs a 0-10000 range, so a
@@ -178,6 +182,52 @@ func attachAccessLogSampler(tcpProxy *envoytcpproxy.TcpProxy, chainName, runtime
 	tcpProxy.AccessLog = []*envoyaccesslog.AccessLog{accessLog}
 
 	return nil
+}
+
+// catchallFilterChainName names the chain that receives connections no broker
+// or anycast chain matched (plaintext, unknown or missing SNI). It doubles as
+// the chain's stat prefix.
+const catchallFilterChainName = "unmatched_sni"
+
+// blackholeClusterName is the endpoint-less cluster the catch-all routes to:
+// the connection is logged, then fails with flags=UH.
+const blackholeClusterName = "unmatched-sni-blackhole"
+
+// newCatchallFilterChain builds the catch-all chain. It has no FilterChainMatch,
+// which makes it the fallback, and no TransportSocket, because the traffic it
+// receives is often not valid TLS and a failed handshake would skip the log.
+func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error) {
+	tcpProxy := &envoytcpproxy.TcpProxy{
+		StatPrefix: catchallFilterChainName,
+		ClusterSpecifier: &envoytcpproxy.TcpProxy_Cluster{
+			Cluster: blackholeClusterName,
+		},
+	}
+
+	if err := attachAccessLogSampler(tcpProxy, catchallFilterChainName, AccessLogRuntimeKeyUnmatched); err != nil {
+		return nil, err
+	}
+
+	filterChain, err := GenerateEnvoyFilterChain(tcpProxy, log)
+	if err != nil {
+		return nil, err
+	}
+	filterChain.Name = catchallFilterChainName
+
+	return filterChain, nil
+}
+
+// newBlackholeCluster builds the blackhole cluster. Envoy rejects a STATIC
+// cluster without a LoadAssignment, so an empty one is set.
+func newBlackholeCluster() *envoycluster.Cluster {
+	return &envoycluster.Cluster{
+		Name:                 blackholeClusterName,
+		ClusterDiscoveryType: &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STATIC},
+		ConnectTimeout:       durationpb.New(100 * time.Millisecond),
+		LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
+			ClusterName: blackholeClusterName,
+		},
+	}
 }
 
 func (r *Reconciler) configMap(log logr.Logger, extListener v1beta1.ExternalListenerConfig,
@@ -594,6 +644,18 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 
 	tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], filterChain)
 
+	// The catch-all is appended last, for readability. TLS only: on the
+	// plaintext path each listener already has an unrestricted chain, and
+	// Envoy rejects two chains with identical match rules.
+	if elistener.TLSEnabled() {
+		catchallChain, err := newCatchallFilterChain(log)
+		if err != nil {
+			log.Error(err, "Unable to generate catch-all envoy filter chain")
+			return ""
+		}
+		tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], catchallChain)
+	}
+
 	// sort the tempListeners map for consistent results
 	ports := make([]int, 0, len(tempListeners))
 	for p := range tempListeners {
@@ -639,6 +701,12 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		return ""
 	}
 	listeners = append(listeners, healthCheckListener)
+
+	// Appended before the anycast cluster to keep the rendered order stable.
+	// Envoy itself does not care about cluster order.
+	if elistener.TLSEnabled() {
+		clusters = append(clusters, newBlackholeCluster())
+	}
 
 	clusters = append(clusters, &envoycluster.Cluster{
 		Name:           envoyutils.AllBrokerEnvoyConfigName,
