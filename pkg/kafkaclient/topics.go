@@ -56,6 +56,7 @@ type CreateTopicOptions struct {
 	Partitions        int32
 	ReplicationFactor int16
 	Config            map[string]*string
+	ValidateOnly      bool
 }
 
 func topicMetadataRequest(names ...string) *kmsg.MetadataRequest {
@@ -215,15 +216,24 @@ func (k *kafkaClient) DescribeTopic(topic string) (*TopicMetadata, error) {
 	return nil, kerr.UnknownTopicOrPartition
 }
 
-// CreateTopic creates a topic with the given options
+// CreateTopic creates a topic, or validates the request without creating it.
 func (k *kafkaClient) CreateTopic(opts *CreateTopicOptions) error {
 	ctx, cancel := k.requestContext()
 	defer cancel()
-	result, err := k.admin.CreateTopic(ctx, opts.Partitions, opts.ReplicationFactor, opts.Config, opts.Name)
-	if err != nil {
-		if result.ErrMessage != "" {
+	createTopics := k.admin.CreateTopics
+	if opts.ValidateOnly {
+		createTopics = k.admin.ValidateCreateTopics
+	}
+	results, err := createTopics(ctx, opts.Partitions, opts.ReplicationFactor, opts.Config, opts.Name)
+	if err == nil {
+		result, ok := results[opts.Name]
+		if !ok {
+			err = errors.New("requested topic was not part of create topic response")
+		} else if err = result.Err; err != nil && result.ErrMessage != "" {
 			err = fmt.Errorf("%s: %w", result.ErrMessage, err)
 		}
+	}
+	if err != nil {
 		return errorfactory.New(errorfactory.CreateTopicError{}, err, "failed to create topic")
 	}
 	return nil

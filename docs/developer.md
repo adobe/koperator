@@ -30,6 +30,24 @@ Create CR and let the operator set up Apache Kafka in your cluster (you can chan
 
 `kubectl create -n kafka -f config/samples/simplekafkacluster.yaml`
 
+## Deleting Kafka clusters
+
+When you delete a KRaft cluster, Koperator removes the `KafkaTopic` and `KafkaUser` objects without deleting topics or ACLs in Kafka.
+
+For a ZooKeeper cluster, use background cascading deletion. Koperator deletes managed topics through Kafka. It verifies removal with a validate-only create request because a deleting topic can disappear from broker listings early. This request requires Kafka topic creation permission and does not create a topic.
+
+Koperator then removes ACLs for `KafkaUser` grants before it removes broker credentials. It reads existing user certificates when it needs a principal, the identity named in an ACL. If Kafka is unavailable or cleanup cannot finish, Koperator retries and leaves teardown pending.
+
+On a live cluster, deleting a managed `KafkaTopic` or `KafkaUser` still removes its managed topics or ACLs through Kafka. Koperator does not provision new user certificates during cluster deletion.
+
+## Deleting split-role KRaft clusters
+
+Use the default background cascading deletion. This keeps the KRaft controllers, their Services, and credentials available while broker-only Pods shut down. Koperator requests normal deletion for the broker Pods after the Kubernetes `KafkaTopic` objects are gone. It starts user and certificate cleanup after the brokers exit or their wait expires.
+
+If a broker does not report an exit by its Pod deletion deadline plus 30 seconds, Koperator logs `BrokerShutdownWaitExpired` and stops waiting for that Pod. It does not force-delete the Pod. Check the Pod and node to confirm what happened.
+
+Broker-first ordering requires permission to read the cluster-scoped `Namespace` resource. If the operator lacks that permission, it logs `Broker-first shutdown unavailable` and skips broker-first ordering. Foreground, orphan, and namespace deletion do not provide broker-first ordering. Combined-role and unknown-role Pods do not have an ordering guarantee.
+
 ## Limitations on minikube
 
 Minikube does not have a load balancer implementation, thus our envoy service will not get an external IP and the operator will get stuck at this point.

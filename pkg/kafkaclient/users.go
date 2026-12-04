@@ -123,36 +123,56 @@ func (k *kafkaClient) ListUserACLs() ([]ACL, error) {
 	return acls, nil
 }
 
-// DeleteUserACLs sends the existing topic DELETE filter for the given principal.
-func (k *kafkaClient) DeleteUserACLs(dn string, patternType v1alpha1.KafkaPatternType) error {
+// DeleteUserACLs removes the exact ACL bindings created for the user's grants.
+func (k *kafkaClient) DeleteUserACLs(dn string, grants []v1alpha1.UserTopicGrant) error {
+	bindings, err := userACLsToDelete(dn, grants)
+	if err != nil || len(bindings) == 0 {
+		return err
+	}
 	req := kmsg.NewPtrDeleteACLsRequest()
-	req.Filters = []kmsg.DeleteACLsRequestFilter{{
-		Principal:           &dn,
-		ResourcePatternType: aclPatternType(patternType),
-		Operation:           kmsg.ACLOperationDelete,
-		ResourceType:        kmsg.ACLResourceTypeTopic,
-		PermissionType:      kmsg.ACLPermissionTypeAny,
-	}}
-	var result kmsg.DeleteACLsResponseResult
+	for _, binding := range bindings {
+		req.Filters = append(req.Filters, kmsg.DeleteACLsRequestFilter{
+			ResourceType: binding.ResourceType, ResourceName: kmsg.StringPtr(binding.ResourceName),
+			ResourcePatternType: binding.ResourcePatternType,
+			Principal:           kmsg.StringPtr(binding.Principal), Host: kmsg.StringPtr(binding.Host),
+			Operation: binding.Operation, PermissionType: binding.PermissionType,
+		})
+	}
+	var matchingErr error
 	if err := k.retryACLControllerChange(func(ctx context.Context, broker *kgo.Broker) error {
 		resp, err := req.RequestWith(ctx, broker)
 		if err != nil {
 			return err
 		}
-		if len(resp.Results) != 1 {
-			return fmt.Errorf("received %d results for one ACL delete filter", len(resp.Results))
+		if len(resp.Results) != len(req.Filters) {
+			return fmt.Errorf("received %d results for %d ACL delete filters", len(resp.Results), len(req.Filters))
 		}
-		result = resp.Results[0]
-		return brokerResponseError(result.ErrorCode, result.ErrorMessage)
+		var rejected []kmsg.DeleteACLsRequestFilter
+		for i, result := range resp.Results {
+			if err := brokerResponseError(result.ErrorCode, result.ErrorMessage); err != nil {
+				if errors.Is(err, kerr.NotController) {
+					rejected = append(rejected, req.Filters[i])
+					continue
+				}
+				return err
+			}
+			for _, match := range result.MatchingACLs {
+				if err := brokerResponseError(match.ErrorCode, match.ErrorMessage); err != nil {
+					// Only a rejection of the whole filter permits a retry.
+					matchingErr = err
+					return nil
+				}
+			}
+		}
+		if len(rejected) > 0 {
+			req.Filters = rejected
+			return kerr.NotController
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
-	for _, match := range result.MatchingACLs {
-		if err := brokerResponseError(match.ErrorCode, match.ErrorMessage); err != nil {
-			return err
-		}
-	}
-	return nil
+	return matchingErr
 }
 
 func (k *kafkaClient) retryACLControllerChange(request func(context.Context, *kgo.Broker) error) error {
@@ -216,4 +236,21 @@ func userACLs(access v1alpha1.KafkaAccessType, pattern v1alpha1.KafkaPatternType
 		return nil, nil, errorfactory.New(errorfactory.InternalError{}, fmt.Errorf("unknown type: %s", access), "unrecognized access type")
 	}
 	return common, append(specific, grant), nil
+}
+
+func userACLsToDelete(dn string, grants []v1alpha1.UserTopicGrant) ([]kmsg.CreateACLsRequestCreation, error) {
+	var bindings []kmsg.CreateACLsRequestCreation
+	for _, grant := range grants {
+		common, specific, err := userACLs(grant.AccessType, grant.PatternType, dn, grant.TopicName)
+		if err != nil {
+			return nil, err
+		}
+		for _, binding := range append(common, specific...) {
+			// ANY and MATCH are query filters, not stored bindings.
+			if binding.ResourcePatternType == kmsg.ACLResourcePatternTypeLiteral || binding.ResourcePatternType == kmsg.ACLResourcePatternTypePrefixed {
+				bindings = append(bindings, binding)
+			}
+		}
+	}
+	return bindings, nil
 }
