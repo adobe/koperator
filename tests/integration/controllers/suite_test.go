@@ -32,6 +32,7 @@ package tests
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,6 +72,7 @@ import (
 var k8sClient client.Client
 var csrClient *csrclient.CertificatesV1Client
 var testEnv *envtest.Environment
+var mockKafkaClientsMu sync.Mutex
 var mockKafkaClients map[types.NamespacedName]kafkaclient.KafkaClient
 var cruiseControlOperationReconciler controllers.CruiseControlOperationReconciler
 var kafkaClusterCCReconciler controllers.CruiseControlTaskReconciler
@@ -167,8 +169,9 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	Expect(err).NotTo(HaveOccurred())
 
 	kafkaTopicReconciler := &controllers.KafkaTopicReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:       mgr.GetClient(),
+		DirectClient: mgr.GetAPIReader(),
+		Scheme:       mgr.GetScheme(),
 	}
 
 	err = controllers.SetupKafkaTopicWithManager(mgr, 10).Complete(kafkaTopicReconciler)
@@ -176,8 +179,9 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 
 	// Create a new  kafka user reconciler
 	kafkaUserReconciler := controllers.KafkaUserReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:       mgr.GetClient(),
+		DirectClient: mgr.GetAPIReader(),
+		Scheme:       mgr.GetScheme(),
 	}
 
 	err = controllers.SetupKafkaUserWithManager(mgr, true, true).Complete(&kafkaUserReconciler)
