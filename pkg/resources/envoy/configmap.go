@@ -33,6 +33,7 @@ import (
 	envoystdoutaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/stream/v3"
 	envoyhttphealthcheck "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	envoyhttprouter "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
+	proxyprotocolv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/proxy_protocol/v3"
 	tls_inspectorv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	envoyhcm "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	envoytcpproxy "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/tcp_proxy/v3"
@@ -86,7 +87,7 @@ const accessLogSampleDenominator = envoytypes.FractionalPercent_TEN_THOUSAND
 // format verbs. Envoy does not append a newline, hence the trailing \n.
 const (
 	accessLogFormatPrefix = "[%START_TIME%] chain="
-	accessLogFormatSuffix = " src=%DOWNSTREAM_REMOTE_ADDRESS%" +
+	accessLogFormatSuffix = " src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%" +
 		" local=%DOWNSTREAM_LOCAL_ADDRESS%" +
 		" sni=\"%REQUESTED_SERVER_NAME%\" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT%" +
 		" duration=%DURATION% flags=%RESPONSE_FLAGS%" +
@@ -215,6 +216,29 @@ func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error)
 	filterChain.Name = catchallFilterChainName
 
 	return filterChain, nil
+}
+
+// newProxyProtocolListenerFilter builds the PROXY protocol listener filter. It
+// must precede tls_inspector, because the PROXY header arrives before the TLS
+// ClientHello. When a header is present, src= in the access log is the client
+// it names and peer= is the directly connected address (the load balancer).
+// Connections without a header are still accepted, so the filter is safe to
+// render before the load balancer sends one; until then, though, any client can
+// send its own header and set src= to an address of its choosing.
+func newProxyProtocolListenerFilter() (*envoylistener.ListenerFilter, error) {
+	pbProxyProtocol, err := anypb.New(&proxyprotocolv3.ProxyProtocol{
+		AllowRequestsWithoutProxyProtocol: true,
+	})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy proxy protocol listener filter config")
+	}
+
+	return &envoylistener.ListenerFilter{
+		Name: wellknown.ProxyProtocol,
+		ConfigType: &envoylistener.ListenerFilter_TypedConfig{
+			TypedConfig: pbProxyProtocol,
+		},
+	}, nil
 }
 
 // newBlackholeCluster builds the blackhole cluster. Envoy rejects a STATIC
@@ -683,7 +707,13 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		}
 
 		if elistener.TLSEnabled() {
+			proxyProtocolFilter, err := newProxyProtocolListenerFilter()
+			if err != nil {
+				log.Error(err, "Unable to generate envoy proxy protocol listener filter")
+				return ""
+			}
 			newListener.ListenerFilters = []*envoylistener.ListenerFilter{
+				proxyProtocolFilter,
 				{
 					Name: "tls_inspector",
 					ConfigType: &envoylistener.ListenerFilter_TypedConfig{

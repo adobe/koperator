@@ -298,7 +298,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
@@ -340,7 +340,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-1
           idleTimeout: 560s
@@ -382,7 +382,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
@@ -424,7 +424,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -635,7 +635,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
@@ -677,7 +677,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
@@ -719,7 +719,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -1089,7 +1089,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
@@ -1131,7 +1131,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -1383,7 +1383,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_0 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-0
           idleTimeout: 560s
@@ -1424,7 +1424,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -1461,12 +1461,16 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=unmatched_sni src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=unmatched_sni src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: unmatched-sni-blackhole
           statPrefix: unmatched_sni
       name: unmatched_sni
     listenerFilters:
+    - name: envoy.filters.listener.proxy_protocol
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.listener.proxy_protocol.v3.ProxyProtocol
+        allowRequestsWithoutProxyProtocol: true
     - name: tls_inspector
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
@@ -1751,7 +1755,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-1
           idleTimeout: 560s
@@ -1793,7 +1797,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
@@ -1835,7 +1839,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -2088,7 +2092,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
@@ -2130,7 +2134,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -2410,7 +2414,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_1 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-1
           idleTimeout: 560s
@@ -2451,7 +2455,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=broker_2 src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: broker-2
           idleTimeout: 560s
@@ -2492,7 +2496,7 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=anycast src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: all-brokers
           idleTimeout: 560s
@@ -2529,12 +2533,16 @@ staticResources:
               logFormat:
                 textFormatSource:
                   inlineString: |
-                    [%%START_TIME%%] chain=unmatched_sni src=%%DOWNSTREAM_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+                    [%%START_TIME%%] chain=unmatched_sni src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
               path: /dev/stdout
           cluster: unmatched-sni-blackhole
           statPrefix: unmatched_sni
       name: unmatched_sni
     listenerFilters:
+    - name: envoy.filters.listener.proxy_protocol
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.listener.proxy_protocol.v3.ProxyProtocol
+        allowRequestsWithoutProxyProtocol: true
     - name: tls_inspector
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
