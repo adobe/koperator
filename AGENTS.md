@@ -316,7 +316,7 @@ return errorfactory.New(
 ```go
 import "github.com/banzaicloud/koperator/pkg/kafkaclient"
 
-client, close, err := kafkaclient.NewFromCluster(r.Client, cluster)
+client, close, err := kafkaclient.NewFromCluster(ctx, r.Client, cluster)
 if err != nil {
     return err
 }
