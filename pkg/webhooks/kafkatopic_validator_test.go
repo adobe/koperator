@@ -20,6 +20,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	clusterregv1alpha1 "github.com/cisco-open/cluster-registry-controller/api/v1alpha1"
 	"github.com/stretchr/testify/require"
@@ -40,6 +42,106 @@ import (
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/util"
 )
+
+type delayedClusterClient struct {
+	runtimeClient.Client
+}
+
+func (c delayedClusterClient) Get(ctx context.Context, key runtimeClient.ObjectKey, obj runtimeClient.Object, opts ...runtimeClient.GetOption) error {
+	if _, ok := obj.(*v1beta1.KafkaCluster); ok {
+		time.Sleep(2 * time.Second)
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+type waitingTopicClient struct {
+	kafkaclient.KafkaClient
+}
+
+func (c waitingTopicClient) GetTopicContext(ctx context.Context, _ string) (*kafkaclient.TopicDetail, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestKafkaTopicAdmissionSharesDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cluster := newMockCluster()
+		client, kafkaClient, _ := newMockClients(cluster)
+		require.NoError(t, client.Create(t.Context(), cluster))
+		closed := false
+		validator := KafkaTopicValidator{
+			Client: delayedClusterClient{Client: client},
+			Log:    logr.Discard(),
+			NewKafkaFromCluster: func(ctx context.Context, _ runtimeClient.Client, _ *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+				time.Sleep(3 * time.Second)
+				require.NoError(t, ctx.Err())
+				return waitingTopicClient{KafkaClient: kafkaClient}, func() { closed = true }, nil
+			},
+		}
+		topic := newMockTopic()
+		topic.Spec.Partitions, topic.Spec.ReplicationFactor = 1, 1
+		started := time.Now()
+		_, err := validator.ValidateCreate(t.Context(), topic)
+		require.True(t, apierrors.IsInternalError(err), "expected InternalError, got %v", err)
+		require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+		require.Equal(t, 9*time.Second, time.Since(started))
+		require.True(t, closed)
+	})
+}
+
+func TestKafkaTopicAdmissionCancellation(t *testing.T) {
+	for _, stage := range []string{"setup", "topic lookup"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cluster := newMockCluster()
+				client, kafkaClient, _ := newMockClients(cluster)
+				require.NoError(t, client.Create(t.Context(), cluster))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				closed := false
+				validator := KafkaTopicValidator{
+					Client: client,
+					Log:    logr.Discard(),
+					NewKafkaFromCluster: func(ctx context.Context, _ runtimeClient.Client, _ *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+						cancel()
+						if stage == "setup" {
+							return nil, nil, ctx.Err()
+						}
+						return waitingTopicClient{KafkaClient: kafkaClient}, func() { closed = true }, nil
+					},
+				}
+				started := time.Now()
+				_, err := validator.ValidateCreate(ctx, newMockTopic())
+				require.True(t, apierrors.IsInternalError(err), "expected InternalError, got %v", err)
+				require.ErrorContains(t, err, context.Canceled.Error())
+				require.Zero(t, time.Since(started))
+				require.Equal(t, stage == "topic lookup", closed)
+			})
+		})
+	}
+}
+
+func TestKafkaTopicAdmissionHonorsEarlierDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cluster := newMockCluster()
+		client, kafkaClient, _ := newMockClients(cluster)
+		require.NoError(t, client.Create(t.Context(), cluster))
+		validator := KafkaTopicValidator{
+			Client: client,
+			Log:    logr.Discard(),
+			NewKafkaFromCluster: func(context.Context, runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+				return waitingTopicClient{KafkaClient: kafkaClient}, func() {}, nil
+			},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		started := time.Now()
+		_, err := validator.ValidateCreate(ctx, newMockTopic())
+		require.True(t, apierrors.IsInternalError(err), "expected InternalError, got %v", err)
+		require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+		require.Equal(t, time.Second, time.Since(started))
+	})
+}
 
 func newMockCluster() *v1beta1.KafkaCluster {
 	return &v1beta1.KafkaCluster{
@@ -71,7 +173,7 @@ func newMockTopic() *v1alpha1.KafkaTopic {
 	}
 }
 
-func newMockClients(cluster *v1beta1.KafkaCluster) (runtimeClient.WithWatch, kafkaclient.KafkaClient, func(client runtimeClient.Client, cluster *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)) {
+func newMockClients(cluster *v1beta1.KafkaCluster) (runtimeClient.WithWatch, kafkaclient.KafkaClient, func(context.Context, runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)) {
 	scheme := runtime.NewScheme()
 	_ = v1beta1.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
@@ -89,7 +191,7 @@ func newMockClients(cluster *v1beta1.KafkaCluster) (runtimeClient.WithWatch, kaf
 		Build()
 
 	kafkaClient, _, _ := kafkaclient.NewMockFromCluster(client, cluster)
-	returnMockedKafkaClient := func(client runtimeClient.Client, cluster *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	returnMockedKafkaClient := func(_ context.Context, client runtimeClient.Client, cluster *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 		return kafkaClient, func() { _ = kafkaClient.Close() }, nil
 	}
 	return client, kafkaClient, returnMockedKafkaClient
@@ -104,7 +206,7 @@ func TestKafkaTopicValidateUpdateKafkaDependency(t *testing.T) {
 	validator := KafkaTopicValidator{
 		Client: client,
 		Log:    logr.Discard(),
-		NewKafkaFromCluster: func(runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+		NewKafkaFromCluster: func(context.Context, runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 			return nil, nil, kafkaUnavailable
 		},
 	}
@@ -203,7 +305,7 @@ func TestKafkaTopicValidateUpdateRetainsKubernetesValidation(t *testing.T) {
 			validator := KafkaTopicValidator{
 				Client: client,
 				Log:    logr.Discard(),
-				NewKafkaFromCluster: func(runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+				NewKafkaFromCluster: func(context.Context, runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 					return nil, nil, errors.New("Kafka unavailable")
 				},
 			}

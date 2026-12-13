@@ -73,18 +73,22 @@ func (k *kafkaClient) ListTopics() (map[string]TopicDetail, error) {
 
 // readTopicDetails reads all topics when topicName is empty.
 func (k *kafkaClient) readTopicDetails(topicName string) (map[string]TopicDetail, error) {
+	return k.readTopicDetailsContext(context.Background(), topicName)
+}
+
+func (k *kafkaClient) readTopicDetailsContext(parent context.Context, topicName string) (map[string]TopicDetail, error) {
 	metadataRequest := topicMetadataRequest()
 	if topicName != "" {
 		metadataRequest = topicMetadataRequest(topicName)
 	}
-	ctx, cancel := k.requestContext()
+	ctx, cancel := context.WithTimeout(parent, k.timeout)
 	// Read fresh topic metadata and describe configs on the same broker.
 	metadata, broker, err := k.fetchMetadataWithBroker(ctx, metadataRequest)
 	cancel()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel = k.requestContext()
+	ctx, cancel = context.WithTimeout(parent, k.timeout)
 	defer cancel()
 	topics, err := readTopicConfigs(ctx, topicName, metadata, broker)
 	if !isBrokerConnectionError(err) {
@@ -174,12 +178,12 @@ func readTopicConfigs(ctx context.Context, topicName string, metadata *kmsg.Meta
 	return topics, nil
 }
 
-// GetTopic is used to check the existence, and retrieve details for a topic
-func (k *kafkaClient) GetTopic(topicName string) (*TopicDetail, error) {
+// GetTopicContext reads topic metadata and configuration within the caller's context.
+func (k *kafkaClient) GetTopicContext(ctx context.Context, topicName string) (*TopicDetail, error) {
 	if topicName == "" {
 		return nil, nil
 	}
-	topics, err := k.readTopicDetails(topicName)
+	topics, err := k.readTopicDetailsContext(ctx, topicName)
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +191,11 @@ func (k *kafkaClient) GetTopic(topicName string) (*TopicDetail, error) {
 		return &found, nil
 	}
 	return nil, nil
+}
+
+// GetTopic is used to check the existence, and retrieve details for a topic.
+func (k *kafkaClient) GetTopic(topicName string) (*TopicDetail, error) {
+	return k.GetTopicContext(context.Background(), topicName)
 }
 
 // DescribeTopic is used during status syncs to retrieve topic metadata

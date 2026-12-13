@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -43,11 +44,12 @@ import (
 const (
 	TopicManagedByAnnotationKey            = "managedBy"
 	TopicManagedByKoperatorAnnotationValue = "koperator"
+	kafkaTopicValidationTimeout            = 9 * time.Second
 )
 
 type KafkaTopicValidator struct {
 	Client              client.Client
-	NewKafkaFromCluster func(client.Client, *banzaicloudv1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)
+	NewKafkaFromCluster func(context.Context, client.Client, *banzaicloudv1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)
 	Log                 logr.Logger
 }
 
@@ -90,6 +92,9 @@ func (s *KafkaTopicValidator) validate(ctx context.Context, kafkaTopic *banzaicl
 }
 
 func (s *KafkaTopicValidator) validateKafkaTopic(ctx context.Context, log logr.Logger, topic *banzaicloudv1alpha1.KafkaTopic, checkKafka bool) (field.ErrorList, error) {
+	// Leave time to return an admission response before the default 10-second webhook timeout.
+	ctx, cancel := context.WithTimeout(ctx, kafkaTopicValidationTimeout)
+	defer cancel()
 	var allErrs field.ErrorList
 	var logMsg string
 	// First check if the kafkatopic is valid
@@ -164,14 +169,14 @@ func (s *KafkaTopicValidator) validateKafkaTopic(ctx context.Context, log logr.L
 func (s *KafkaTopicValidator) checkKafka(ctx context.Context, topic *banzaicloudv1alpha1.KafkaTopic,
 	cluster *banzaicloudv1beta1.KafkaCluster) (field.ErrorList, error) {
 	// retrieve an admin client for the cluster
-	broker, closeClient, err := s.NewKafkaFromCluster(s.Client, cluster)
+	broker, closeClient, err := s.NewKafkaFromCluster(ctx, s.Client, cluster)
 	if err != nil {
 		// Log as info to not cause stack traces when making CC topic
 		return nil, errors.WrapIf(err, fmt.Sprintf("%s: %s", cantConnectErrorMsg, topic.Spec.ClusterRef.Name))
 	}
 	defer closeClient()
 
-	existing, err := broker.GetTopic(topic.Spec.Name)
+	existing, err := broker.GetTopicContext(ctx, topic.Spec.Name)
 	if err != nil {
 		return nil, errors.WrapIf(err, fmt.Sprintf("failed to list topics for kafka cluster: %s", topic.Spec.ClusterRef.Name))
 	}

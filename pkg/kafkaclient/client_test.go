@@ -15,6 +15,8 @@
 package kafkaclient
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -88,6 +90,94 @@ func TestOpenSharesDeadlineBetweenMetadataRequests(t *testing.T) {
 	})
 }
 
+func TestOpenContextCancellation(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1))
+		ctx, cancel := context.WithCancel(t.Context())
+		release := make(chan struct{})
+		defer close(release)
+		cluster.ControlKey(int16(kmsg.ApiVersions), func(kmsg.Request) (kmsg.Response, error, bool) {
+			cancel()
+			<-release
+			return nil, nil, false
+		})
+		started := time.Now()
+		require.ErrorIs(t, client.openContext(ctx, dialer), context.Canceled)
+		require.Zero(t, time.Since(started))
+	})
+}
+
+func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
+	t.Parallel()
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
+				ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+				defer cancel()
+				var metadataReads atomic.Int32
+				cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
+					cluster.KeepControl()
+					switch metadataReads.Add(1) {
+					case 1, 2:
+						time.Sleep(time.Second)
+					case 3:
+						time.Sleep(3 * time.Second)
+					default:
+						time.Sleep(time.Second)
+					}
+					return nil, nil, false
+				})
+				var configReads atomic.Int32
+				release := make(chan struct{})
+				defer close(release)
+				cluster.ControlKey(int16(kmsg.DescribeConfigs), func(kmsg.Request) (kmsg.Response, error, bool) {
+					cluster.KeepControl()
+					if configReads.Add(1) == 1 && retry {
+						time.Sleep(time.Second)
+						return nil, io.EOF, true
+					}
+					<-release
+					return nil, nil, false
+				})
+				started := time.Now()
+				require.NoError(t, client.openContext(ctx, dialer))
+				_, err := client.GetTopicContext(ctx, "visible")
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Equal(t, 9*time.Second, time.Since(started))
+				if retry {
+					require.Equal(t, int32(4), metadataReads.Load())
+					require.Equal(t, int32(2), configReads.Load())
+				}
+			})
+		})
+	}
+}
+
+func TestGetTopicContextCancellation(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []int16{int16(kmsg.Metadata), int16(kmsg.DescribeConfigs)} {
+		t.Run(fmt.Sprintf("key=%d", stage), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
+				require.NoError(t, client.open(dialer))
+				ctx, cancel := context.WithCancel(t.Context())
+				release := make(chan struct{})
+				defer close(release)
+				cluster.ControlKey(stage, func(kmsg.Request) (kmsg.Response, error, bool) {
+					cancel()
+					<-release
+					return nil, nil, false
+				})
+				started := time.Now()
+				_, err := client.GetTopicContext(ctx, "visible")
+				require.ErrorIs(t, err, context.Canceled)
+				require.Zero(t, time.Since(started))
+			})
+		})
+	}
+}
 func TestOpenRequiresReachableAdvertisedController(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	t.Cleanup(cluster.Close)

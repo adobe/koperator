@@ -268,7 +268,7 @@ func main() {
 		err = ctrl.NewWebhookManagedBy(mgr, &banzaicloudv1alpha1.KafkaTopic{}).
 			WithValidator(&webhooks.KafkaTopicValidator{
 				Client:              mgr.GetClient(),
-				NewKafkaFromCluster: kafkaclient.NewFromCluster,
+				NewKafkaFromCluster: kafkaclient.NewFromClusterContext,
 				Log:                 mgr.GetLogger().WithName("webhooks").WithName("KafkaTopic"),
 			}).
 			Complete()

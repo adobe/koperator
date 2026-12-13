@@ -16,6 +16,7 @@
 package kafkaclient
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -60,6 +61,13 @@ func (m *mockKafkaClient) GetTopic(name string) (*TopicDetail, error) {
 		return &topic, nil
 	}
 	return nil, nil
+}
+
+func (m *mockKafkaClient) GetTopicContext(ctx context.Context, name string) (*TopicDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return m.GetTopic(name)
 }
 
 func (m *mockKafkaClient) DescribeTopic(name string) (*TopicMetadata, error) {
