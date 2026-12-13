@@ -44,7 +44,7 @@ import (
 const (
 	TopicManagedByAnnotationKey            = "managedBy"
 	TopicManagedByKoperatorAnnotationValue = "koperator"
-	kafkaTopicValidationTimeout            = 9 * time.Second
+	kafkaTopicValidationTimeout            = 29 * time.Second
 )
 
 type KafkaTopicValidator struct {
@@ -92,7 +92,7 @@ func (s *KafkaTopicValidator) validate(ctx context.Context, kafkaTopic *banzaicl
 }
 
 func (s *KafkaTopicValidator) validateKafkaTopic(ctx context.Context, log logr.Logger, topic *banzaicloudv1alpha1.KafkaTopic, checkKafka bool) (field.ErrorList, error) {
-	// Leave time to return an admission response before the default 10-second webhook timeout.
+	// Leave time to respond before the 30-second timeout configured in the webhook manifests.
 	ctx, cancel := context.WithTimeout(ctx, kafkaTopicValidationTimeout)
 	defer cancel()
 	var allErrs field.ErrorList

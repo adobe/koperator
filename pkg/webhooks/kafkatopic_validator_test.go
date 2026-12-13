@@ -84,7 +84,7 @@ func TestKafkaTopicAdmissionSharesDeadline(t *testing.T) {
 		_, err := validator.ValidateCreate(t.Context(), topic)
 		require.True(t, apierrors.IsInternalError(err), "expected InternalError, got %v", err)
 		require.ErrorContains(t, err, context.DeadlineExceeded.Error())
-		require.Equal(t, 9*time.Second, time.Since(started))
+		require.Equal(t, 29*time.Second, time.Since(started))
 		require.True(t, closed)
 	})
 }
