@@ -753,7 +753,7 @@ func (c *teardownKafkaClient) CreateTopic(opts *kafkaclient.CreateTopicOptions) 
 	return c.createTopic(opts)
 }
 
-func (c *teardownKafkaClient) DeleteUserACLs(dn string, grants []v1alpha1.UserTopicGrant) error {
+func (c *teardownKafkaClient) DeleteUserACLs(dn string, grants, _ []v1alpha1.UserTopicGrant) error {
 	return c.deleteUserACLs(dn, grants)
 }
 

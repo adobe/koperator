@@ -152,6 +152,7 @@ type KafkaUserReconciler struct {
 	Client       client.Client
 	DirectClient client.Reader
 	Scheme       *runtime.Scheme
+	Namespaces   []string
 }
 
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkausers,verbs=get;list;watch;create;update;patch;delete;deletecollection
@@ -364,18 +365,34 @@ func (r *KafkaUserReconciler) removeFinalizer(ctx context.Context, user *v1alpha
 }
 
 func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser) error {
-	principal := fmt.Sprintf("CN=%s", user.Name)
-	if user.Spec.GetIfCertShouldBeCreated() {
-		var secret corev1.Secret
-		if err := r.DirectClient.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: user.Spec.SecretName}, &secret); err != nil {
-			return fmt.Errorf("read existing user certificate for ACL cleanup: %w", err)
+	principal, err := r.existingUserPrincipal(ctx, user)
+	if err != nil || principal == "" {
+		return err
+	}
+	var retained []v1alpha1.UserTopicGrant
+	for _, ns := range teardownListNamespaces(r.Namespaces) {
+		var users v1alpha1.KafkaUserList
+		if err := r.DirectClient.List(ctx, &users, client.InNamespace(strings.TrimSpace(ns))); err != nil {
+			return fmt.Errorf("list users before ACL cleanup: %w", err)
 		}
-		cert := pkicommon.UserCertificate{Certificate: secret.Data[corev1.TLSCertKey]}
-		dn, err := cert.GetDistinguishedName()
-		if err != nil {
-			return fmt.Errorf("read user certificate subject for ACL cleanup: %w", err)
+		for i := range users.Items {
+			peer := &users.Items[i]
+			if client.ObjectKeyFromObject(peer) == client.ObjectKeyFromObject(user) ||
+				!peer.DeletionTimestamp.IsZero() ||
+				peer.Spec.ClusterRef.Name != cluster.Name ||
+				getClusterRefNamespace(peer.Namespace, peer.Spec.ClusterRef) != cluster.Namespace ||
+				len(peer.Spec.TopicGrants) == 0 {
+				continue
+			}
+			peerPrincipal, err := r.existingUserPrincipal(ctx, peer)
+			if err != nil {
+				return err
+			}
+			// An unavailable peer certificate cannot authorize revoking its bindings.
+			if peerPrincipal == principal || peerPrincipal == "" {
+				retained = append(retained, peer.Spec.TopicGrants...)
+			}
 		}
-		principal = dn
 	}
 
 	logr.FromContextOrDiscard(ctx).Info("Deleting user ACLs from Kafka", "user", user.Name)
@@ -384,7 +401,26 @@ func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, cluster
 		return err
 	}
 	defer close()
-	return broker.DeleteUserACLs(principal, user.Spec.TopicGrants)
+	return broker.DeleteUserACLs(principal, user.Spec.TopicGrants, retained)
+}
+
+func (r *KafkaUserReconciler) existingUserPrincipal(ctx context.Context, user *v1alpha1.KafkaUser) (string, error) {
+	if !user.Spec.GetIfCertShouldBeCreated() {
+		return fmt.Sprintf("CN=%s", user.Name), nil
+	}
+	var secret corev1.Secret
+	err := r.DirectClient.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: user.Spec.SecretName}, &secret)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return "", fmt.Errorf("read existing user certificate for ACL cleanup: %w", err)
+	}
+	cert := pkicommon.UserCertificate{Certificate: secret.Data[corev1.TLSCertKey]}
+	principal, certErr := cert.GetDistinguishedName()
+	if err != nil || certErr != nil {
+		logr.FromContextOrDiscard(ctx).Info("Cannot recover user principal; leaving Kafka ACLs unchanged",
+			"user", client.ObjectKeyFromObject(user).String())
+		return "", nil
+	}
+	return principal, nil
 }
 
 func (r *KafkaUserReconciler) addFinalizer(reqLogger logr.Logger, user *v1alpha1.KafkaUser) {

@@ -350,7 +350,7 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 }
 
 func (r *KafkaClusterReconciler) topicBlockingTeardown(ctx context.Context, cluster *v1beta1.KafkaCluster) (string, error) {
-	for _, ns := range r.teardownListNamespaces() {
+	for _, ns := range teardownListNamespaces(r.Namespaces) {
 		var topics v1alpha1.KafkaTopicList
 		// A cached empty list cannot authorize broker shutdown.
 		if err := r.DirectClient.List(ctx, &topics, client.InNamespace(strings.TrimSpace(ns)),
@@ -367,7 +367,7 @@ func (r *KafkaClusterReconciler) topicBlockingTeardown(ctx context.Context, clus
 // Delete users with ACLs first so broker and operator credentials survive until ACL cleanup finishes.
 func (r *KafkaClusterReconciler) reconcileZooKeeperUserACLTeardown(ctx context.Context, cluster *v1beta1.KafkaCluster) (bool, error) {
 	waiting := false
-	for _, ns := range r.teardownListNamespaces() {
+	for _, ns := range teardownListNamespaces(r.Namespaces) {
 		var users v1alpha1.KafkaUserList
 		if err := r.DirectClient.List(ctx, &users, client.InNamespace(strings.TrimSpace(ns)),
 			client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)}); err != nil {
@@ -389,11 +389,11 @@ func (r *KafkaClusterReconciler) reconcileZooKeeperUserACLTeardown(ctx context.C
 	return waiting, nil
 }
 
-func (r *KafkaClusterReconciler) teardownListNamespaces() []string {
-	if len(r.Namespaces) == 0 || slices.ContainsFunc(r.Namespaces, func(ns string) bool { return strings.TrimSpace(ns) == "" }) {
+func teardownListNamespaces(namespaces []string) []string {
+	if len(namespaces) == 0 || slices.ContainsFunc(namespaces, func(ns string) bool { return strings.TrimSpace(ns) == "" }) {
 		return []string{metav1.NamespaceAll}
 	}
-	return r.Namespaces
+	return namespaces
 }
 
 func (r *KafkaClusterReconciler) ensureFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster) (updated *v1beta1.KafkaCluster, err error) {

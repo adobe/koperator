@@ -101,7 +101,7 @@ func TestDeleteUserACLsRetriesOnlyRejectedFilters(t *testing.T) {
 		}
 		return resp, nil, true
 	})
-	require.NoError(t, client.DeleteUserACLs("CN=reader", readerACLGrants))
+	require.NoError(t, client.DeleteUserACLs("CN=reader", readerACLGrants, nil))
 	require.Equal(t, int32(2), requests.Load())
 	original, retried := <-filters, <-filters
 	require.Len(t, original, 4)
@@ -123,7 +123,7 @@ func TestDeleteUserACLsRemovesOnlyDeclaredBindings(t *testing.T) {
 	require.NoError(t, client.createACLs([]kmsg.CreateACLsRequestCreation{deny, other}))
 
 	for range 2 {
-		require.NoError(t, client.DeleteUserACLs("CN=reader", readerACLGrants))
+		require.NoError(t, client.DeleteUserACLs("CN=reader", readerACLGrants, nil))
 	}
 	req := kmsg.NewPtrDescribeACLsRequest()
 	req.ResourceType = kmsg.ACLResourceTypeAny
@@ -140,6 +140,41 @@ func TestDeleteUserACLsRemovesOnlyDeclaredBindings(t *testing.T) {
 		{Principal: "User:CN=reader", Host: "*", Operation: kmsg.ACLOperationRead, PermissionType: kmsg.ACLPermissionTypeDeny},
 		{Principal: "User:CN=other", Host: "*", Operation: kmsg.ACLOperationRead, PermissionType: kmsg.ACLPermissionTypeAllow},
 	}, resource.ACLs)
+}
+
+func TestDeleteUserACLsPreservesRetainedBindings(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
+	t.Cleanup(cluster.Close)
+	client := openTestClient(t, cluster).(*kafkaClient)
+	require.NoError(t, client.CreateUserACLs("read", "", "CN=shared", "events"))
+	require.NoError(t, client.CreateUserACLs("write", "", "CN=shared", "events"))
+	removed := []v1alpha1.UserTopicGrant{{TopicName: "events", AccessType: "read"}}
+	retained := []v1alpha1.UserTopicGrant{{TopicName: "events", AccessType: "write"}}
+	for range 2 {
+		require.NoError(t, client.DeleteUserACLs("CN=shared", removed, retained))
+	}
+	req := kmsg.NewPtrDescribeACLsRequest()
+	req.ResourceType = kmsg.ACLResourceTypeAny
+	req.ResourcePatternType = kmsg.ACLResourcePatternTypeAny
+	req.Operation = kmsg.ACLOperationAny
+	req.PermissionType = kmsg.ACLPermissionTypeAny
+	resp, err := req.RequestWith(t.Context(), client.client)
+	require.NoError(t, err)
+	require.Zero(t, resp.ErrorCode)
+	require.Len(t, resp.Resources, 1, "the removed reader's group ACL must be gone")
+	require.Equal(t, "events", resp.Resources[0].ResourceName)
+	require.ElementsMatch(t, []kmsg.DescribeACLsResponseResourceACL{
+		{Principal: "User:CN=shared", Host: "*", Operation: kmsg.ACLOperationDescribe, PermissionType: kmsg.ACLPermissionTypeAllow},
+		{Principal: "User:CN=shared", Host: "*", Operation: kmsg.ACLOperationDescribeConfigs, PermissionType: kmsg.ACLPermissionTypeAllow},
+		{Principal: "User:CN=shared", Host: "*", Operation: kmsg.ACLOperationWrite, PermissionType: kmsg.ACLPermissionTypeAllow},
+		{Principal: "User:CN=shared", Host: "*", Operation: kmsg.ACLOperationCreate, PermissionType: kmsg.ACLPermissionTypeAllow},
+	}, resp.Resources[0].ACLs)
+	require.NoError(t, client.DeleteUserACLs("CN=shared", retained, retained), "all bindings retained")
+	require.NoError(t, client.DeleteUserACLs("CN=shared", retained, nil), "last user owns cleanup")
+	resp, err = req.RequestWith(t.Context(), client.client)
+	require.NoError(t, err)
+	require.Zero(t, resp.ErrorCode)
+	require.Empty(t, resp.Resources)
 }
 
 func TestCreateUserACLsRetriesControllerChange(t *testing.T) {
@@ -292,7 +327,7 @@ func TestDeleteUserACLsDoesNotReplayLostReply(t *testing.T) {
 		resp.Results = make([]kmsg.DeleteACLsResponseResult, len(req.(*kmsg.DeleteACLsRequest).Filters))
 		return resp, nil, true
 	})
-	require.Error(t, client.DeleteUserACLs("CN=reader", readerACLGrants))
+	require.Error(t, client.DeleteUserACLs("CN=reader", readerACLGrants, nil))
 	require.Equal(t, int32(1), requests.Load())
 }
 
@@ -306,7 +341,7 @@ func TestDeleteUserACLsReturnsMatchingACLError(t *testing.T) {
 		resp.Results[0].MatchingACLs = []kmsg.DeleteACLsResponseResultMatchingACL{{ErrorCode: kerr.UnknownServerError.Code}}
 		return resp, nil, true
 	})
-	require.ErrorIs(t, client.DeleteUserACLs("CN=reader", readerACLGrants), kerr.UnknownServerError)
+	require.ErrorIs(t, client.DeleteUserACLs("CN=reader", readerACLGrants, nil), kerr.UnknownServerError)
 }
 
 func TestCreateUserACLsRetriesOnlyRejectedBindings(t *testing.T) {
@@ -367,7 +402,7 @@ func TestACLWriteHasDeadlineSeparateFromControllerDiscovery(t *testing.T) {
 			}
 			return resp, nil, true
 		})
-		require.NoError(t, client.DeleteUserACLs("CN=reader", readerACLGrants))
+		require.NoError(t, client.DeleteUserACLs("CN=reader", readerACLGrants, nil))
 		require.Equal(t, int32(2), writes.Load())
 	})
 }

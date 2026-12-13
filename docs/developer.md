@@ -38,6 +38,10 @@ For a ZooKeeper cluster, use background cascading deletion. Koperator deletes ma
 
 Koperator then removes ACLs for `KafkaUser` grants before it removes broker credentials. It reads existing user certificates when it needs a principal, the identity named in an ACL. If Kafka is unavailable or cleanup cannot finish, Koperator retries and leaves teardown pending.
 
+If a user certificate is missing or invalid, Koperator logs that it cannot recover the principal and finishes user deletion without removing Kafka ACLs. Check for remaining ACLs and remove them manually when you know the principal. API read failures still cause retries.
+
+When users share a principal, Koperator keeps bindings that other live `KafkaUser` objects still declare in its watched namespaces. This includes consumer-group permissions shared by grants for different topics.
+
 On a live cluster, deleting a managed `KafkaTopic` or `KafkaUser` still removes its managed topics or ACLs through Kafka. Koperator does not provision new user certificates during cluster deletion.
 
 ## Deleting split-role KRaft clusters

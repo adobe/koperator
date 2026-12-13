@@ -22,7 +22,6 @@ import (
 	"sync"
 
 	"github.com/twmb/franz-go/pkg/kerr"
-	"github.com/twmb/franz-go/pkg/kmsg"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
@@ -141,7 +140,7 @@ func (m *mockKafkaClient) CreateUserACLs(access v1alpha1.KafkaAccessType, patter
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, binding := range append(common, specific...) {
-		m.acls[mockACL(binding)] = struct{}{}
+		m.acls[aclFromBinding(binding)] = struct{}{}
 	}
 	return nil
 }
@@ -152,24 +151,17 @@ func (m *mockKafkaClient) ListUserACLs() ([]ACL, error) {
 	return slices.Collect(maps.Keys(m.acls)), nil
 }
 
-func (m *mockKafkaClient) DeleteUserACLs(dn string, grants []v1alpha1.UserTopicGrant) error {
-	bindings, err := userACLsToDelete(dn, grants)
+func (m *mockKafkaClient) DeleteUserACLs(dn string, grants, retained []v1alpha1.UserTopicGrant) error {
+	bindings, err := userACLsToDelete(dn, grants, retained)
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, binding := range bindings {
-		delete(m.acls, mockACL(binding))
+		delete(m.acls, aclFromBinding(binding))
 	}
 	return nil
-}
-
-func mockACL(binding kmsg.CreateACLsRequestCreation) ACL {
-	return ACL{
-		ResourceType: binding.ResourceType.String(), ResourceName: binding.ResourceName, PatternType: binding.ResourcePatternType.String(),
-		Principal: binding.Principal, Host: binding.Host, Operation: binding.Operation.String(), Permission: binding.PermissionType.String(),
-	}
 }
 
 func (m *mockKafkaClient) ReplicaHealth() ([]int32, []int32, error) { return nil, nil, nil }

@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -123,9 +124,9 @@ func (k *kafkaClient) ListUserACLs() ([]ACL, error) {
 	return acls, nil
 }
 
-// DeleteUserACLs removes the exact ACL bindings created for the user's grants.
-func (k *kafkaClient) DeleteUserACLs(dn string, grants []v1alpha1.UserTopicGrant) error {
-	bindings, err := userACLsToDelete(dn, grants)
+// DeleteUserACLs removes grant bindings except those still declared by other users of the principal.
+func (k *kafkaClient) DeleteUserACLs(dn string, grants, retained []v1alpha1.UserTopicGrant) error {
+	bindings, err := userACLsToDelete(dn, grants, retained)
 	if err != nil || len(bindings) == 0 {
 		return err
 	}
@@ -238,7 +239,33 @@ func userACLs(access v1alpha1.KafkaAccessType, pattern v1alpha1.KafkaPatternType
 	return common, append(specific, grant), nil
 }
 
-func userACLsToDelete(dn string, grants []v1alpha1.UserTopicGrant) ([]kmsg.CreateACLsRequestCreation, error) {
+func userACLsToDelete(dn string, grants, retained []v1alpha1.UserTopicGrant) ([]kmsg.CreateACLsRequestCreation, error) {
+	bindings, err := userACLBindings(dn, grants)
+	if err != nil {
+		return nil, err
+	}
+	keep, err := userACLBindings(dn, retained)
+	if err != nil {
+		return nil, err
+	}
+	kept := make(map[ACL]struct{}, len(keep))
+	for _, binding := range keep {
+		kept[aclFromBinding(binding)] = struct{}{}
+	}
+	return slices.DeleteFunc(bindings, func(binding kmsg.CreateACLsRequestCreation) bool {
+		_, exists := kept[aclFromBinding(binding)]
+		return exists
+	}), nil
+}
+
+func aclFromBinding(binding kmsg.CreateACLsRequestCreation) ACL {
+	return ACL{
+		ResourceType: binding.ResourceType.String(), ResourceName: binding.ResourceName, PatternType: binding.ResourcePatternType.String(),
+		Principal: binding.Principal, Host: binding.Host, Operation: binding.Operation.String(), Permission: binding.PermissionType.String(),
+	}
+}
+
+func userACLBindings(dn string, grants []v1alpha1.UserTopicGrant) ([]kmsg.CreateACLsRequestCreation, error) {
 	var bindings []kmsg.CreateACLsRequestCreation
 	for _, grant := range grants {
 		common, specific, err := userACLs(grant.AccessType, grant.PatternType, dn, grant.TopicName)
