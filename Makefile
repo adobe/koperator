@@ -456,7 +456,7 @@ $(BIN_DIR)/mockgen-$(MOCKGEN_VERSION): ## Download versioned mockgen.
 .PHONY: mock-generate
 mock-generate: bin/mockgen ## Generate mocks for specified interfaces.
 	$(BIN_DIR)/mockgen \
-		-copyright_file hack/boilerplate/header.generated.txt \
+		-copyright_file $(BOILERPLATE_DIR)/header.generated.txt \
 		-package scalemocks \
 		-source pkg/scale/types.go \
 		-destination internal/testutil/scalemocks/scale.go
