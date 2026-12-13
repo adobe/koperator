@@ -68,15 +68,11 @@ func topicMetadataRequest(names ...string) *kmsg.MetadataRequest {
 
 // ListTopics returns the details for all visible topics.
 func (k *kafkaClient) ListTopics() (map[string]TopicDetail, error) {
-	return k.readTopicDetails("")
+	return k.readTopicDetails(context.Background(), "")
 }
 
 // readTopicDetails reads all topics when topicName is empty.
-func (k *kafkaClient) readTopicDetails(topicName string) (map[string]TopicDetail, error) {
-	return k.readTopicDetailsContext(context.Background(), topicName)
-}
-
-func (k *kafkaClient) readTopicDetailsContext(parent context.Context, topicName string) (map[string]TopicDetail, error) {
+func (k *kafkaClient) readTopicDetails(parent context.Context, topicName string) (map[string]TopicDetail, error) {
 	metadataRequest := topicMetadataRequest()
 	if topicName != "" {
 		metadataRequest = topicMetadataRequest(topicName)
@@ -178,12 +174,12 @@ func readTopicConfigs(ctx context.Context, topicName string, metadata *kmsg.Meta
 	return topics, nil
 }
 
-// GetTopicContext reads topic metadata and configuration within the caller's context.
-func (k *kafkaClient) GetTopicContext(ctx context.Context, topicName string) (*TopicDetail, error) {
+// GetTopic reads topic metadata and configuration within the caller's context.
+func (k *kafkaClient) GetTopic(ctx context.Context, topicName string) (*TopicDetail, error) {
 	if topicName == "" {
 		return nil, nil
 	}
-	topics, err := k.readTopicDetailsContext(ctx, topicName)
+	topics, err := k.readTopicDetails(ctx, topicName)
 	if err != nil {
 		return nil, err
 	}
@@ -191,11 +187,6 @@ func (k *kafkaClient) GetTopicContext(ctx context.Context, topicName string) (*T
 		return &found, nil
 	}
 	return nil, nil
-}
-
-// GetTopic is used to check the existence, and retrieve details for a topic.
-func (k *kafkaClient) GetTopic(topicName string) (*TopicDetail, error) {
-	return k.GetTopicContext(context.Background(), topicName)
 }
 
 // DescribeTopic is used during status syncs to retrieve topic metadata

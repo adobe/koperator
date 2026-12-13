@@ -162,7 +162,7 @@ func TestGetTopicReturnsConfigMetadataError(t *testing.T) {
 		}}
 		return resp, nil, true
 	})
-	detail, err := client.GetTopic("visible")
+	detail, err := client.GetTopic(t.Context(), "visible")
 	require.ErrorIs(t, err, kerr.UnknownTopicOrPartition)
 	require.Nil(t, detail)
 }
@@ -183,7 +183,7 @@ func TestGetTopicIgnoresUnrelatedTopicDeletion(t *testing.T) {
 		}
 		return resp, nil, true
 	})
-	detail, err := client.GetTopic("visible")
+	detail, err := client.GetTopic(t.Context(), "visible")
 	require.NoError(t, err)
 	require.NotNil(t, detail)
 	require.Equal(t, int32(1), detail.NumPartitions)
@@ -220,7 +220,7 @@ func TestGetTopicRefreshesMetadataAfterLostConfigReply(t *testing.T) {
 				return nil, io.EOF, true
 			})
 
-			detail, err := client.GetTopic(topic)
+			detail, err := client.GetTopic(t.Context(), topic)
 			if tc.missingAfterRetry {
 				require.ErrorIs(t, err, io.EOF)
 				require.Nil(t, detail)
@@ -265,7 +265,7 @@ func TestTopicLookupReadsConfigFromMetadataBroker(t *testing.T) {
 		configBroker.Store(cluster.CurrentNode())
 		return nil, nil, false
 	})
-	detail, err := client.GetTopic(topic)
+	detail, err := client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.NotNil(t, detail)
 	require.Equal(t, int32(0), configBroker.Load())
@@ -292,7 +292,7 @@ func TestTopicLookupHasSeparateReadDeadlines(t *testing.T) {
 			resp.Resources = []kmsg.DescribeConfigsResponseResource{{ResourceName: "visible", ResourceType: kmsg.ConfigResourceTypeTopic}}
 			return resp, nil, true
 		})
-		detail, err := client.GetTopic("visible")
+		detail, err := client.GetTopic(t.Context(), "visible")
 		require.NoError(t, err)
 		require.NotNil(t, detail)
 	})

@@ -143,7 +143,7 @@ func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
 				})
 				started := time.Now()
 				require.NoError(t, client.openContext(ctx, dialer))
-				_, err := client.GetTopicContext(ctx, "visible")
+				_, err := client.GetTopic(ctx, "visible")
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				require.Equal(t, 9*time.Second, time.Since(started))
 				if retry {
@@ -155,7 +155,7 @@ func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
 	}
 }
 
-func TestGetTopicContextCancellation(t *testing.T) {
+func TestGetTopicCancellation(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []int16{int16(kmsg.Metadata), int16(kmsg.DescribeConfigs)} {
 		t.Run(fmt.Sprintf("key=%d", stage), func(t *testing.T) {
@@ -171,7 +171,7 @@ func TestGetTopicContextCancellation(t *testing.T) {
 					return nil, nil, false
 				})
 				started := time.Now()
-				_, err := client.GetTopicContext(ctx, "visible")
+				_, err := client.GetTopic(ctx, "visible")
 				require.ErrorIs(t, err, context.Canceled)
 				require.Zero(t, time.Since(started))
 			})

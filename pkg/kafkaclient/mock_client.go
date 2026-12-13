@@ -54,7 +54,10 @@ func (m *mockKafkaClient) ListTopics() (map[string]TopicDetail, error) {
 	return maps.Clone(m.topics), nil
 }
 
-func (m *mockKafkaClient) GetTopic(name string) (*TopicDetail, error) {
+func (m *mockKafkaClient) GetTopic(ctx context.Context, name string) (*TopicDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if topic, ok := m.topics[name]; ok {
@@ -63,15 +66,8 @@ func (m *mockKafkaClient) GetTopic(name string) (*TopicDetail, error) {
 	return nil, nil
 }
 
-func (m *mockKafkaClient) GetTopicContext(ctx context.Context, name string) (*TopicDetail, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return m.GetTopic(name)
-}
-
 func (m *mockKafkaClient) DescribeTopic(name string) (*TopicMetadata, error) {
-	topic, err := m.GetTopic(name)
+	topic, err := m.GetTopic(context.Background(), name)
 	if err != nil {
 		return nil, err
 	}

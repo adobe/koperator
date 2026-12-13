@@ -58,7 +58,7 @@ type waitingTopicClient struct {
 	kafkaclient.KafkaClient
 }
 
-func (c waitingTopicClient) GetTopicContext(ctx context.Context, _ string) (*kafkaclient.TopicDetail, error) {
+func (c waitingTopicClient) GetTopic(ctx context.Context, _ string) (*kafkaclient.TopicDetail, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

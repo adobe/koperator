@@ -60,8 +60,7 @@ type KafkaClient interface {
 	EnsurePartitionCount(string, int32) (bool, error)
 	EnsureTopicConfig(string, map[string]*string) error
 	DeleteTopic(string, bool) error
-	GetTopic(string) (*TopicDetail, error)
-	GetTopicContext(context.Context, string) (*TopicDetail, error)
+	GetTopic(context.Context, string) (*TopicDetail, error)
 	DescribeTopic(string) (*TopicMetadata, error)
 	CreateUserACLs(v1alpha1.KafkaAccessType, v1alpha1.KafkaPatternType, string, string) error
 	ListUserACLs() ([]ACL, error)

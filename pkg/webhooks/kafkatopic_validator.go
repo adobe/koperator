@@ -176,7 +176,7 @@ func (s *KafkaTopicValidator) checkKafka(ctx context.Context, topic *banzaicloud
 	}
 	defer closeClient()
 
-	existing, err := broker.GetTopicContext(ctx, topic.Spec.Name)
+	existing, err := broker.GetTopic(ctx, topic.Spec.Name)
 	if err != nil {
 		return nil, errors.WrapIf(err, fmt.Sprintf("failed to list topics for kafka cluster: %s", topic.Spec.ClusterRef.Name))
 	}

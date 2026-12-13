@@ -33,7 +33,7 @@ func TestTopicAdministration(t *testing.T) {
 	client := openTestClient(t, cluster)
 
 	const topic = "test-topic"
-	detail, err := client.GetTopic(topic)
+	detail, err := client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.Nil(t, detail)
 	_, err = client.DescribeTopic(topic)
@@ -50,7 +50,7 @@ func TestTopicAdministration(t *testing.T) {
 	var createErr errorfactory.CreateTopicError
 	require.ErrorAs(t, client.CreateTopic(opts), &createErr)
 
-	detail, err = client.GetTopic(topic)
+	detail, err = client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.NotNil(t, detail)
 	require.Equal(t, int32(1), detail.NumPartitions)
@@ -65,19 +65,19 @@ func TestTopicAdministration(t *testing.T) {
 	require.True(t, changed)
 	require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}))
 
-	detail, err = client.GetTopic(topic)
+	detail, err = client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.NotNil(t, detail)
 	require.Equal(t, int32(2), detail.NumPartitions)
 	require.Equal(t, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}, detail.ConfigEntries)
 	require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{}))
-	detail, err = client.GetTopic(topic)
+	detail, err = client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.NotNil(t, detail)
 	require.Empty(t, detail.ConfigEntries)
 
 	require.NoError(t, client.DeleteTopic(topic, true))
-	detail, err = client.GetTopic(topic)
+	detail, err = client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.Nil(t, detail)
 }
