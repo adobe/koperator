@@ -48,7 +48,7 @@ func TestOpenUnreachable(t *testing.T) {
 
 	client := New(&KafkaConfig{BrokerURI: addr, OperationTimeout: 1})
 	var unreachable errorfactory.BrokersUnreachable
-	require.ErrorAs(t, client.Open(), &unreachable)
+	require.ErrorAs(t, client.Open(t.Context()), &unreachable)
 	require.NoError(t, client.Close())
 }
 
@@ -62,7 +62,7 @@ func TestOpenBoundsProtocolNegotiation(t *testing.T) {
 	client := New(&KafkaConfig{BrokerURI: listener.Addr().String()})
 	start := time.Now()
 	var unreachable errorfactory.BrokersUnreachable
-	require.ErrorAs(t, client.Open(), &unreachable)
+	require.ErrorAs(t, client.Open(t.Context()), &unreachable)
 	require.Less(t, time.Since(start), 8*time.Second)
 }
 
@@ -84,7 +84,7 @@ func TestOpenSharesDeadlineBetweenMetadataRequests(t *testing.T) {
 		})
 		var notReady errorfactory.BrokersNotReady
 		started := time.Now()
-		require.ErrorAs(t, client.open(dialer), &notReady)
+		require.ErrorAs(t, client.open(t.Context(), dialer), &notReady)
 		require.Equal(t, kafkaStartupTimeout, time.Since(started))
 		require.Equal(t, int32(2), reads.Load())
 	})
@@ -103,7 +103,7 @@ func TestOpenContextCancellation(t *testing.T) {
 			return nil, nil, false
 		})
 		started := time.Now()
-		require.ErrorIs(t, client.openContext(ctx, dialer), context.Canceled)
+		require.ErrorIs(t, client.open(ctx, dialer), context.Canceled)
 		require.Zero(t, time.Since(started))
 	})
 }
@@ -142,7 +142,7 @@ func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
 					return nil, nil, false
 				})
 				started := time.Now()
-				require.NoError(t, client.openContext(ctx, dialer))
+				require.NoError(t, client.open(ctx, dialer))
 				_, err := client.GetTopic(ctx, "visible")
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				require.Equal(t, 9*time.Second, time.Since(started))
@@ -161,7 +161,7 @@ func TestGetTopicCancellation(t *testing.T) {
 		t.Run(fmt.Sprintf("key=%d", stage), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-				require.NoError(t, client.open(dialer))
+				require.NoError(t, client.open(t.Context(), dialer))
 				ctx, cancel := context.WithCancel(t.Context())
 				release := make(chan struct{})
 				defer close(release)
@@ -195,7 +195,7 @@ func TestOpenRequiresReachableAdvertisedController(t *testing.T) {
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 1})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	var notReady errorfactory.BrokersNotReady
-	require.ErrorAs(t, client.Open(), &notReady)
+	require.ErrorAs(t, client.Open(t.Context()), &notReady)
 }
 
 func TestOpenRetriesControllerMetadataRead(t *testing.T) {
@@ -237,7 +237,7 @@ func TestOpenRediscoversAnUnreachableController(t *testing.T) {
 	})
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 2})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
-	require.NoError(t, client.Open())
+	require.NoError(t, client.Open(t.Context()))
 	require.Equal(t, map[int32]string{0: cluster.ListenAddrs()[0]}, client.Brokers())
 }
 
@@ -255,7 +255,7 @@ func TestOpenRejectsIncompleteControllerReply(t *testing.T) {
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0]})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	var notReady errorfactory.BrokersNotReady
-	require.ErrorAs(t, client.Open(), &notReady)
+	require.ErrorAs(t, client.Open(t.Context()), &notReady)
 }
 
 func TestOpenTLSDoesNotFallBackToPlaintext(t *testing.T) {
@@ -263,7 +263,7 @@ func TestOpenTLSDoesNotFallBackToPlaintext(t *testing.T) {
 	t.Cleanup(cluster.Close)
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], UseSSL: true, OperationTimeout: 1})
 	var unreachable errorfactory.BrokersUnreachable
-	require.ErrorAs(t, client.Open(), &unreachable)
+	require.ErrorAs(t, client.Open(t.Context()), &unreachable)
 	require.NoError(t, client.Close())
 }
 
@@ -276,7 +276,7 @@ func TestOpenWithoutBrokerMetadata(t *testing.T) {
 	})
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 1})
 	var notReady errorfactory.BrokersNotReady
-	require.ErrorAs(t, client.Open(), &notReady)
+	require.ErrorAs(t, client.Open(t.Context()), &notReady)
 	require.Zero(t, client.NumBrokers())
 	require.NoError(t, client.Close())
 }
@@ -296,7 +296,7 @@ func TestOpenWithoutControllerMetadata(t *testing.T) {
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 1})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	var notReady errorfactory.BrokersNotReady
-	require.ErrorAs(t, client.Open(), &notReady)
+	require.ErrorAs(t, client.Open(t.Context()), &notReady)
 }
 
 func TestCloseAndReopen(t *testing.T) {
@@ -306,7 +306,7 @@ func TestCloseAndReopen(t *testing.T) {
 	require.NoError(t, client.Close())
 	_, err := client.ListTopics()
 	require.Error(t, err)
-	require.NoError(t, client.Open())
+	require.NoError(t, client.Open(t.Context()))
 	_, err = client.ListTopics()
 	require.NoError(t, err)
 }

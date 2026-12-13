@@ -159,7 +159,7 @@ func checkKafkaClusterStartupRetry(t *testing.T, rejection error) {
 		cluster.Spec.Brokers[i].BrokerConfig = &v1beta1.BrokerConfig{Config: "max.connections=100"}
 	}
 	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).WithStatusSubresource(cluster).Build()
-	kafkaClient, _, err := kafkaclient.NewMockFromCluster(client, cluster)
+	kafkaClient, _, err := kafkaclient.NewMockFromCluster(t.Context(), client, cluster)
 	require.NoError(t, err)
 	startupClient := &brokerStartupClient{KafkaClient: kafkaClient, rejection: rejection}
 	provider := &kafkaclient.MockedProvider{}

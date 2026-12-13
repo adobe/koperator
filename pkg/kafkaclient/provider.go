@@ -15,6 +15,8 @@
 package kafkaclient
 
 import (
+	"context"
+
 	"github.com/stretchr/testify/mock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -33,7 +35,7 @@ func NewMockProvider() Provider {
 }
 
 func (mp *mockProvider) NewFromCluster(client client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
-	return NewMockFromCluster(client, cluster)
+	return NewMockFromCluster(context.Background(), client, cluster)
 }
 
 type defaultProvider struct {
@@ -44,7 +46,7 @@ func NewDefaultProvider() Provider {
 }
 
 func (dp *defaultProvider) NewFromCluster(client client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
-	return NewFromCluster(client, cluster)
+	return NewFromCluster(context.Background(), client, cluster)
 }
 
 // MockedProvider is a Testify mock for providing Kafka clients that can be mocks too

@@ -27,11 +27,7 @@ import (
 
 // GetControllerTLSConfig creates a TLS config from the user secret created for
 // cruise control and manager operations
-func (c *certManager) GetControllerTLSConfig() (*tls.Config, error) {
-	return c.GetControllerTLSConfigContext(context.Background())
-}
-
-func (c *certManager) GetControllerTLSConfigContext(ctx context.Context) (*tls.Config, error) {
+func (c *certManager) GetControllerTLSConfig(ctx context.Context) (*tls.Config, error) {
 	defaultSecretName := fmt.Sprintf(pkicommon.BrokerControllerTemplate, c.cluster.Name)
-	return util.GetClientTLSConfigContext(ctx, c.client, types.NamespacedName{Name: defaultSecretName, Namespace: c.cluster.Namespace})
+	return util.GetClientTLSConfig(ctx, c.client, types.NamespacedName{Name: defaultSecretName, Namespace: c.cluster.Namespace})
 }

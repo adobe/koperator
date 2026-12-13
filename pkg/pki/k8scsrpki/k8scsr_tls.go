@@ -19,10 +19,6 @@ import (
 	"crypto/tls"
 )
 
-func (c *k8sCSR) GetControllerTLSConfig() (*tls.Config, error) {
+func (c *k8sCSR) GetControllerTLSConfig(context.Context) (*tls.Config, error) {
 	return nil, nil
-}
-
-func (c *k8sCSR) GetControllerTLSConfigContext(context.Context) (*tls.Config, error) {
-	return c.GetControllerTLSConfig()
 }

@@ -190,7 +190,7 @@ func newMockClients(cluster *v1beta1.KafkaCluster) (runtimeClient.WithWatch, kaf
 		WithIndex(&v1alpha1.KafkaTopic{}, "spec.name", nameIndexFunc).
 		Build()
 
-	kafkaClient, _, _ := kafkaclient.NewMockFromCluster(client, cluster)
+	kafkaClient, _, _ := kafkaclient.NewMockFromCluster(context.Background(), client, cluster)
 	returnMockedKafkaClient := func(_ context.Context, client runtimeClient.Client, cluster *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 		return kafkaClient, func() { _ = kafkaClient.Close() }, nil
 	}

@@ -47,13 +47,8 @@ type KafkaConfig struct {
 	OperationTimeout int64
 }
 
-// ClusterConfig creates connection options from a KafkaCluster CR
-func ClusterConfig(client client.Client, cluster *v1beta1.KafkaCluster) (*KafkaConfig, error) {
-	return ClusterConfigContext(context.Background(), client, cluster)
-}
-
-// ClusterConfigContext includes TLS Secret reads in the caller's context.
-func ClusterConfigContext(ctx context.Context, client client.Client, cluster *v1beta1.KafkaCluster) (*KafkaConfig, error) {
+// ClusterConfig creates connection options, reading TLS Secrets within the caller's context.
+func ClusterConfig(ctx context.Context, client client.Client, cluster *v1beta1.KafkaCluster) (*KafkaConfig, error) {
 	conf := &KafkaConfig{}
 	conf.BrokerURI = clientutil.GenerateKafkaAddress(cluster)
 	conf.OperationTimeout = kafkaDefaultTimeout
@@ -62,9 +57,9 @@ func ClusterConfigContext(ctx context.Context, client client.Client, cluster *v1
 		var err error
 		switch {
 		case cluster.Spec.GetClientSSLCertSecretName() != "":
-			tlsConfig, err = util.GetClientTLSConfigContext(ctx, client, types.NamespacedName{Name: cluster.Spec.GetClientSSLCertSecretName(), Namespace: cluster.Namespace})
+			tlsConfig, err = util.GetClientTLSConfig(ctx, client, types.NamespacedName{Name: cluster.Spec.GetClientSSLCertSecretName(), Namespace: cluster.Namespace})
 		case cluster.Spec.ListenersConfig.SSLSecrets != nil:
-			tlsConfig, err = pki.GetPKIManager(client, cluster, v1beta1.PKIBackendProvided).GetControllerTLSConfigContext(ctx)
+			tlsConfig, err = pki.GetPKIManager(client, cluster, v1beta1.PKIBackendProvided).GetControllerTLSConfig(ctx)
 		default:
 			err = errors.New("either 'clientSSLCertSecret' or 'sslSecrets' must be specified as internal listener used for inner communication uses SSL")
 		}

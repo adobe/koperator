@@ -176,7 +176,7 @@ func getMockedKafkaClientForCluster(kafkaCluster *banzaicloudv1beta1.KafkaCluste
 	if val, ok := mockKafkaClients[name]; ok {
 		return val, func() { _ = val.Close() }
 	}
-	mockKafkaClient, _, _ := kafkaclient.NewMockFromCluster(k8sClient, kafkaCluster)
+	mockKafkaClient, _, _ := kafkaclient.NewMockFromCluster(context.Background(), k8sClient, kafkaCluster)
 	mockKafkaClients[name] = mockKafkaClient
 	return mockKafkaClient, func() { _ = mockKafkaClient.Close() }
 }

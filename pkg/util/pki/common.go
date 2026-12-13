@@ -88,8 +88,7 @@ type Manager interface {
 	FinalizeUserCertificate(ctx context.Context, user *v1alpha1.KafkaUser) error
 
 	// GetControllerTLSConfig retrieves a TLS configuration for a controller kafka client
-	GetControllerTLSConfig() (*tls.Config, error)
-	GetControllerTLSConfigContext(context.Context) (*tls.Config, error)
+	GetControllerTLSConfig(context.Context) (*tls.Config, error)
 }
 
 // UserCertificate is a struct representing the key components of a user TLS certificate

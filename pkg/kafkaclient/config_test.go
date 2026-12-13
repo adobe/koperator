@@ -38,7 +38,7 @@ func (waitingSecretClient) Get(ctx context.Context, _ client.ObjectKey, _ client
 	return ctx.Err()
 }
 
-func TestNewFromClusterContextBoundsTLSSetup(t *testing.T) {
+func TestNewFromClusterBoundsTLSSetup(t *testing.T) {
 	for _, explicitSecret := range []bool{false, true} {
 		t.Run(fmt.Sprintf("explicit-secret=%t", explicitSecret), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -52,7 +52,7 @@ func TestNewFromClusterContextBoundsTLSSetup(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				started := time.Now()
-				_, _, err := NewFromClusterContext(ctx, waitingSecretClient{}, cluster)
+				_, _, err := NewFromCluster(ctx, waitingSecretClient{}, cluster)
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				require.Equal(t, time.Second, time.Since(started))
 			})
@@ -82,7 +82,7 @@ func newMockCluster() *v1beta1.KafkaCluster {
 
 func TestClusterConfig(t *testing.T) {
 	cluster := newMockCluster()
-	_, err := ClusterConfig(&mockClient{}, cluster)
+	_, err := ClusterConfig(t.Context(), &mockClient{}, cluster)
 	if err != nil {
 		t.Error("Expected no error got:", err)
 	}

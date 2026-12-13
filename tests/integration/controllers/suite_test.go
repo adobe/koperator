@@ -31,6 +31,7 @@ limitations under the License.
 package tests
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -152,7 +153,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 
 	// mock the creation of Kafka clients
 	controllers.SetNewKafkaFromCluster(
-		func(k8sclient client.Client, cluster *banzaicloudv1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+		func(_ context.Context, _ client.Client, cluster *banzaicloudv1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 			client, closeFunc := getMockedKafkaClientForCluster(cluster)
 			return client, closeFunc, nil
 		})

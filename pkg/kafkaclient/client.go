@@ -78,7 +78,7 @@ type KafkaClient interface {
 	AlterClusterWideConfig(map[string]*string, bool) error
 	DescribeClusterWideConfig() ([]ConfigEntry, error)
 
-	Open() error
+	Open(context.Context) error
 	Close() error
 }
 
@@ -102,11 +102,11 @@ func New(opts *KafkaConfig) KafkaClient {
 	}
 }
 
-func (k *kafkaClient) Open() error {
-	return k.open()
+func (k *kafkaClient) Open(ctx context.Context) error {
+	return k.open(ctx)
 }
 
-func (k *kafkaClient) openContext(ctx context.Context, extraOpts ...kgo.Opt) error {
+func (k *kafkaClient) open(ctx context.Context, extraOpts ...kgo.Opt) error {
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(k.opts.BrokerURI), kgo.ClientID(clientID),
 		kgo.RequestTimeoutOverhead(min(k.timeout, 15*time.Minute)),
@@ -151,10 +151,6 @@ func (k *kafkaClient) openContext(ctx context.Context, extraOpts ...kgo.Opt) err
 	return nil
 }
 
-func (k *kafkaClient) open(extraOpts ...kgo.Opt) error {
-	return k.openContext(context.Background(), extraOpts...)
-}
-
 func (k *kafkaClient) Close() error {
 	if k.client != nil {
 		k.client.Close()
@@ -162,19 +158,14 @@ func (k *kafkaClient) Close() error {
 	return nil
 }
 
-// NewFromCluster is a convenience wrapper around New() and ClusterConfig()
-func NewFromCluster(k8sclient client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
-	return NewFromClusterContext(context.Background(), k8sclient, cluster)
-}
-
-// NewFromClusterContext includes connection setup in the caller's context.
-func NewFromClusterContext(ctx context.Context, k8sclient client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
-	opts, err := ClusterConfigContext(ctx, k8sclient, cluster)
+// NewFromCluster includes connection setup in the caller's context.
+func NewFromCluster(ctx context.Context, k8sclient client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
+	opts, err := ClusterConfig(ctx, k8sclient, cluster)
 	if err != nil {
 		return nil, nil, err
 	}
-	client := New(opts).(*kafkaClient)
-	err = client.openContext(ctx)
+	client := New(opts)
+	err = client.Open(ctx)
 	close := func() {
 		if err := client.Close(); err != nil {
 			log.Error(err, "Error closing Kafka client")

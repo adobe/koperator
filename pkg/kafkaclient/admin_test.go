@@ -36,7 +36,7 @@ import (
 func openTestClient(t *testing.T, cluster *kfake.Cluster) KafkaClient {
 	t.Helper()
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0]})
-	require.NoError(t, client.Open())
+	require.NoError(t, client.Open(t.Context()))
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	return client
 }
@@ -281,7 +281,7 @@ func TestTopicLookupHasSeparateReadDeadlines(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		cluster, client, dialer := newTimedKafka(t, 2, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-		require.NoError(t, client.open(dialer))
+		require.NoError(t, client.open(t.Context(), dialer))
 		cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
 			time.Sleep(1200 * time.Millisecond)
 			return nil, nil, false
@@ -302,7 +302,7 @@ func TestCreateTopicWaitsForSlowBrokerReply(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1))
-		require.NoError(t, client.open(dialer))
+		require.NoError(t, client.open(t.Context(), dialer))
 		var brokerTimeout atomic.Int32
 		cluster.ControlKey(int16(kmsg.CreateTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
 			brokerTimeout.Store(req.(*kmsg.CreateTopicsRequest).TimeoutMillis)
@@ -318,7 +318,7 @@ func TestCreateTopicKeepsBrokerTimeoutWhenClientBudgetAllows(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	t.Cleanup(cluster.Close)
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 4})
-	require.NoError(t, client.Open())
+	require.NoError(t, client.Open(t.Context()))
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	var brokerTimeout atomic.Int32
 	cluster.ControlKey(int16(kmsg.CreateTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
@@ -334,7 +334,7 @@ func TestAdminDeadlineIncludesColdBrokerNegotiation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Open uses broker 0 for bootstrap and broker 2 as controller, leaving broker 1 cold.
 		cluster, client, dialer := newTimedKafka(t, 1, kfake.NumBrokers(3))
-		require.NoError(t, client.open(dialer))
+		require.NoError(t, client.open(t.Context(), dialer))
 		var negotiations atomic.Int32
 		release := make(chan struct{})
 		defer func() {
@@ -570,7 +570,7 @@ func TestReplicaHealthKeepsReadinessWhenRefreshTimesOut(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		cluster, client, dialer := newTimedKafka(t, 1, kfake.NumBrokers(1))
-		require.NoError(t, client.open(dialer))
+		require.NoError(t, client.open(t.Context(), dialer))
 		broker := testBrokerMetadata(t, cluster)
 		var reads atomic.Int32
 		release := make(chan struct{})

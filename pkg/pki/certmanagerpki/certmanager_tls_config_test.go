@@ -52,7 +52,7 @@ func TestGetControllerTLSConfig(t *testing.T) {
 	if err := manager.client.Create(context.TODO(), newMockControllerSecret(true)); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
-	if _, err := manager.GetControllerTLSConfig(); err != nil {
+	if _, err := manager.GetControllerTLSConfig(t.Context()); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
 
@@ -61,7 +61,7 @@ func TestGetControllerTLSConfig(t *testing.T) {
 		t.Error("Expected no error during initialization, got:", err)
 	}
 	// Test non-existent controller secret
-	if _, err := manager.GetControllerTLSConfig(); err == nil {
+	if _, err := manager.GetControllerTLSConfig(t.Context()); err == nil {
 		t.Error("Expected error got nil")
 	} else if reflect.TypeOf(err) != reflect.TypeOf(errorfactory.ResourceNotReady{}) {
 		t.Error("Expected not ready error, got:", reflect.TypeOf(err))
@@ -71,7 +71,7 @@ func TestGetControllerTLSConfig(t *testing.T) {
 	if err := manager.client.Create(context.TODO(), newMockControllerSecret(false)); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
-	if _, err := manager.GetControllerTLSConfig(); err == nil {
+	if _, err := manager.GetControllerTLSConfig(t.Context()); err == nil {
 		t.Error("Expected error got nil")
 	} else if reflect.TypeOf(err) != reflect.TypeOf(errorfactory.InternalError{}) {
 		t.Error("Expected internal error, got:", reflect.TypeOf(err))

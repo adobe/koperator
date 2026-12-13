@@ -34,12 +34,12 @@ type mockKafkaClient struct {
 	acls   map[ACL]struct{}
 }
 
-func NewMockFromCluster(_ client.Client, _ *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
+func NewMockFromCluster(context.Context, client.Client, *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
 	return &mockKafkaClient{topics: make(map[string]TopicDetail), acls: make(map[ACL]struct{})}, func() {}, nil
 }
 
-func (m *mockKafkaClient) Open() error  { return nil }
-func (m *mockKafkaClient) Close() error { return nil }
+func (m *mockKafkaClient) Open(context.Context) error { return nil }
+func (m *mockKafkaClient) Close() error               { return nil }
 
 func (m *mockKafkaClient) NumBrokers() int           { return 1 }
 func (m *mockKafkaClient) Brokers() map[int32]string { return map[int32]string{0: ""} }

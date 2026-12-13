@@ -124,7 +124,7 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 	}
 
 	// Get a kafka connection
-	broker, close, err := newKafkaFromCluster(r.Client, cluster)
+	broker, close, err := newKafkaFromCluster(ctx, r.Client, cluster)
 	if err != nil {
 		return checkBrokerConnectionError(reqLogger, err)
 	}
