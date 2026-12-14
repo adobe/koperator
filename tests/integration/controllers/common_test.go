@@ -169,6 +169,8 @@ func waitForClusterRunningStateWithTimeout(ctx context.Context, kafkaCluster *ba
 }
 
 func getMockedKafkaClientForCluster(kafkaCluster *banzaicloudv1beta1.KafkaCluster) (kafkaclient.KafkaClient, func()) {
+	mockKafkaClientsMu.Lock()
+	defer mockKafkaClientsMu.Unlock()
 	name := types.NamespacedName{
 		Name:      kafkaCluster.Name,
 		Namespace: kafkaCluster.Namespace,
@@ -182,13 +184,7 @@ func getMockedKafkaClientForCluster(kafkaCluster *banzaicloudv1beta1.KafkaCluste
 }
 
 func resetMockKafkaClient(kafkaCluster *banzaicloudv1beta1.KafkaCluster) {
-	// delete all topics
-	mockKafkaClient, _ := getMockedKafkaClientForCluster(kafkaCluster)
-	topics, _ := mockKafkaClient.ListTopics()
-	for topicName := range topics {
-		_ = mockKafkaClient.DeleteTopic(topicName, false)
-	}
-
-	// delete all acls
-	_ = mockKafkaClient.DeleteUserACLs("", "")
+	mockKafkaClientsMu.Lock()
+	defer mockKafkaClientsMu.Unlock()
+	delete(mockKafkaClients, types.NamespacedName{Namespace: kafkaCluster.Namespace, Name: kafkaCluster.Name})
 }

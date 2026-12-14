@@ -120,6 +120,20 @@ func TestCreateTopicReturnsBrokerMessage(t *testing.T) {
 	require.ErrorContains(t, err, "topic configuration rejected by broker")
 }
 
+func TestCreateTopicValidateOnly(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "existing"))
+	t.Cleanup(cluster.Close)
+	client := openTestClient(t, cluster)
+
+	opts := &CreateTopicOptions{Name: "absent", Partitions: 1, ReplicationFactor: 1, ValidateOnly: true}
+	require.NoError(t, client.CreateTopic(opts))
+	_, err := client.DescribeTopic(opts.Name)
+	require.ErrorIs(t, err, kerr.UnknownTopicOrPartition)
+
+	opts.Name = "existing"
+	require.ErrorIs(t, client.CreateTopic(opts), kerr.TopicAlreadyExists)
+}
+
 func TestTopicMetadataRejection(t *testing.T) {
 	const topic = "test-topic"
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))

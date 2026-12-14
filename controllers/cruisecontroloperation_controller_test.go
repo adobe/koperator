@@ -22,11 +22,14 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -206,15 +209,13 @@ func TestGetStatusDoesNotPanicWhenStatusNil(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&v1alpha1.CruiseControlOperation{}).
-		Build()
-
-	r := &CruiseControlOperationReconciler{Client: fakeClient, Scheme: scheme, scaler: mockScaler}
-
 	kafkaCluster := &v1beta1.KafkaCluster{
 		ObjectMeta: v1.ObjectMeta{Name: "kafka", Namespace: "default"},
 	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.CruiseControlOperation{}).
+		WithObjects(kafkaCluster).Build()
+	r := &CruiseControlOperationReconciler{Client: fakeClient, DirectClient: fakeClient, Scheme: scheme, scaler: mockScaler}
 	ref := client.ObjectKey{Name: "kafka", Namespace: "default"}
 
 	// With the bug this panics; with the fix it returns a wrapped error.
@@ -222,5 +223,137 @@ func TestGetStatusDoesNotPanicWhenStatusNil(t *testing.T) {
 		ref, v1alpha1.CruiseControlOperationList{})
 	if err == nil {
 		t.Fatal("expected an error, got nil")
+	}
+}
+
+func teardownCCOperation(cluster *v1beta1.KafkaCluster, name string) *v1alpha1.CruiseControlOperation {
+	return &v1alpha1.CruiseControlOperation{
+		ObjectMeta: v1.ObjectMeta{
+			Name: name, Namespace: cluster.Namespace, Labels: map[string]string{v1beta1.KafkaCRLabelKey: cluster.Name},
+			OwnerReferences: []v1.OwnerReference{*v1.NewControllerRef(cluster, v1beta1.GroupVersion.WithKind("KafkaCluster"))},
+		},
+		Spec: v1alpha1.CruiseControlOperationSpec{ErrorPolicy: v1alpha1.ErrorPolicyRetry},
+		Status: v1alpha1.CruiseControlOperationStatus{CurrentTask: &v1alpha1.CruiseControlTask{
+			Operation: v1alpha1.OperationAddBroker, Parameters: map[string]string{scale.ParamBrokerID: "1"},
+		}},
+	}
+}
+
+func TestCruiseControlOperationDeletingCluster(t *testing.T) {
+	for _, mode := range []string{"retry", "late async status", "late sibling", "stale sibling"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cluster := deletingSplitCluster()
+			op := teardownCCOperation(cluster, "operation")
+			scaler := mocks.NewMockCruiseControlScaler(gomock.NewController(t))
+			var siblings []*v1alpha1.CruiseControlOperation
+			switch mode {
+			case "retry":
+				op.CurrentTask().ID = "previous-attempt"
+				op.CurrentTask().State = v1beta1.CruiseControlTaskCompletedWithError
+				op.CurrentTask().Finished = ptrTime(time.Now().Add(-time.Hour))
+			case "late async status":
+				cluster.DeletionTimestamp, cluster.Finalizers = nil, nil
+				scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{TaskResult: &scale.Result{
+					TaskID: "status-id", State: v1beta1.CruiseControlTaskInExecution, StartedAt: "Mon, 02 Jan 2006 15:04:05 GMT",
+				}}, nil)
+			case "late sibling", "stale sibling":
+				cluster.DeletionTimestamp, cluster.Finalizers = nil, nil
+				op.CurrentTask().Operation = v1alpha1.OperationRebalance
+				sibling := teardownCCOperation(cluster, "add-broker")
+				if mode == "stale sibling" {
+					sibling.OwnerReferences[0].UID = "previous-cluster"
+					scaler.EXPECT().RebalanceWithParams(gomock.Any(), op.CurrentTask().Parameters).
+						Return(&scale.Result{TaskID: "current-cluster-task", State: v1beta1.CruiseControlTaskInExecution, StartedAt: "Mon, 02 Jan 2006 15:04:05 GMT"}, nil)
+				}
+				siblings = append(siblings, sibling)
+				scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{Status: &scale.CruiseControlStatus{
+					AnalyzerReady: true, MonitorReady: true, ExecutorReady: true,
+				}}, nil)
+				scaler.EXPECT().UserTasks(gomock.Any()).Return(nil, nil)
+			}
+			objects := []client.Object{op}
+			for _, sibling := range siblings {
+				objects = append(objects, sibling)
+			}
+			kube := teardownClient(t, cluster, interceptor.Funcs{}, objects...)
+			active := cluster.DeepCopy()
+			active.DeletionTimestamp = nil
+			cached := interceptor.NewClient(kube, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if got, ok := obj.(*v1beta1.KafkaCluster); ok {
+						active.DeepCopyInto(got)
+						return nil
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			parentReads := 0
+			direct := interceptor.NewClient(kube, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if err := c.Get(ctx, key, obj, opts...); err != nil {
+						return err
+					}
+					if parent, ok := obj.(*v1beta1.KafkaCluster); ok {
+						parentReads++
+						if (mode == "late sibling" || mode == "late async status") && parentReads >= 3 {
+							parent.DeletionTimestamp = ptrTime(time.Now())
+						}
+					}
+					return nil
+				},
+			})
+			factories := 0
+			r := CruiseControlOperationReconciler{
+				Client: cached, DirectClient: direct, Scheme: kube.Scheme(),
+				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+					factories++
+					return scaler, nil
+				},
+			}
+			key := client.ObjectKeyFromObject(op)
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			require.NoError(t, err)
+			if cluster.DeletionTimestamp != nil {
+				require.Zero(t, factories)
+				require.NoError(t, kube.Get(ctx, key, op))
+				require.Empty(t, op.Finalizers)
+			}
+			var operations v1alpha1.CruiseControlOperationList
+			require.NoError(t, kube.List(ctx, &operations))
+			require.Len(t, operations.Items, len(objects), "no async Status operation")
+		})
+	}
+}
+
+func TestCruiseControlOperationCleanupWithoutOriginalCluster(t *testing.T) {
+	for _, mode := range []string{"deleting", "replaced"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cluster := deletingSplitCluster()
+			op := teardownCCOperation(cluster, "operation")
+			op.Finalizers = []string{ccOperationFinalizerGroup, "test.example/hold"}
+			op.DeletionTimestamp = ptrTime(time.Now())
+			op.CurrentTask().State = v1beta1.CruiseControlTaskInExecution
+			op.CurrentTask().ID = "running-id"
+			if mode == "replaced" {
+				cluster.UID = "replacement"
+				cluster.DeletionTimestamp, cluster.Finalizers = nil, nil
+			}
+
+			kube := teardownClient(t, cluster, interceptor.Funcs{}, op)
+			r := CruiseControlOperationReconciler{
+				Client: kube, DirectClient: kube, Scheme: kube.Scheme(),
+				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+					t.Error("must not contact Cruise Control without the original live KafkaCluster")
+					return nil, assert.AnError
+				},
+			}
+			key := client.ObjectKeyFromObject(op)
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			require.NoError(t, err)
+			require.NoError(t, kube.Get(ctx, key, op))
+			require.Equal(t, []string{"test.example/hold"}, op.Finalizers)
+		})
 	}
 }

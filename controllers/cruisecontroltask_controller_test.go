@@ -18,6 +18,7 @@ package controllers
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	banzaiv1alpha1 "github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -395,8 +397,9 @@ func TestCreateCCOperation(t *testing.T) {
 		_ = corev1.AddToScheme(scheme)
 
 		r := CruiseControlTaskReconciler{
-			Client: mockClient,
-			Scheme: scheme,
+			Client:       mockClient,
+			DirectClient: mockClient,
+			Scheme:       scheme,
 		}
 
 		kafkaCluster := &v1beta1.KafkaCluster{
@@ -404,6 +407,10 @@ func TestCreateCCOperation(t *testing.T) {
 				Name:      "kafka",
 				Namespace: "kafka",
 			}}
+		mockClient.EXPECT().Get(ctx, client.ObjectKeyFromObject(kafkaCluster), gomock.AssignableToTypeOf(kafkaCluster)).
+			Do(func(_ context.Context, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) {
+				kafkaCluster.DeepCopyInto(obj.(*v1beta1.KafkaCluster))
+			}).Return(nil)
 
 		// Mock the Create call and capture the operation
 		var createdOperation *banzaiv1alpha1.CruiseControlOperation
@@ -427,6 +434,72 @@ func TestCreateCCOperation(t *testing.T) {
 		// Use the captured operation for further assertions
 		assert.Equal(t, testCase.operationType, createdOperation.Status.CurrentTask.Operation)
 		testCase.parameterCheck(t, createdOperation.Status.CurrentTask.Parameters)
+	}
+}
+
+func TestCruiseControlTaskDeletingCluster(t *testing.T) {
+	for _, mode := range []string{"deleting", "deletion before create", "replacement before create"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cluster := deletingSplitCluster()
+			cluster.Spec.KRaftMode = false
+			if mode != "deleting" {
+				cluster.Finalizers, cluster.DeletionTimestamp = nil, nil
+			}
+			const path = "/kafka-logs"
+			cluster.Status.BrokersState = map[string]v1beta1.BrokerState{
+				"1": {GracefulActionState: v1beta1.GracefulActionState{VolumeStates: map[string]v1beta1.VolumeState{
+					path: {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
+				}}},
+			}
+			kube := teardownClient(t, cluster, interceptor.Funcs{})
+			scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+			if mode != "deleting" {
+				scaler.EXPECT().LogDirsByBroker(ctx).Return(map[string]map[scale.LogDirState][]string{
+					"1": {scale.LogDirStateOnline: {"/kafka-logs/kafka"}},
+				}, nil)
+			}
+			gets := 0
+			direct := interceptor.NewClient(kube, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
+					if err := c.Get(ctx, key, object, opts...); err != nil {
+						return err
+					}
+					if parent, ok := object.(*v1beta1.KafkaCluster); ok {
+						gets++
+						if gets > 1 {
+							switch mode {
+							case "deletion before create":
+								parent.DeletionTimestamp = ptrTime(time.Now())
+							case "replacement before create":
+								parent.UID = "replacement"
+							}
+						}
+					}
+					return nil
+				},
+			})
+			factories := 0
+			r := CruiseControlTaskReconciler{
+				Client: kube, DirectClient: direct, Scheme: kube.Scheme(),
+				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+					factories++
+					return scaler, nil
+				},
+			}
+			key := client.ObjectKeyFromObject(cluster)
+			before := cluster.Status.DeepCopy()
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			require.NoError(t, err)
+			operations := &banzaiv1alpha1.CruiseControlOperationList{}
+			require.NoError(t, kube.List(ctx, operations))
+			require.NoError(t, kube.Get(ctx, key, cluster))
+			require.Empty(t, operations.Items)
+			require.Equal(t, before.BrokersState, cluster.Status.BrokersState)
+			if mode == "deleting" {
+				require.Zero(t, factories)
+			}
+		})
 	}
 }
 
@@ -456,6 +529,7 @@ func TestReconcileDiskRemovalMatchesExactLogDir(t *testing.T) {
 			onlineDirs: []string{"/kafka-logs10/kafka"},
 		},
 	}
+
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()

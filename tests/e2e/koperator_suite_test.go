@@ -33,6 +33,7 @@ type e2eScenario struct {
 	manifest       string
 	readOnlyConfig string
 	register       func()
+	uninstall      func()
 }
 
 var zookeeperScenarios = []e2eScenario{
@@ -79,6 +80,7 @@ var kraftScenarios = []e2eScenario{
 			testKRaftBrokerScaling()
 			testKafkaAdmin()
 		},
+		uninstall: testUninstallSplitRoleKRaftCluster,
 	},
 }
 
@@ -125,7 +127,11 @@ func registerScenarios(scenarios []e2eScenario) {
 		ginkgo.When(scenario.name, func() {
 			testInstallKafkaCluster(scenario.manifest, scenario.readOnlyConfig)
 			scenario.register()
-			testUninstallKafkaCluster()
+			if scenario.uninstall != nil {
+				scenario.uninstall()
+			} else {
+				testUninstallKafkaCluster()
+			}
 		})
 	}
 }

@@ -33,26 +33,30 @@ func requireDeleteKafkaCluster(kubectlOptions k8s.KubectlOptions, name string) {
 	ginkgo.It("Delete KafkaCluster custom resource", func() {
 		err := deleteK8sResourceNoErrNotFound(kubectlOptions, defaultDeletionTimeout, kafkaKind, name)
 		gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
-		gomega.Eventually(context.Background(), func() []string {
-			ginkgo.By("Verifying the Kafka cluster resource cleanup")
-
-			// Check only those Koperator related resource types we have in K8s (istio usecase)
-			k8sResourceKinds, err := listK8sResourceKinds(kubectlOptions, "")
-			gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
-
-			koperatorAvailableResourceKinds := stringSlicesInstersect(koperatorRelatedResourceKinds(), k8sResourceKinds)
-			koperatorAvailableResourceKinds = append(koperatorAvailableResourceKinds, basicK8sResourceKinds()...)
-
-			resources, err := getK8sResources(kubectlOptions,
-				koperatorAvailableResourceKinds,
-				fmt.Sprintf("%s=%s", koperator_v1beta1.KafkaCRLabelKey, name),
-				"",
-				"--all-namespaces", kubectlArgGoTemplateKindNameNamespace)
-			gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
-
-			return resources
-		}, kafkaClusterResourceCleanupTimeout, 15*time.Second).Should(gomega.BeEmpty())
+		requireKafkaClusterResourcesGone(kubectlOptions, name)
 	})
+}
+
+func requireKafkaClusterResourcesGone(kubectlOptions k8s.KubectlOptions, name string) {
+	gomega.Eventually(context.Background(), func() []string {
+		ginkgo.By("Verifying the Kafka cluster resource cleanup")
+
+		// Check only those Koperator related resource types we have in K8s (istio usecase)
+		k8sResourceKinds, err := listK8sResourceKinds(kubectlOptions, "")
+		gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
+
+		koperatorAvailableResourceKinds := stringSlicesInstersect(koperatorRelatedResourceKinds(), k8sResourceKinds)
+		koperatorAvailableResourceKinds = append(koperatorAvailableResourceKinds, basicK8sResourceKinds()...)
+
+		resources, err := getK8sResources(kubectlOptions,
+			koperatorAvailableResourceKinds,
+			fmt.Sprintf("%s=%s", koperator_v1beta1.KafkaCRLabelKey, name),
+			"",
+			"--all-namespaces", kubectlArgGoTemplateKindNameNamespace)
+		gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
+
+		return resources
+	}, kafkaClusterResourceCleanupTimeout, 15*time.Second).Should(gomega.BeEmpty())
 }
 
 // requireDeleteZookeeperCluster deletes the ZookeeperCluster CR and verify the corresponding resources cleanup
