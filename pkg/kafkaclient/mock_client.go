@@ -16,6 +16,7 @@
 package kafkaclient
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -33,12 +34,12 @@ type mockKafkaClient struct {
 	acls   map[ACL]struct{}
 }
 
-func NewMockFromCluster(_ client.Client, _ *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
+func NewMockFromCluster(context.Context, client.Client, *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
 	return &mockKafkaClient{topics: make(map[string]TopicDetail), acls: make(map[ACL]struct{})}, func() {}, nil
 }
 
-func (m *mockKafkaClient) Open() error  { return nil }
-func (m *mockKafkaClient) Close() error { return nil }
+func (m *mockKafkaClient) Open(context.Context) error { return nil }
+func (m *mockKafkaClient) Close() error               { return nil }
 
 func (m *mockKafkaClient) NumBrokers() int           { return 1 }
 func (m *mockKafkaClient) Brokers() map[int32]string { return map[int32]string{0: ""} }
@@ -53,7 +54,10 @@ func (m *mockKafkaClient) ListTopics() (map[string]TopicDetail, error) {
 	return maps.Clone(m.topics), nil
 }
 
-func (m *mockKafkaClient) GetTopic(name string) (*TopicDetail, error) {
+func (m *mockKafkaClient) GetTopic(ctx context.Context, name string) (*TopicDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if topic, ok := m.topics[name]; ok {
@@ -63,7 +67,7 @@ func (m *mockKafkaClient) GetTopic(name string) (*TopicDetail, error) {
 }
 
 func (m *mockKafkaClient) DescribeTopic(name string) (*TopicMetadata, error) {
-	topic, err := m.GetTopic(name)
+	topic, err := m.GetTopic(context.Background(), name)
 	if err != nil {
 		return nil, err
 	}

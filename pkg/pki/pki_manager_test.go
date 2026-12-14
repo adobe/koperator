@@ -73,7 +73,7 @@ func TestGetPKIManager(t *testing.T) {
 		t.Error("Expected nil error got:", err)
 	}
 
-	if _, err = mock.GetControllerTLSConfig(); err != nil {
+	if _, err = mock.GetControllerTLSConfig(ctx); err != nil {
 		t.Error("Expected nil error got:", err)
 	}
 

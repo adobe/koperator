@@ -466,9 +466,9 @@ func StorageConfigKafkaMountPath(mountPath string) string {
 	return mountPath + "/kafka"
 }
 
-func GetClientTLSConfig(client clientCtrl.Reader, secretNamespaceName types.NamespacedName) (*tls.Config, error) {
+func GetClientTLSConfig(ctx context.Context, client clientCtrl.Reader, secretNamespaceName types.NamespacedName) (*tls.Config, error) {
 	tlsKeys := &corev1.Secret{}
-	err := client.Get(context.TODO(),
+	err := client.Get(ctx,
 		types.NamespacedName{
 			Namespace: secretNamespaceName.Namespace,
 			Name:      secretNamespaceName.Name,

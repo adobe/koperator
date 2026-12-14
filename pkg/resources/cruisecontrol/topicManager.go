@@ -105,7 +105,7 @@ func generateCCTopic(cluster *v1beta1.KafkaCluster, client client.Client, kafkaC
 		}
 	}
 
-	if topic, err := broker.GetTopic(ccTopicName); err != nil {
+	if topic, err := broker.GetTopic(context.Background(), ccTopicName); err != nil {
 		return errorfactory.New(errorfactory.ResourceNotReady{}, err, fmt.Sprintf("failed to get kafka topic: %s", ccTopicName))
 	} else if topic != nil {
 		log.Info("CruiseControl topic has been created by CruiseControl")

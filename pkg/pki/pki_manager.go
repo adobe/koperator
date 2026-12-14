@@ -85,6 +85,6 @@ func (m *mockPKIManager) FinalizeUserCertificate(ctx context.Context, user *v1al
 	return nil
 }
 
-func (m *mockPKIManager) GetControllerTLSConfig() (*tls.Config, error) {
+func (m *mockPKIManager) GetControllerTLSConfig(context.Context) (*tls.Config, error) {
 	return &tls.Config{}, nil
 }

@@ -124,7 +124,7 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 	}
 
 	// Get a kafka connection
-	broker, close, err := newKafkaFromCluster(r.Client, cluster)
+	broker, close, err := newKafkaFromCluster(ctx, r.Client, cluster)
 	if err != nil {
 		return checkBrokerConnectionError(reqLogger, err)
 	}
@@ -142,7 +142,7 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 	}
 
 	// Check if the topic already exists
-	existing, err := broker.GetTopic(instance.Spec.Name)
+	existing, err := broker.GetTopic(ctx, instance.Spec.Name)
 	if err != nil {
 		return requeueWithError(reqLogger, "failure checking for existing topic", err)
 	}
@@ -230,7 +230,7 @@ func (r *KafkaTopicReconciler) checkFinalizers(ctx context.Context, broker kafka
 	if apiutil.StringSliceContains(topic.GetFinalizers(), topicFinalizer) {
 		// Remove topic from Kafka cluster when it is managed by Koperator
 		if isTopicManagedByKoperator(topic) {
-			if err = r.finalizeKafkaTopic(reqLogger, broker, topic); err != nil {
+			if err = r.finalizeKafkaTopic(ctx, broker, topic); err != nil {
 				return requeueWithError(reqLogger, "failed to finalize kafkatopic", err)
 			}
 		}
@@ -247,8 +247,8 @@ func (r *KafkaTopicReconciler) removeFinalizer(ctx context.Context, topic *v1alp
 	return err
 }
 
-func (r *KafkaTopicReconciler) finalizeKafkaTopic(reqLogger logr.Logger, broker kafkaclient.KafkaClient, topic *v1alpha1.KafkaTopic) error {
-	exists, err := broker.GetTopic(topic.Spec.Name)
+func (r *KafkaTopicReconciler) finalizeKafkaTopic(ctx context.Context, broker kafkaclient.KafkaClient, topic *v1alpha1.KafkaTopic) error {
+	exists, err := broker.GetTopic(ctx, topic.Spec.Name)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func (r *KafkaTopicReconciler) finalizeKafkaTopic(reqLogger logr.Logger, broker 
 		if err = broker.DeleteTopic(topic.Spec.Name, true); err != nil {
 			return err
 		}
-		reqLogger.Info("Deleted topic")
+		logr.FromContextOrDiscard(ctx).Info("Deleted topic")
 	}
 	return nil
 }

@@ -14,8 +14,11 @@
 
 package k8scsrpki
 
-import "crypto/tls"
+import (
+	"context"
+	"crypto/tls"
+)
 
-func (c *k8sCSR) GetControllerTLSConfig() (*tls.Config, error) {
+func (c *k8sCSR) GetControllerTLSConfig(context.Context) (*tls.Config, error) {
 	return nil, nil
 }
