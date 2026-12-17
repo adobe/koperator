@@ -139,8 +139,9 @@ func TestReconcileClearsKRaftBootstrapStatus(t *testing.T) {
 
 			provider := &kafkaclient.MockedProvider{}
 			if !tt.updateFails && len(cluster.Spec.Brokers) == 0 {
-				kafkaClient := mocks.NewMockKafkaClient(gomock.NewController(t))
-				provider.On("NewFromCluster", mock.Anything, cluster).Return(kafkaClient, func() {}, stopErr).Once()
+				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+				require.NoError(t, err)
+				provider.On("NewFromCluster", mock.Anything, cluster).Return(kafkaClient, closeClient, stopErr).Once()
 			}
 			r := New(c, c, cluster, provider)
 			err := r.Reconcile(logr.Discard())
