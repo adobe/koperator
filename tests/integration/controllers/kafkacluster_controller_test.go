@@ -28,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/util"
@@ -406,6 +407,42 @@ var _ = Describe("KafkaCluster", func() {
 		It("should reconcile object properly", func(ctx SpecContext) {
 			expectEnvoy(ctx, kafkaCluster, []string{"test-az2"})
 			expectEnvoy(ctx, kafkaClusterKRaft, []string{"test-az2"})
+		})
+	})
+	When("a broker container terminates", func() {
+		BeforeEach(func() {
+			loadBalancerServiceName = fmt.Sprintf("envoy-loadbalancer-test-%s", kafkaCluster.Name)
+			externalListenerHostName = testHostName
+
+			loadBalancerServiceNameKRaft = fmt.Sprintf("envoy-loadbalancer-test-%s", kafkaClusterKRaft.Name)
+			externalListenerHostNameKRaft = testHostName
+		})
+		It("recreates the broker pod", func(ctx SpecContext) {
+			brokerPodLabels := client.MatchingLabels{
+				v1beta1.AppLabelKey:      "kafka",
+				v1beta1.KafkaCRLabelKey:  kafkaCluster.Name,
+				v1beta1.BrokerIdLabelKey: "0",
+			}
+			podList := &corev1.PodList{}
+			Expect(k8sClient.List(ctx, podList, client.InNamespace(namespace), brokerPodLabels)).To(Succeed())
+			Expect(podList.Items).To(HaveLen(1))
+			failedPod := podList.Items[0]
+
+			By("marking the kafka container of broker 0 as terminated, as the kubelet does")
+			failedPod.Status.Phase = corev1.PodFailed
+			failedPod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+				Name: "kafka",
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"},
+				},
+			}}
+			Expect(k8sClient.Status().Update(ctx, &failedPod)).To(Succeed())
+
+			Eventually(ctx, func(g Gomega) {
+				g.Expect(k8sClient.List(ctx, podList, client.InNamespace(namespace), brokerPodLabels)).To(Succeed())
+				g.Expect(podList.Items).To(HaveLen(1))
+				g.Expect(podList.Items[0].UID).NotTo(Equal(failedPod.UID))
+			}, 30*time.Second, 500*time.Millisecond).Should(Succeed())
 		})
 	})
 })
