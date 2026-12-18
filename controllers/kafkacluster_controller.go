@@ -404,7 +404,10 @@ func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool) *ctrl.B
 			},
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				switch newObj := e.ObjectNew.(type) {
-				case *corev1.Pod, *corev1.ConfigMap, *corev1.PersistentVolumeClaim:
+				case *corev1.Pod:
+					// Broker self-healing (terminated container, eviction, node shutdown) is driven by Pod status alone.
+					return true
+				case *corev1.ConfigMap, *corev1.PersistentVolumeClaim:
 					patchResult, err := patch.DefaultPatchMaker.Calculate(e.ObjectOld, e.ObjectNew, patch.IgnoreStatusFields(), patch.IgnoreMetadataFields("managedFields", "resourceVersion"))
 					if err != nil {
 						log.Error(err, "could not match objects", "kind", e.ObjectOld.GetObjectKind())
