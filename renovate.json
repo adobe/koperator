@@ -183,8 +183,8 @@
       "matchPackageNames": [
         "apache/kafka"
       ],
-      "allowedVersions": "<4.0.0",
-      "description": "Kafka 4.x drops ZooKeeper support (KRaft-only) and needs an operator-side migration. Keep Renovate on the 3.x line until docker/kafka/Dockerfile is ready for that jump, then remove this rule."
+      "allowedVersions": ">=4.2.2 <4.3.0",
+      "description": "Keep distribution updates on the 4.2 line; later minor/major versions require separate validation."
     },
     {
       "matchCurrentValue": "/^\\d+\\.\\d+\\.\\d+-ado?be-\\d+$/",
