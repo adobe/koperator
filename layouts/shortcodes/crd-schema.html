@@ -1,7 +1,14 @@
 {{- $name := .Get 0 -}}
-{{- $crd := index hugo.Data.crds $name -}}
-{{- if not $crd -}}
-  {{- errorf "Missing released CRD schema %q" $name -}}
+{{- $url := printf "%s/raw/refs/tags/%s/config/base/crds/%s_%s.yaml" .Page.Params.source_repository .Page.Params.source_repository_ref .Page.Params.crd.group .Page.Params.crd.name_plural -}}
+{{- $crd := dict -}}
+{{- with try (resources.GetRemote $url) -}}
+  {{- with .Err -}}
+    {{- errorf "Unable to get released CRD schema %q from %s: %s" $name $url . -}}
+  {{- else with .Value -}}
+    {{- $crd = . | transform.Unmarshal (dict "format" "yaml") -}}
+  {{- else -}}
+    {{- errorf "Unable to get released CRD schema %q from %s" $name $url -}}
+  {{- end -}}
 {{- end -}}
 {{- range $crd.spec.versions -}}
 <div class="crd-schema-version">

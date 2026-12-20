@@ -77,7 +77,7 @@ jobs:
           # under config/base/crds without a matching entry here is silently
           # skipped by crd-docs-generator (logged as a WARN, not a failure) -
           # if a 5th CRD is ever added, it needs an entry here too, or the
-          # "Verify all expected CRD reference pages" step below will fail.
+          # reference verification below will fail.
           cat > "$GEN_DIR/config.yaml" <<EOF
           template_path: crd.template
           output_path: ${OUT_DIR}
@@ -115,36 +115,19 @@ jobs:
           path: _crd-source
           persist-credentials: false
 
-      - name: Copy schemas for native Hugo rendering
-        run: |
-          mkdir -p data/crds
-          for schema in _crd-source/config/base/crds/*.yaml; do
-            name=$(basename "$schema" .yaml)
-            name="${name##*_}.${name%_*}"
-            if [ ! -s "content/docs/configurations/crd/$name.md" ]; then
-              echo "::error::Missing reference page for released CRD $name; add its generator metadata."
-              exit 1
-            fi
-            cp "$schema" "data/crds/$name.yaml"
-          done
-
-      - name: Verify all expected CRD reference pages were generated
+      - name: Verify references for all released CRDs
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          OUT_DIR="$GITHUB_WORKSPACE/content/docs/configurations/crd"
-          missing=0
-          for f in \
-            kafkaclusters.kafka.banzaicloud.io.md \
-            kafkatopics.kafka.banzaicloud.io.md \
-            kafkausers.kafka.banzaicloud.io.md \
-            cruisecontroloperations.kafka.banzaicloud.io.md; do
-            if [ ! -s "$OUT_DIR/$f" ] || ! grep -Fxq "source_repository_ref: $TAG" "$OUT_DIR/$f"; then
-              echo "::error::Reference page $f was not generated for $TAG; check generator warnings and metadata."
-              missing=1
+          for schema in _crd-source/config/base/crds/*.yaml; do
+            name=$(basename "$schema" .yaml)
+            name="${name##*_}.${name%_*}"
+            page="content/docs/configurations/crd/$name.md"
+            if [ ! -s "$page" ] || ! grep -Fxq "source_repository_ref: $TAG" "$page"; then
+              echo "::error::Reference page $name was not generated for $TAG; check generator warnings and metadata."
+              exit 1
             fi
           done
-          exit "$missing"
 
       - name: Commit and push regenerated CRD reference docs
         run: |
@@ -152,13 +135,13 @@ jobs:
           # Must catch untracked files too (a brand-new CRD's page won't show
           # up in `git diff`), so this uses `git status --porcelain` rather
           # than `git diff --quiet`.
-          if [ -z "$(git status --porcelain -- content/docs/configurations/crd data/crds)" ]; then
+          if [ -z "$(git status --porcelain -- content/docs/configurations/crd)" ]; then
             echo "CRD reference docs already up to date; nothing to push."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add content/docs/configurations/crd data/crds
+          git add content/docs/configurations/crd
           git commit -m "Regenerate CRD reference docs for ${TAG}"
           # Must push with secrets.PAT, not the default GITHUB_TOKEN: pushes
           # authored by GITHUB_TOKEN don't trigger other workflows, which
