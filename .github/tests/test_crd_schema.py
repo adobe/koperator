@@ -72,13 +72,24 @@ class CRDSchemaTests(unittest.TestCase):
             },
         }
         crd = {
+            "metadata": {"name": "examples.example.io"},
             "spec": {
+                "group": "example.io",
+                "names": {"kind": "Example", "plural": "examples", "singular": "example"},
+                "scope": "Namespaced",
                 "versions": [
-                    {"name": "v1beta1", "schema": {"openAPIV3Schema": schema}}
+                    {"name": "v1beta1", "storage": True, "schema": {"openAPIV3Schema": schema}}
                 ]
             }
         }
         (source / "remote/raw/refs/tags/fixture/config/base/crds/example.io_examples.yaml").write_text(json.dumps(crd))
+        next_release = json.loads(json.dumps(crd))
+        next_release["spec"]["scope"] = "Cluster"
+        next_release["spec"]["versions"][0]["name"] = "v2beta1"
+        next_release["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["description"] = "Second release schema."
+        next_path = source / "remote/raw/refs/tags/next/config/base/crds/example.io_examples.yaml"
+        next_path.parent.mkdir(parents=True)
+        next_path.write_text(json.dumps(next_release))
 
         class Handler(SimpleHTTPRequestHandler):
             def log_message(self, format, *args):
@@ -90,12 +101,13 @@ class CRDSchemaTests(unittest.TestCase):
         cls.addClassCleanup(server.server_close)
         cls.addClassCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        configuration = source / "hugo.toml"
+        configuration.write_text(
+            configuration.read_text() + '[params]\nversion = "fixture"\n'
+            f'source_repository = "http://127.0.0.1:{server.server_port}"\n'
+        )
         (source / "content/reference.md").write_text(
-            '---\ntitle: Reference\n'
-            f'source_repository: http://127.0.0.1:{server.server_port}\n'
-            'source_repository_ref: fixture\n'
-            'crd:\n  group: example.io\n  name_plural: examples\n'
-            '---\n{{< crd-schema "example" >}}\n'
+            '---\ntitle: Reference\n---\n{{< crd-schema "examples.example.io" >}}\n'
         )
         cls.source = source
         cls.result = subprocess.run(
@@ -127,7 +139,8 @@ class CRDSchemaTests(unittest.TestCase):
         page = self.page()
         self.assertIn("Pattern: <code>", page)
         self.assertNotIn("<.*>", page)
-        self.assertNotIn('href=', page)
+        constraint = page.split("Pattern: <code>", 1)[1].split("</code>", 1)[0]
+        self.assertNotIn('href=', constraint)
 
     def test_preserves_environment_variable_syntax_as_text_not_mathematics(self):
         self.assertIn("Double $$ become a single $, as in $$(NAME).", self.page())
@@ -136,8 +149,8 @@ class CRDSchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
             shutil.copytree(self.source, source, dirs_exist_ok=True)
-            page = source / "content/reference.md"
-            page.write_text(page.read_text().replace("source_repository_ref: fixture", "source_repository_ref: missing"))
+            configuration = source / "hugo.toml"
+            configuration.write_text(configuration.read_text().replace('version = "fixture"', 'version = "missing"'))
             result = subprocess.run(
                 ["hugo", "--source", str(source), "--panicOnWarning"],
                 capture_output=True, text=True,
@@ -145,6 +158,32 @@ class CRDSchemaTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Unable to get released CRD schema", result.stdout + result.stderr)
             self.assertNotIn("access denied", result.stdout + result.stderr)
+
+    def test_renders_metadata_and_links_from_the_configured_release(self):
+        page = self.page()
+        self.assertIn('class="fullname">examples.example.io</dd>', page)
+        self.assertIn('class="scope">Namespaced</dd>', page)
+        self.assertIn("Example/v1beta1@fixture", page)
+        self.assertIn("/blob/fixture/config/base/crds/example.io_examples.yaml", page)
+
+    def test_version_change_updates_schema_metadata_and_links_without_editing_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            shutil.copytree(self.source, source, dirs_exist_ok=True)
+            configuration = source / "hugo.toml"
+            configuration.write_text(configuration.read_text().replace('version = "fixture"', 'version = "next"'))
+            result = subprocess.run(
+                ["hugo", "--source", str(source), "--panicOnWarning"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            page = (source / "public/reference/index.html").read_text()
+            self.assertIn('class="scope">Cluster</dd>', page)
+            self.assertIn("Example/v2beta1@next", page)
+            self.assertIn("/blob/next/config/base/crds/example.io_examples.yaml", page)
+            self.assertIn("Second release schema.", page)
+            self.assertIn('id="v2beta1-.spec.groups.*.roles[*]"', page)
+            self.assertNotIn("@fixture", page)
 
 
 class ReleaseReferenceTests(unittest.TestCase):
@@ -166,6 +205,7 @@ class ReleaseReferenceTests(unittest.TestCase):
             version = tomllib.loads((ROOT / "config/_default/config.toml").read_text())["params"]["version"]
             self.assertIn(f"v1beta1@{version}", page)
             self.assertNotIn("{{&lt; crd-schema", page)
+            self.assertRegex(page, r'<script defer src="[^"]*/js/crd-schema[^"]*\.js"')
 
 
 if __name__ == "__main__":

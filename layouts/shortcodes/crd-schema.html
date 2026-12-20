@@ -1,16 +1,60 @@
+{{- /*
+  Render a CRD reference from the released YAML. The source repository and
+  release come from site params, so changing params.version refreshes every
+  schema, metadata summary, and link without editing the reference pages.
+*/ -}}
 {{- $name := .Get 0 -}}
-{{- $url := printf "%s/raw/refs/tags/%s/config/base/crds/%s_%s.yaml" .Page.Params.source_repository .Page.Params.source_repository_ref .Page.Params.crd.group .Page.Params.crd.name_plural -}}
+{{- $repository := strings.TrimSuffix "/" site.Params.source_repository -}}
+{{- $ref := site.Params.version -}}
+{{- if not (and $name $repository $ref) -}}
+  {{- errorf "crd-schema needs a CRD name, params.source_repository, and params.version (page %s)" .Page.File.Path -}}
+{{- end -}}
+{{- $parts := split $name "." -}}
+{{- $plural := index $parts 0 -}}
+{{- $group := delimit (after 1 $parts) "." -}}
+{{- $file := printf "config/base/crds/%s_%s.yaml" $group $plural -}}
+{{- $url := printf "%s/raw/refs/tags/%s/%s" $repository $ref $file -}}
 {{- $crd := dict -}}
 {{- with try (resources.GetRemote $url) -}}
   {{- with .Err -}}
     {{- errorf "Unable to get released CRD schema %q from %s: %s" $name $url . -}}
   {{- else with .Value -}}
     {{- $crd = . | transform.Unmarshal (dict "format" "yaml") -}}
+    {{- if ne $crd.metadata.name $name -}}
+      {{- errorf "Released CRD schema %s is %q, not %q" $url $crd.metadata.name $name -}}
+    {{- end -}}
   {{- else -}}
     {{- errorf "Unable to get released CRD schema %q from %s" $name $url -}}
   {{- end -}}
 {{- end -}}
+{{- $names := $crd.spec.names -}}
+{{- $latest := index (last 1 $crd.spec.versions) 0 -}}
+{{- $browse := printf "https://doc.crds.dev/%s/%s/%s/%s@%s" (replaceRE `^https?://` "" $repository) $group $names.kind $latest.name $ref -}}
+{{- $links := printf "> 📖 **Browse this schema interactively**: [doc.crds.dev](%s)\n\nSource: [released CRD YAML](%s/blob/%s/%s)." $browse $repository $ref $file -}}
+{{ .Page.RenderString (dict "display" "block") $links }}
+{{ with $latest.schema.openAPIV3Schema.description }}
+{{/* CRD dollar syntax describes environment variables, not mathematics. */}}
+<p>{{ replace (htmlEscape .) "$" "\\$" | markdownify }}</p>
+{{ end }}
+<dl class="crd-meta">
+<dt class="fullname">Full name:</dt>
+<dd class="fullname">{{ $crd.metadata.name }}</dd>
+<dt class="groupname">Group:</dt>
+<dd class="groupname">{{ $crd.spec.group }}</dd>
+<dt class="singularname">Singular name:</dt>
+<dd class="singularname">{{ $names.singular }}</dd>
+<dt class="pluralname">Plural name:</dt>
+<dd class="pluralname">{{ $names.plural }}</dd>
+<dt class="scope">Scope:</dt>
+<dd class="scope">{{ $crd.spec.scope }}</dd>
+<dt class="versions">Versions:</dt>
+<dd class="versions">
 {{- range $crd.spec.versions -}}
+<a class="version" href="#{{ .name }}" title="Show schema for version {{ .name }}">{{ .name }}</a>
+{{- end -}}
+</dd>
+</dl>
+{{- range $crd.spec.versions }}
 <div class="crd-schema-version">
 <h2 id="{{ .name }}">Version {{ .name }}</h2>
 <h3 id="property-details-{{ .name }}">Properties</h3>

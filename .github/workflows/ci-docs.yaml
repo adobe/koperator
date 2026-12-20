@@ -26,6 +26,11 @@ jobs:
           hugo-version: '0.172.4'
           extended: true
 
+      - name: Validate documented release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/validate-docs-release.sh
+
       - name: Test native CRD rendering and release selection
         run: |
           python3 -m unittest discover -s .github/tests -p 'test_*.py'
