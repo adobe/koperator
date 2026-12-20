@@ -11,7 +11,7 @@ html.dark .warning-block {
   background: #171717;
 }
 
-/* CRD reference pages (front matter `layout: crd`, e.g. configurations/crd/*)
+/* CRD reference pages (pages using the crd-schema shortcode, e.g. configurations/crd/*)
    render deeply-nested schemas as flat <div class="property depth-N"> blocks
    with no styling of their own - give them an indented, card-like tree
    instead of an unstyled wall of stacked divs. Collapse/search behavior is

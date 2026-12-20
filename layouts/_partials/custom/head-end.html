@@ -1,4 +1,4 @@
-{{- if eq .Layout "crd" -}}
+{{- if .HasShortcode "crd-schema" -}}
   {{- $jsCrd := resources.Get "js/crd-schema.js" -}}
   {{- if hugo.IsProduction -}}
     {{- $jsCrd = $jsCrd | minify | fingerprint -}}

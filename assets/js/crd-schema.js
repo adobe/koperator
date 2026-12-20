@@ -1,5 +1,5 @@
 // Collapsible + searchable tree behavior for CRD reference pages
-// (layout: crd). The generated markup is a flat sequence of sibling
+// (pages using the crd-schema shortcode). The rendered markup is a flat sequence of sibling
 // <div class="property depth-N"> blocks - there is no real DOM nesting -
 // so "descendants" of a property are simply the following siblings whose
 // depth is greater, up to the next sibling at the same or lower depth.
