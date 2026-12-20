@@ -5,7 +5,9 @@ weight: 50
 
 # Kafka Cluster Deployment
 
-In this section, you'll deploy a production-ready Kafka cluster with monitoring, alerting, and dashboard integration. The deployment will demonstrate multi-AZ distribution, persistent storage, and comprehensive observability.
+In this section, you will deploy a demonstration Kafka cluster with monitoring,
+alerting, and dashboards. It uses simulated availability zones and plaintext
+listeners. Do not use this configuration unchanged in production.
 
 ## Overview
 
@@ -13,7 +15,7 @@ We'll deploy:
 
 1. **A 6-broker Kafka cluster** distributed across 3 availability zones
 2. **Prometheus monitoring** with ServiceMonitor resources
-3. **AlertManager rules** for auto-scaling and alerting
+3. **Prometheus rules** for diagnostic alerts
 4. **Grafana dashboard** for Kafka metrics visualization
 5. **Cruise Control** for cluster management and rebalancing
 
@@ -35,6 +37,8 @@ metadata:
   namespace: kafka
 spec:
   headlessServiceEnabled: true
+  oneBrokerPerNode: true
+  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
   zkAddresses:
     - "zk-client.zookeeper:2181"
   rackAwareness:
@@ -61,48 +65,41 @@ spec:
         requests:
           cpu: "1"
           memory: "2Gi"
-      jvmPerformanceOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.awt.fontpath=/usr/share/fonts/TTF"
-      config:
-        "auto.create.topics.enable": "true"
-        "cruise.control.metrics.topic.auto.create": "true"
-        "cruise.control.metrics.topic.num.partitions": "1"
-        "cruise.control.metrics.topic.replication.factor": "2"
-        "default.replication.factor": "2"
-        "min.insync.replicas": "1"
-        "num.partitions": "3"
-        "offsets.topic.replication.factor": "2"
-        "replica.lag.time.max.ms": "30000"
-        "transaction.state.log.replication.factor": "2"
-        "transaction.state.log.min.isr": "1"
+      kafkaJvmPerfOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.awt.fontpath=/usr/share/fonts/TTF"
+      config: |
+        auto.create.topics.enable=true
+        cruise.control.metrics.topic.auto.create=true
+        cruise.control.metrics.topic.num.partitions=1
+        cruise.control.metrics.topic.replication.factor=2
+        default.replication.factor=2
+        min.insync.replicas=1
+        num.partitions=3
+        offsets.topic.replication.factor=2
+        replica.lag.time.max.ms=30000
+        transaction.state.log.replication.factor=2
+        transaction.state.log.min.isr=1
   brokers:
     - id: 101
       brokerConfigGroup: "default"
-      nodePortExternalIP:
-        externalIP: "127.0.0.1"
     - id: 102
       brokerConfigGroup: "default"
-      nodePortExternalIP:
-        externalIP: "127.0.0.1"
     - id: 201
       brokerConfigGroup: "default"
-      nodePortExternalIP:
-        externalIP: "127.0.0.1"
     - id: 202
       brokerConfigGroup: "default"
-      nodePortExternalIP:
-        externalIP: "127.0.0.1"
     - id: 301
       brokerConfigGroup: "default"
-      nodePortExternalIP:
-        externalIP: "127.0.0.1"
     - id: 302
       brokerConfigGroup: "default"
-      nodePortExternalIP:
-        externalIP: "127.0.0.1"
   rollingUpgradeConfig:
     failureThreshold: 1
+  listenersConfig:
+    internalListeners:
+      - name: internal
+        type: plaintext
+        containerPort: 29092
+        usedForInnerBrokerCommunication: true
   cruiseControlConfig:
-    cruiseControlEndpoint: "kafka-cruisecontrol-svc.kafka:8090"
     config: |
       # Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License").
       # Sample Cruise Control configuration file.
@@ -111,7 +108,7 @@ spec:
       # =======================================
       
       # The maximum interval in milliseconds between two metadata refreshes.
-      metadata.max.age.ms=300000
+      metadata.max.age.ms=60000
       
       # Client id for the Cruise Control. It is used for the metadata client.
       client.id=kafka-cruise-control
@@ -383,7 +380,7 @@ pod/kafka-cruisecontrol-xyz789          1/1     Running   0          6m
 Create monitoring configuration for Prometheus to scrape Kafka metrics:
 
 ```bash
-# Create ServiceMonitor for Kafka metrics
+# Create a ServiceMonitor for Kafka metrics.
 kubectl apply -n kafka -f - <<EOF
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -397,6 +394,7 @@ spec:
   selector:
     matchLabels:
       app: kafka
+      kafka_cr: kafka
   endpoints:
   - port: metrics
     interval: 30s
@@ -405,17 +403,18 @@ spec:
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: kafka-jmx-servicemonitor
+  name: kafka-cruisecontrol-servicemonitor
   namespace: kafka
   labels:
-    app: kafka-jmx
+    app: cruisecontrol
     release: monitoring
 spec:
   selector:
     matchLabels:
-      app: kafka
+      app: cruisecontrol
+      kafka_cr: kafka
   endpoints:
-  - port: jmx-metrics
+  - port: metrics
     interval: 30s
     path: /metrics
 EOF
@@ -423,7 +422,9 @@ EOF
 
 ### Create AlertManager Rules
 
-Set up alerting rules for Kafka monitoring and auto-scaling:
+Set up diagnostic alerts for Kafka monitoring. These rules do not change the
+broker count. For a separate action policy and delivery configuration, see
+[Broker autoscaling]({{< relref "/docs/autoscale.md" >}}).
 
 ```bash
 # Create PrometheusRule for Kafka alerting
@@ -463,7 +464,6 @@ spec:
       for: 10m
       labels:
         severity: warning
-        command: "upScale"
       annotations:
         summary: "High Kafka producer request rate"
         description: "Kafka producer request rate is {{ \$value }} requests/sec"
@@ -473,7 +473,6 @@ spec:
       for: 30m
       labels:
         severity: info
-        command: "downScale"
       annotations:
         summary: "Low Kafka producer request rate"
         description: "Kafka producer request rate is {{ \$value }} requests/sec"

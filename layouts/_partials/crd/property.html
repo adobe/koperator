@@ -1,0 +1,31 @@
+{{- $schema := .schema -}}
+{{- $path := .path -}}
+{{- $depth := .depth -}}
+{{- $version := .version -}}
+{{- if $path -}}
+<div class="property depth-{{ $depth }}">
+<div class="property-header">
+<h3 class="property-path" id="{{ $version }}-{{ $path }}">{{ $path }}</h3>
+</div>
+<div class="property-body">
+<div class="property-meta">
+{{ with $schema.type }}<span class="property-type">{{ . }}</span>{{ end }}
+{{ if .required }}<span class="property-required">Required</span>{{ end }}
+{{ partial "crd/constraints.html" $schema }}
+</div>
+{{ with $schema.description }}
+{{/* CRD dollar syntax describes environment variables, not mathematics. */}}
+<div class="property-description">{{ replace (htmlEscape .) "$" "\\$" | markdownify }}</div>
+{{ end }}
+</div>
+</div>
+{{- end -}}
+{{- range $name, $child := $schema.properties -}}
+  {{- partial "crd/property.html" (dict "schema" $child "version" $version "path" (printf "%s.%s" $path $name) "depth" (add $depth 1) "required" (in ($schema.required | default (slice)) $name)) -}}
+{{- end -}}
+{{- if reflect.IsMap $schema.items -}}
+  {{- partial "crd/property.html" (dict "schema" $schema.items "version" $version "path" (printf "%s[*]" $path) "depth" (add $depth 1) "required" false) -}}
+{{- end -}}
+{{- if reflect.IsMap $schema.additionalProperties -}}
+  {{- partial "crd/property.html" (dict "schema" $schema.additionalProperties "version" $version "path" (printf "%s.*" $path) "depth" (add $depth 1) "required" false) -}}
+{{- end -}}

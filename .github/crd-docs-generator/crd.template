@@ -1,35 +1,8 @@
 {{- /*
-  Custom output template for github.com/giantswarm/crd-docs-generator, used
-  by .github/workflows/regenerate-crd-docs.yaml (this branch) to regenerate
-  the CRD reference pages under content/docs/configurations/crd/ for every
-  canonical release. That workflow triggers on the same push master's
-  .github/workflows/operator-release.yml (sync-gh-pages-version job) makes to
-  bump config/_default/config.toml's version fields, and reads the tag from
-  that same file rather than needing a separate hand-off.
-
-  This is the upstream template (giantswarm/crd-docs-generator/templates/crd.template)
-  with two koperator-specific additions layered on top, so regeneration stays a
-  single `crd-docs-generator --config ...` invocation instead of a generate-then-sed
-  post-processing pass:
-
-    1. A "Browse this schema interactively" doc.crds.dev callout link right under
-       the heading (previously added by hand after each generation run).
-    2. A `notoc: true` front-matter flag, set automatically when a CRD's total
-       property count crosses PROPERTY_COUNT_NOTOC_THRESHOLD below - not hardcoded
-       to a specific CRD name, so it keeps working if/when property counts shift.
-       As of the 0.28.x releases: kafkaclusters.kafka.banzaicloud.io has ~1,900+
-       properties (needs notoc - Hugo/Docsy's "on this page" TOC would otherwise
-       try to list every single one); kafkatopics/kafkausers/cruisecontroloperations
-       are all under 50 properties each (must NOT get notoc).
-
-  Also changes the body's top-level heading from `# {{ .Title }}` (upstream) to
-  `## {{ .Title }}` and drops the upstream `<p class="crd-description">` wrapper
-  around the description, to match the markup already committed for the 3
-  existing pages (Hugo already renders the front-matter `title` as the page's
-  H1, so a second `# ...` in the body would be a duplicate top-level heading).
-  Everything else (the <dl class="crd-meta">, per-property <div class="property
-  depth-N"> blocks, annotations) is unchanged from upstream, since assets/js/crd-schema.js
-  on gh-pages depends on that exact structure for the collapsible property tree.
+  Generate page metadata from a published release. Hugo renders the full
+  release CRD YAML via crd-schema, including maps and validation constraints.
+  Keep the native renderer's flat property/depth-N markup compatible with
+  assets/js/crd-schema.js. Suppress the TOC for large schemas.
 */ -}}
 {{- $totalProps := 0 -}}
 {{- range $versionName, $versionSchema := .VersionSchemas -}}
@@ -84,8 +57,6 @@ crd:
 {{- end }}
 layout: crd
 {{- if gt $totalProps $notocThreshold }}
-# This schema has {{ $totalProps }} properties, all rendered as <h3>: Hugo/Docsy's
-# "on this page" TOC would otherwise try to list every single one.
 notoc: true
 {{- end }}
 owner:
@@ -115,6 +86,8 @@ This CRD is being replaced by <a href="../{{ .FullName }}/">{{ .ShortName }}</a>
 
 > 📖 **Browse this schema interactively**: [doc.crds.dev](https://doc.crds.dev/github.com/adobe/koperator/{{ .Group }}/{{ .Title }}/{{ last .Versions }}@{{ .SourceRepositoryRef }})
 
+Source: [released CRD YAML](https://github.com/adobe/koperator/blob/{{ .SourceRepositoryRef }}/config/base/crds/{{ .Group }}_{{ .NamePlural }}.yaml).
+
 {{ with .Description }}{{ . }}
 {{ end -}}
 <dl class="crd-meta">
@@ -136,72 +109,4 @@ This CRD is being replaced by <a href="../{{ .FullName }}/">{{ .ShortName }}</a>
 </dd>
 </dl>
 
-{{ if .VersionSchemas }}
-{{ range $versionName, $versionSchema := .VersionSchemas }}
-<div class="crd-schema-version">
-<h2 id="{{$versionName}}">Version {{$versionName}}</h2>
-
-{{with .ExampleCR}}
-<h3 id="crd-example-{{$versionName}}">Example CR</h3>
-
-```yaml
-{{ .|raw -}}
-```
-{{end}}
-
-<h3 id="property-details-{{$versionName}}">Properties</h3>
-
-{{ range $versionSchema.Properties }}
-<div class="property depth-{{.Depth}}">
-<div class="property-header">
-<h3 class="property-path" id="{{$versionName}}-{{.Path}}">{{.Path}}</h3>
-</div>
-<div class="property-body">
-<div class="property-meta">
-{{with .Type}}<span class="property-type">{{.}}</span>{{end}}
-{{ if not .Required }}
-{{ else -}}
-<span class="property-required">Required</span>
-{{ end -}}
-</div>
-{{with .Description}}
-<div class="property-description">
-{{.|markdown}}
-</div>
-{{end}}
-</div>
-</div>
-{{ end }}
-
-
-{{ if .Annotations }}
-<h3 id="annotation-details-{{$versionName}}">Annotations</h3>
-
-{{ range $versionSchema.Annotations }}
-<div class="annotation">
-<div class="annotation-header">
-<h3 class="annotation-path" id="{{.CRDVersion}}-{{.Annotation}}">{{.Annotation}}</h3>
-</div>
-<div class="annotation-body">
-<div class="annotation-meta">
-{{with .Release}}<span class="annotation-release">{{.}}</span>{{end}}
-</div>
-{{with .Documentation}}
-<div class="annotation-description">
-{{.|markdown}}
-</div>
-{{end}}
-</div>
-</div>
-{{ end }}
-{{ end }}
-
-</div>
-{{end}}
-
-{{ else }}
-<div class="crd-noversions">
-<p>We currently cannot show any schema information on this <abbr title="custom resource definition">CRD</abbr>. Sorry for the inconvenience!</p>
-<p>Please refer to the <a href="https://pkg.go.dev/github.com/adobe/koperator/api/">Godoc</a> or <a href="https://github.com/adobe/koperator/tree/main/api">source</a> for details.</p>
-</div>
-{{ end }}
+{{ printf "{{< crd-schema %q >}}" (printf "%s.%s" .NamePlural .Group) | raw }}

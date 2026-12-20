@@ -1,0 +1,12 @@
+{{- $name := .Get 0 -}}
+{{- $crd := index hugo.Data.crds $name -}}
+{{- if not $crd -}}
+  {{- errorf "Missing released CRD schema %q" $name -}}
+{{- end -}}
+{{- range $crd.spec.versions -}}
+<div class="crd-schema-version">
+<h2 id="{{ .name }}">Version {{ .name }}</h2>
+<h3 id="property-details-{{ .name }}">Properties</h3>
+{{ partial "crd/property.html" (dict "schema" .schema.openAPIV3Schema "version" .name "path" "" "depth" -1 "required" false) }}
+</div>
+{{- end -}}

@@ -1,0 +1,30 @@
+{{- $schema := . -}}
+{{- $labels := dict
+  "default" "Default"
+  "enum" "Allowed values"
+  "format" "Format"
+  "pattern" "Pattern"
+  "minimum" "Minimum"
+  "maximum" "Maximum"
+  "multipleOf" "Multiple of"
+  "minLength" "Minimum length"
+  "maxLength" "Maximum length"
+  "minItems" "Minimum items"
+  "maxItems" "Maximum items"
+  "uniqueItems" "Unique items"
+  "minProperties" "Minimum properties"
+  "maxProperties" "Maximum properties"
+  "nullable" "Nullable"
+  "x-kubernetes-list-type" "List type"
+  "x-kubernetes-list-map-keys" "List map keys"
+  "x-kubernetes-map-type" "Map type"
+  "x-kubernetes-validations" "Validation rules"
+-}}
+{{- range $key, $label := $labels -}}
+  {{- if isset $schema $key -}}
+    {{- if or (and (eq $key "minimum") $schema.exclusiveMinimum) (and (eq $key "maximum") $schema.exclusiveMaximum) -}}
+      {{- $label = printf "%s (exclusive)" $label -}}
+    {{- end -}}
+<span class="property-constraint">{{ $label }}: <code>{{ index $schema $key | jsonify }}</code></span>
+  {{- end -}}
+{{- end -}}

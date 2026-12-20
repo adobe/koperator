@@ -17,7 +17,7 @@ The Koperator (formerly called Banzai Cloud Kafka Operator) is a Kubernetes oper
 - graceful Kafka cluster **scaling and rebalancing**
 - monitoring via **Prometheus**
 - encrypted communication using SSL
-- automatic reaction and self healing based on alerts (plugin system, with meaningful default alert plugins) using **Cruise Control**
+- alert-triggered actions using **Cruise Control**, with a policy and delivery route that you configure
 - graceful rolling upgrade
 - advanced topic and user management via CRD
 
@@ -96,13 +96,19 @@ The Koperator exposes Cruise-Control and Kafka JMX metrics to Prometheus.
 
 ### Reacting on Alerts
 
-Koperator acts as a **Prometheus Alert Manager**. It receives alerts defined in Prometheus, and creates actions based on Prometheus alert annotations.
+Koperator receives Prometheus alerts through an action receiver. A supported
+`command` annotation activates an action. The upstream monitoring sample contains
+action commands, so review its rules before applying it.
 
-Currently, there are three default actions (which can be extended):
+There are four supported actions:
 
 - upscale cluster (add a new Broker)
 - downscale cluster (remove a Broker)
 - add additional disk to a Broker
+- resize an existing PVC
+
+See [Broker autoscaling and alert actions]({{< relref "autoscale.md" >}})
+for policy limits and delivery formats supported by this release.
 
 ### Graceful Rolling Upgrade
 

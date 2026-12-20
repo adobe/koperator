@@ -6,7 +6,10 @@ metadata:
 spec:
   kRaft: true
   headlessServiceEnabled: true
-  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2"
+  oneBrokerPerNode: false
+  rollingUpgradeConfig:
+    failureThreshold: 1
+  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
   
   brokerConfigGroups:
     default:

@@ -58,14 +58,14 @@ Prometheus must be configured to recognize these annotations. The following exam
       target_label: __address__
 ```
 
-If you are using the provided [CR](https://github.com/adobe/koperator/blob/main/config/samples/banzaicloud_v1beta1_kafkacluster.yaml), the operator installs the official [jmx exporter](https://github.com/prometheus/jmx_exporter) for Prometheus.
+If you are using the provided [CR](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/banzaicloud_v1beta1_kafkacluster.yaml), the operator installs the official [jmx exporter](https://github.com/prometheus/jmx_exporter) for Prometheus.
 
 To change this behavior, modify the following lines at the end of the CR.
 
 ```yaml
 monitoringConfig:
   # jmxImage describes the used prometheus jmx exporter agent container
-  jmxImage: "ghcr.io/adobe/koperator/jmx-javaagent:1.4.0"
+  jmxImage: "ghcr.io/adobe/koperator/jmx-javaagent:1.5.0"
   # pathToJar describes the path to the jar file in the given image
   pathToJar: "/jmx_prometheus_javaagent.jar"
   # kafkaJMXExporterConfig describes jmx exporter config for Kafka
@@ -108,3 +108,70 @@ spec:
 ## Grafana Dashboards
 
 Once metrics are flowing into Prometheus, see [Grafana Dashboards]({{< relref "grafana-dashboards" >}}) for a set of ready-to-import Grafana dashboards covering cluster health, per-topic detail, and consumer-group lag.
+
+## Alert actions
+
+Diagnostic alerts notify people. Action alerts carry a supported `command`
+annotation and can change brokers or storage. Koperator's upstream monitoring
+sample contains action alerts, so do not apply it as a notification-only example.
+See [Broker autoscaling and alert actions]({{< relref "/docs/autoscale.md" >}})
+for policy limits and receiver configuration.
+
+## Operator metrics
+
+Koperator {{< param "latest_version" >}} exposes these Kubernetes REST-client
+metrics on the existing operator metrics endpoint:
+
+- `rest_client_request_duration_seconds`
+- `rest_client_dns_resolution_duration_seconds`
+- `rest_client_request_size_bytes`
+- `rest_client_response_size_bytes`
+- `rest_client_rate_limiter_duration_seconds`
+- `rest_client_request_retries_total`
+
+The existing `rest_client_requests_total` counter remains enabled. Metric
+families appear after the corresponding operation occurs. DNS and retry metrics
+can be absent until a lookup or retry is needed.
+
+For example, measure request rate, request latency, and throttling time:
+
+```promql
+sum by (method, code) (rate(rest_client_requests_total[5m]))
+```
+
+```promql
+histogram_quantile(0.99,
+  sum by (verb, le) (rate(rest_client_request_duration_seconds_bucket[5m])))
+```
+
+```promql
+sum by (verb) (rate(rest_client_rate_limiter_duration_seconds_sum[5m]))
+```
+
+Keep cluster size, resource counts, workload, measurement duration, and leader
+changes fixed when comparing results. Also record retries, queue depth,
+reconcile duration, operator memory, and error rates. These metrics provide
+instrumentation, not proof of improved performance.
+
+The change does not alter authentication or scraping routes. These are operator
+metrics, not the Kafka JMX endpoint on port 9020. Keep the Helm chart's
+`prometheusMetrics` configuration and its authentication proxy. If your
+deployment uses a PodMonitor, enable `prometheusMetrics.podMonitor.enabled`.
+
+## Cruise Control result persistence
+
+Koperator retries conflicting execution-result status writes with a
+fresh API-server read, without resubmitting the request. A failed refresh or a
+change to the submitted task or target cluster stops that retry. This behavior
+does not apply to `/state` health probes and does not guarantee exactly-once
+execution. A later reconcile can resubmit work whose result was not recorded.
+
+During deletion, the operator keeps polling the original task ID. A stop
+acknowledgement does not establish that the task completed. A rejected stop
+leaves the finalizer in place. If a later poll omits the original task ID,
+deletion can finish without confirmation of the task's outcome.
+
+Do not delete a broker-drain operation to prove that its brokers are safe to
+remove. Make sure that the drain completed in Cruise Control first. Inspect its
+task history and use the task ID from the persistence error log when available.
+See [Control Cruise Control operations]({{< relref "/docs/cruisecontroloperation.md#control-cruisecontroloperation" >}}).
