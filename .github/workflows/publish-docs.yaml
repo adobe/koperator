@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build
+    name: Build docs for publishing
     runs-on: ubuntu-latest
 
     steps:

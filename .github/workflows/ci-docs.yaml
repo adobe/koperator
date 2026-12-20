@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    name: Build
+    name: Check docs build
     runs-on: ubuntu-latest
 
     steps:
