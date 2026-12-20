@@ -1,8 +1,11 @@
 import json
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import tomllib
 import unittest
 
@@ -16,7 +19,7 @@ class CRDSchemaTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         source = Path(temporary.name)
-        for directory in ("content", "data/crds", "layouts/_default", "layouts/_markup", "layouts/shortcodes"):
+        for directory in ("content", "remote/raw/refs/tags/fixture/config/base/crds", "layouts/_default", "layouts/_markup", "layouts/shortcodes"):
             (source / directory).mkdir(parents=True)
         partials = ROOT / "layouts/_partials/crd"
         if partials.is_dir():
@@ -31,14 +34,12 @@ class CRDSchemaTests(unittest.TestCase):
             '[markup.goldmark.extensions.passthrough]\nenable = true\n'
             '[markup.goldmark.extensions.passthrough.delimiters]\n'
             'block = [["$$", "$$"]]\ninline = [["$", "$"]]\n'
+            "[security.http]\nurls = ['^http://127\\.0\\.0\\.1:[0-9]+/raw/refs/tags/']\n"
         )
         (source / "layouts/_default/single.html").write_text("{{ .Content }}")
         (source / "layouts/index.html").write_text("{{ .Content }}")
         (source / "layouts/_markup/render-passthrough.html").write_text(
             '{{ errorf "Schema text was parsed as mathematics" }}'
-        )
-        (source / "content/reference.md").write_text(
-            '---\ntitle: Reference\n---\n{{< crd-schema "example" >}}\n'
         )
         schema = {
             "type": "object",
@@ -77,7 +78,25 @@ class CRDSchemaTests(unittest.TestCase):
                 ]
             }
         }
-        (source / "data/crds/example.json").write_text(json.dumps(crd))
+        (source / "remote/raw/refs/tags/fixture/config/base/crds/example.io_examples.yaml").write_text(json.dumps(crd))
+
+        class Handler(SimpleHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(Handler, directory=str(source / "remote"))
+        )
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        (source / "content/reference.md").write_text(
+            '---\ntitle: Reference\n'
+            f'source_repository: http://127.0.0.1:{server.server_port}\n'
+            'source_repository_ref: fixture\n'
+            'crd:\n  group: example.io\n  name_plural: examples\n'
+            '---\n{{< crd-schema "example" >}}\n'
+        )
         cls.source = source
         cls.result = subprocess.run(
             ["hugo", "--source", str(source), "--panicOnWarning"],
@@ -112,6 +131,20 @@ class CRDSchemaTests(unittest.TestCase):
 
     def test_preserves_environment_variable_syntax_as_text_not_mathematics(self):
         self.assertIn("Double $$ become a single $, as in $$(NAME).", self.page())
+
+    def test_missing_download_fails_instead_of_publishing_an_empty_schema(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            shutil.copytree(self.source, source, dirs_exist_ok=True)
+            page = source / "content/reference.md"
+            page.write_text(page.read_text().replace("source_repository_ref: fixture", "source_repository_ref: missing"))
+            result = subprocess.run(
+                ["hugo", "--source", str(source), "--panicOnWarning"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unable to get released CRD schema", result.stdout + result.stderr)
+            self.assertNotIn("access denied", result.stdout + result.stderr)
 
 
 class ReleaseReferenceTests(unittest.TestCase):

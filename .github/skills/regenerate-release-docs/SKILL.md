@@ -49,15 +49,16 @@ Follow `.github/workflows/regenerate-crd-docs.yaml` as the local generation
 recipe: use its pinned generator binary, configuration, and metadata entries.
 Do not use `go install`; the generator module has replace directives.
 
-The generator creates page metadata and a `crd-schema` shortcode. Copy the
-**unchanged release YAML** from `config/base/crds` to `data/crds`, naming each
-file `<metadata.name>.yaml`. Both inputs must come from the same release.
-Every released CRD needs a metadata entry and reference page.
+The generator creates page metadata and a `crd-schema` shortcode. Every released
+CRD needs a metadata entry and reference page. Keep the generated repository,
+release tag, group, and plural name: Hugo uses them to download the unchanged
+YAML from GitHub at build time. Do not commit duplicate schemas to `data/crds`.
 
 Hugo's `layouts/_partials/crd/` templates render properties, array items, map
 values, defaults, and constraints. Keep the flat `.property.depth-N` structure
 used by `assets/js/crd-schema.js`. Do not hand-edit generated field lists or
-add an HTML post-processing step.
+add an HTML post-processing step. Builds need network access on a cold cache;
+download failures must fail the build rather than publish an empty reference.
 
 ## Verify and deliver
 
