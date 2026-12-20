@@ -1,17 +1,7 @@
 name: Regenerate CRD Docs (gh-pages)
 
-# Triggers on the same push that master's operator-release.yml
-# (sync-gh-pages-version job) makes on every canonical dated release, which
-# bumps config/_default/config.toml's version fields and pushes directly to
-# this branch (no branch protection here, so no PR needed). Piggybacking on
-# that push - rather than master separately triggering this workflow by name
-# - sidesteps a real GitHub platform requirement: workflow_dispatch-by-name
-# only works for workflows present on the repo's *default* branch (confirmed
-# by testing), which would mean committing a copy of this workflow to master
-# just for registration. A path-scoped push trigger has no such restriction.
-#
-# The `paths` filter means this only fires when config.toml actually changes
-# (i.e. on a real release sync), not on every gh-pages content push.
+# Regenerate when the release workflow updates the docs version.
+# Manual runs must select that same published, non-prerelease GitHub release.
 on:
   push:
     branches: [ gh-pages ]
@@ -39,17 +29,21 @@ jobs:
 
       - name: Determine release tag
         id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
-          if [ -z "$TAG" ]; then
-            # No explicit input (the normal case - triggered by master's
-            # version-bump push): read the version config.toml was just
-            # updated to, so this always regenerates from exactly the release
-            # that triggered it, with no separate hand-off of the tag needed.
-            TAG=$(sed -n 's/^  version = "\([^"]*\)"/\1/p' config/_default/config.toml)
+          VERSION=$(sed -n 's/^  version = "\([^"]*\)"/\1/p' config/_default/config.toml)
+          LATEST=$(sed -n 's/^  latest_version = "\([^"]*\)".*/\1/p' config/_default/config.toml)
+          TAG="${RELEASE_TAG:-$VERSION}"
+          if [ -z "$TAG" ] || [ "$TAG" != "$VERSION" ] || [ "$TAG" != "$LATEST" ]; then
+            echo "::error::The release tag must match both docs version fields in config/_default/config.toml."
+            exit 1
           fi
-          if [ -z "$TAG" ]; then
-            echo "::error::Could not determine a release tag (no workflow_dispatch input and no 'version' found in config/_default/config.toml)."
+          FLAGS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')
+          if [ "$FLAGS" != "false" ]; then
+            echo "::error::Docs require a published, non-prerelease GitHub release."
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -77,7 +71,7 @@ jobs:
           OUT_DIR="$GITHUB_WORKSPACE/content/docs/configurations/crd"
           # crd-docs-generator clones https://github.com/adobe/koperator at
           # commit_reference itself (see pkg/git/git.go) - no separate
-          # checkout of master's CRD YAML is needed here.
+          # checkout is needed for page metadata.
           #
           # Metadata keys are the CRD's full "<plural>.<group>" name. Any CRD
           # under config/base/crds without a matching entry here is silently
@@ -114,7 +108,29 @@ jobs:
           GEN_DIR="$GITHUB_WORKSPACE/.github/crd-docs-generator"
           crd-docs-generator --config "$GEN_DIR/config.yaml"
 
+      - name: Checkout release schemas
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          path: _crd-source
+          persist-credentials: false
+
+      - name: Copy schemas for native Hugo rendering
+        run: |
+          mkdir -p data/crds
+          for schema in _crd-source/config/base/crds/*.yaml; do
+            name=$(basename "$schema" .yaml)
+            name="${name##*_}.${name%_*}"
+            if [ ! -s "content/docs/configurations/crd/$name.md" ]; then
+              echo "::error::Missing reference page for released CRD $name; add its generator metadata."
+              exit 1
+            fi
+            cp "$schema" "data/crds/$name.yaml"
+          done
+
       - name: Verify all expected CRD reference pages were generated
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           OUT_DIR="$GITHUB_WORKSPACE/content/docs/configurations/crd"
           missing=0
@@ -123,8 +139,8 @@ jobs:
             kafkatopics.kafka.banzaicloud.io.md \
             kafkausers.kafka.banzaicloud.io.md \
             cruisecontroloperations.kafka.banzaicloud.io.md; do
-            if [ ! -s "$OUT_DIR/$f" ]; then
-              echo "::error::Expected CRD reference page $f was not generated - check the crd-docs-generator log above for a 'no metadata found' warning (config.yaml metadata key vs. the CRD's <plural>.<group> name)."
+            if [ ! -s "$OUT_DIR/$f" ] || ! grep -Fxq "source_repository_ref: $TAG" "$OUT_DIR/$f"; then
+              echo "::error::Reference page $f was not generated for $TAG; check generator warnings and metadata."
               missing=1
             fi
           done
@@ -136,13 +152,13 @@ jobs:
           # Must catch untracked files too (a brand-new CRD's page won't show
           # up in `git diff`), so this uses `git status --porcelain` rather
           # than `git diff --quiet`.
-          if [ -z "$(git status --porcelain -- content/docs/configurations/crd)" ]; then
+          if [ -z "$(git status --porcelain -- content/docs/configurations/crd data/crds)" ]; then
             echo "CRD reference docs already up to date; nothing to push."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add content/docs/configurations/crd
+          git add content/docs/configurations/crd data/crds
           git commit -m "Regenerate CRD reference docs for ${TAG}"
           # Must push with secrets.PAT, not the default GITHUB_TOKEN: pushes
           # authored by GITHUB_TOKEN don't trigger other workflows, which

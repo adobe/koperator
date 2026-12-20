@@ -6,6 +6,7 @@ public/
 tmp/
 bin/
 scripts/__pycache__/
+.github/tests/__pycache__/
 node_modules/
 *.swp
 *~

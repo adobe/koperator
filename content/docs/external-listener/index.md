@@ -74,7 +74,7 @@ To configure an external listener that uses the LoadBalancer access method, comp
           # ingressControllerTargetPort sets which port the ingress controller uses to handle the external client traffic through the "anyCastPort", default is 29092
           # valid range: 1023 < x < 65536
           # if specified, the ingressControllerTargetPort cannot collide with the reserved envoy ports (if using envoy) and the external broker port numbers
-         ingressControllerTargetPort: 3000
+          ingressControllerTargetPort: 3000
     ```
 
 1. Set the ingress controller. The ingress controllers that are currently supported for load balancing are:
@@ -127,7 +127,7 @@ To configure an external listener that uses the LoadBalancer access method, comp
                       tlsSecretName: heptio-contour/cluster-ssl
       ```
 
-      For a complete example, see the [Contour sample](https://github.com/adobe/koperator/blob/main/config/samples/simplekafkacluster_with_contour.yaml).
+      For a complete example, see the [Contour sample](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/simplekafkacluster_with_contour.yaml).
 
 1. Configure additional parameters for the ingress controller as needed for your environment, for example, number of replicas, resource requirements and resource limits. You can configure such parameters using the *envoyConfig* and *contourIngressConfig* fields, respectively.
 1. (Optional) For external access through a static URL instead of the load balancer's public IP, specify the URL in the `hostnameOverride` field of the external listener that resolves to the public IP of the load balancer. The broker address will be advertised as, `advertised.listeners=EXTERNAL1://kafka-1.dev.my.domain:<broker port number>`.
@@ -225,11 +225,11 @@ brokers:
     nodePortExternalIP:
         external1: 13.53.214.23 # if "hostnameOverride" is not set for "external1" external listener, then broker is advertised on this IP
 - id: 1
-    brokerConfig:
+  brokerConfig:
     nodePortExternalIP:
         external1: 13.48.71.170 # if "hostnameOverride" is not set for "external1" external listener, then broker is advertised on this IP
 - id: 2
-    brokerConfig:
+  brokerConfig:
     nodePortExternalIP:
         external1: 13.49.70.146 # if "hostnameOverride" is not set for "external1" external listener, then broker is advertised on this IP
 ```

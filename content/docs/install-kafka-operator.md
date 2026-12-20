@@ -4,13 +4,10 @@ shorttitle: Install
 weight: 10
 ---
 
-The operator installs version 3.9.2 of Apache Kafka, and can run on:
-
-- Minikube v0.33.1+,
-- Kubernetes 1.21+, and
-- Red Hat OpenShift 4.10-4.11.
-
-> The operator supports Kafka 2.6.2-3.9.x.
+These examples install Koperator {{< param "latest_version" >}} and use Kafka 3.9.2 on Java 21.
+Use Kubernetes 1.35.0 for this guide. You can use kind or Minikube locally.
+For the release defaults and supported Kubernetes versions, see
+[Supported versions]({{< relref "compatibility-matrix.md" >}}).
 
 {{< include-headless "warning-ebs-csi-driver.md" >}}
 
@@ -488,13 +485,13 @@ Koperator uses [Prometheus](https://prometheus.io/) for exporting metrics of the
 
 Koperator can be deployed using its [Helm chart](https://github.com/adobe/koperator/tree/{{< param "latest_version" >}}/charts).
 
-1. Install the Koperator CustomResourceDefinition resources (adjust the version number to the Koperator release you want to install). This is performed in a separate step to allow you to uninstall and reinstall Koperator without deleting your installed custom resources.
+1. Install the CRDs from the same release as the operator. Use server-side apply because the KafkaCluster schema exceeds the size limit for the annotation that client-side apply creates. Installing CRDs separately lets you reinstall the operator without deleting your custom resources.
 
     ```bash
-    kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
-    kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
-    kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
-    kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
     ```
 
     Expected output:
@@ -542,12 +539,12 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
 
 1. Install Koperator into the *kafka* namespace using the OCI Helm chart from GitHub Container Registry:
 
-    > 📦 **View available versions**: [ghcr.io/adobe/koperator/kafka-operator](https://github.com/adobe/koperator/pkgs/container/koperator%2Fkafka-operator/versions)
+    > 📦 **View available versions**: [ghcr.io/adobe/helm-charts/kafka-operator](https://github.com/adobe/koperator/pkgs/container/helm-charts%2Fkafka-operator/versions)
 
     OCI registries have no floating "latest" tag, so `--version` is required (see available versions above):
 
     ```bash
-    helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version {{< param "latest_version" >}} --namespace=kafka --create-namespace
+    helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version {{< param "latest_version" >}} --namespace=kafka --create-namespace --skip-crds
     ```
 
     #### Pull and inspect the chart before installation
@@ -561,7 +558,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     helm template kafka-operator ./kafka-operator/
 
     # Install from local chart
-    helm install kafka-operator ./kafka-operator/ --namespace=kafka --create-namespace
+    helm install kafka-operator ./kafka-operator/ --namespace=kafka --create-namespace --skip-crds
     ```
 
     Expected output:
@@ -621,7 +618,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
         ```bash
         kubectl create \
         -n kafka \
-        -f https://raw.githubusercontent.com/adobe/koperator/main/config/samples/kraft/simplekafkacluster_kraft.yaml
+        -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/samples/kraft/simplekafkacluster_kraft.yaml
         ```
 
     Expected output:

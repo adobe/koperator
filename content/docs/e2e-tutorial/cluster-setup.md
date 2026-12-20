@@ -66,7 +66,7 @@ Now create the kind cluster:
 kind create cluster \
   --name kafka \
   --config ~/.kind/kind-config.yaml \
-  --image kindest/node:v1.33.4
+  --image kindest/node:v1.35.0
 
 # Wait for cluster to be ready
 echo "Waiting for cluster to be ready..."
@@ -76,7 +76,7 @@ kubectl wait --for=condition=Ready nodes --all --timeout=300s
 **Expected output:**
 ```
 Creating cluster "kafka" ...
- ✓ Ensuring node image (kindest/node:v1.33.4) 🖼
+ ✓ Ensuring node image (kindest/node:v1.35.0) 🖼
  ✓ Preparing nodes 📦 📦 📦 📦 📦 📦 📦
  ✓ Writing configuration 📜
  ✓ Starting control-plane 🕹️
@@ -253,7 +253,7 @@ docker system df
 docker system prune -f
 
 # Retry cluster creation
-kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.33.4
+kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.35.0
 ```
 
 ### Node Not Ready

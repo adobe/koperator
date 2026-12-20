@@ -105,7 +105,8 @@ helm uninstall kafka-operator -n kafka
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --namespace=kafka \
   --set webhook.enabled=false \
-  --version {{< param "latest_version" >}}
+  --version {{< param "latest_version" >}} \
+  --skip-crds
 ```
 
 ### Issue: Kafka Brokers Not Starting
@@ -195,7 +196,7 @@ kubectl get ingress -A
 
 # Test external connectivity
 kubectl run external-test --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-broker-api-versions.sh \
   --bootstrap-server <EXTERNAL_IP>:<EXTERNAL_PORT>
@@ -517,7 +518,7 @@ kubectl cp zookeeper/zk-0:/tmp/zk-backup.tar.gz ./zk-backup-$(date +%Y%m%d).tar.
 
 # Backup Kafka topic metadata
 kubectl run kafka-backup --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \

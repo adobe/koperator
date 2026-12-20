@@ -47,6 +47,9 @@ spec:
   # ... other configuration
 ```
 
+KRaft deployments use a static controller quorum unless you explicitly enable
+the dynamic quorum setting described below.
+
 ## Process Roles Configuration
 
 Configure different process roles for your brokers using the `processRoles` field:
@@ -118,7 +121,10 @@ metadata:
 spec:
   kRaft: true
   headlessServiceEnabled: true
-  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2"
+  oneBrokerPerNode: false
+  rollingUpgradeConfig:
+    failureThreshold: 1
+  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
   
   brokerConfigGroups:
     default:
@@ -188,6 +194,57 @@ spec:
       replicationFactor: 3
 ```
 
+## Dynamic controller quorum
+
+Koperator 0.32.0 adds opt-in support for a dynamic KRaft controller quorum.
+For a new cluster, add this property to the existing `spec.readOnlyConfig`
+string:
+
+```yaml
+spec:
+  readOnlyConfig: |
+    kraft.dynamicControllerQuorum.enabled=true
+```
+
+This selects `controller.quorum.bootstrap.servers` instead of the static
+`controller.quorum.voters` configuration. Keep your other read-only properties
+when adding this setting. Do not toggle an initialized static quorum to dynamic
+mode without a separate migration plan.
+
+Use the
+[dynamic quorum sample](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/kraft/simplekafkacluster_kraft_dynamic.yaml)
+for the complete cluster configuration. In that sample, controller 0 has the
+lowest controller ID and bootstraps the initial single-voter quorum. Controllers
+1 and 2 join as non-voting observers. Koperator does not promote them
+automatically. Their readiness checks fail until you add them to the voting
+quorum.
+
+For each observer, run `add-controller` from its own pod with its own broker
+configuration. For controller 1 in the upstream sample:
+
+```bash
+CONTROLLER_POD=$(kubectl get pods -n kafka \
+  -l kafka_cr=kafka,brokerId=1 -o jsonpath='{.items[0].metadata.name}')
+kubectl exec -n kafka "$CONTROLLER_POD" -- \
+  /opt/kafka/bin/kafka-metadata-quorum.sh \
+  --command-config /config/broker-config \
+  --bootstrap-controller kafka-0.kafka-headless-controller.kafka.svc.cluster.local:29093 \
+  add-controller
+```
+
+Repeat the command for controller 2, with `brokerId=2`. Adapt the namespace,
+cluster name, controller listener, and authentication to your deployment.
+Make sure that all intended voters appear in the quorum before treating the
+cluster as highly available.
+
+The `status.kRaftDynamicQuorumBootstrapped` field records that the initial quorum
+formed. Do not manually clear it during recovery of an active KRaft cluster.
+Koperator resets it when KRaft mode is disabled or no controllers remain.
+A replacement controller with an empty
+disk must rejoin the existing quorum, not bootstrap an independent one. Back up
+controller metadata and follow a tested recovery procedure before replacing
+controller storage.
+
 ## Kafka Version Recommendations
 
 ### Why Kafka 3.9.2 is Recommended
@@ -251,19 +308,26 @@ Configure your monitoring to track these KRaft-specific metrics alongside standa
 
 ### Useful Commands
 
-Check controller status:
+For the `kafka-kraft` example above, select a controller pod and inspect the
+quorum:
 ```bash
-kubectl exec -it kafka-controller-3-xxx -- kafka-metadata-shell.sh --snapshot /kafka-logs/__cluster_metadata-0/00000000000000000000.log
+CONTROLLER_POD=$(kubectl get pods -n kafka \
+  -l kafka_cr=kafka-kraft,brokerId=3 -o jsonpath='{.items[0].metadata.name}')
+kubectl exec -n kafka "$CONTROLLER_POD" -- \
+  /opt/kafka/bin/kafka-metadata-quorum.sh \
+  --bootstrap-controller kafka-kraft-3.kafka-kraft-headless-controller.kafka.svc.cluster.local:29093 \
+  describe --status
 ```
 
 View controller logs:
 ```bash
-kubectl logs kafka-controller-3-xxx -f
+kubectl logs -n kafka "$CONTROLLER_POD" -f
 ```
 
 ## Limitations
 
 - **No ZooKeeper migration**: Automatic migration from ZooKeeper is not supported
+- **Controller storage**: Cruise Control cannot perform disk rebalancing for controller-only nodes
 - **Kafka version**: Requires Kafka 3.3.0 minimum, but 3.9.2 or later is strongly recommended
 - **Feature parity**: Some advanced ZooKeeper features may not be available in early KRaft versions
 
@@ -271,4 +335,4 @@ kubectl logs kafka-controller-3-xxx -f
 
 - [Apache Kafka KRaft Documentation](https://kafka.apache.org/documentation/#kraft)
 - [KIP-500: Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/display/KAFKA/KIP-500%3A+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
-- [Koperator KRaft Sample Configuration](https://github.com/adobe/koperator/blob/main/config/samples/kraft/simplekafkacluster_kraft.yaml)
+- [Koperator KRaft Sample Configuration](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/kraft/simplekafkacluster_kraft.yaml)

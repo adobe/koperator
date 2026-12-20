@@ -26,5 +26,10 @@ jobs:
           hugo-version: '0.172.4'
           extended: true
 
+      - name: Test native CRD rendering and release selection
+        run: |
+          python3 -m unittest discover -s .github/tests -p 'test_*.py'
+          node .github/tests/test_crd_tree.js
+
       - name: Build
-        run: hugo
+        run: hugo --panicOnWarning

@@ -15,7 +15,7 @@ html.dark .warning-block {
    render deeply-nested schemas as flat <div class="property depth-N"> blocks
    with no styling of their own - give them an indented, card-like tree
    instead of an unstyled wall of stacked divs. Collapse/search behavior is
-   added by static/js/crd-schema.js, hooked in via layouts/partials/custom/head-end.html. */
+   added by assets/js/crd-schema.js, hooked in via layouts/_partials/custom/head-end.html. */
 .property {
   border-left: 3px solid #dee2e6;
   padding-left: 1rem;
@@ -32,18 +32,23 @@ html.dark .property {
 .property.depth-4 { margin-left: 4.4rem; }
 .property.depth-5 { margin-left: 5.5rem; }
 .property.depth-6 { margin-left: 6.6rem; }
-/* Cap indentation beyond depth 6 so deeply-nested fields (this schema goes to
-   depth 13) don't push content off-screen on narrower viewports. */
+/* Cap indentation beyond depth 6 so deeply-nested fields stay on-screen. */
 .property.depth-7, .property.depth-8, .property.depth-9,
-.property.depth-10, .property.depth-11, .property.depth-12, .property.depth-13 {
+.property.depth-10, .property.depth-11, .property.depth-12, .property.depth-13,
+.property.depth-14, .property.depth-15 {
   margin-left: 6.6rem;
+}
+
+.property-header {
+  margin-bottom: 0.35rem;
 }
 
 .property-header h3 {
   font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   font-size: 0.95rem;
-  overflow-wrap: break-word;
-  margin-bottom: 0.35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
 }
 
 .property-meta {
@@ -104,10 +109,16 @@ html.dark .property-description {
   margin-bottom: 0;
 }
 
+.property-constraint {
+  max-width: 100%;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 /* The Full name / Group / Scope / Versions summary at the top of a CRD page. */
 .crd-meta {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   column-gap: 1rem;
   row-gap: 0.4rem;
   background-color: #f8f9fa;
@@ -118,6 +129,10 @@ html.dark .property-description {
 }
 .crd-meta dt, .crd-meta dd {
   margin: 0;
+}
+.crd-meta dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .crd-meta dt {
   font-weight: 600;
@@ -135,7 +150,7 @@ html.dark .crd-meta {
   gap: 0.5rem;
   margin: 1rem 0 1.5rem;
   position: sticky;
-  top: 0.5rem;
+  top: calc(var(--hextra-navbar-height, 3.5rem) + 0.5rem);
   z-index: 1;
   background-color: #ffffff;
   padding: 0.5rem 0;
@@ -183,38 +198,33 @@ html.dark .crd-toolbar button:hover {
   cursor: pointer;
   user-select: none;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.5rem;
 }
 
-.property-header.has-children::before {
+.property-header.has-children::after {
   content: "\2212";
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.2em;
+  height: 1.2em;
   border: 1px solid #ced4da;
   border-radius: 50%;
   background-color: #f8f9fa;
   color: #2263bf;
-  font-size: 1.1rem;
-  font-weight: 700;
+  font-size: 0.95rem;
+  font-weight: 600;
   line-height: 1;
 }
-.property-header.has-children:hover::before {
-  background-color: #e9ecef;
-}
-html.dark .property-header.has-children::before {
+html.dark .property-header.has-children::after {
   border-color: #404040;
   background-color: #171717;
-}
-html.dark .property-header.has-children:hover::before {
-  background-color: #262626;
+  color: #93c5fd;
 }
 
-.property.collapsed > .property-header.has-children::before {
+.property.collapsed > .property-header.has-children::after {
   content: "+";
 }
 

@@ -28,9 +28,13 @@
       el.classList.toggle('collapsed', collapsed);
       if (header) header.setAttribute('aria-expanded', String(!collapsed));
       var depth = el._depth;
+      var hiddenDepth = null;
       for (var j = i + 1; j < properties.length; j++) {
         if (properties[j]._depth <= depth) break;
-        properties[j].classList.toggle('js-hidden', collapsed);
+        if (hiddenDepth !== null && properties[j]._depth <= hiddenDepth) hiddenDepth = null;
+        var hidden = collapsed || hiddenDepth !== null;
+        properties[j].classList.toggle('js-hidden', hidden);
+        if (!hidden && properties[j].classList.contains('collapsed')) hiddenDepth = properties[j]._depth;
       }
     }
 
@@ -66,6 +70,13 @@
         }
       });
     });
+
+    // Keep spec open while collapsing its children and the other root objects.
+    for (var i = properties.length - 1; i >= 0; i--) {
+      if (hasChildren(i) && properties[i].querySelector('.property-path').textContent !== '.spec') {
+        setCollapsed(i, true);
+      }
+    }
 
     // Toolbar: search box + expand/collapse all, inserted right before the
     // first property block.
@@ -109,8 +120,10 @@
     searchInput.addEventListener('input', function () {
       var term = searchInput.value.trim().toLowerCase();
 
-      properties.forEach(function (el) {
+      properties.forEach(function (el, i) {
         el.classList.remove('collapsed');
+        var header = el.querySelector('.property-header');
+        if (hasChildren(i) && header) header.setAttribute('aria-expanded', 'true');
       });
 
       if (!term) {

@@ -41,16 +41,16 @@ The Koperator requires several Custom Resource Definitions to manage Kafka clust
 
 ```bash
 # Install KafkaCluster CRD
-kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
 
 # Install KafkaTopic CRD
-kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
 
 # Install KafkaUser CRD
-kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
 
 # Install CruiseControlOperation CRD
-kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
 ```
 
 ### Verify CRD Installation
@@ -81,7 +81,8 @@ Now install the Koperator using the OCI Helm chart:
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --namespace=kafka \
   --set webhook.enabled=false \
-  --version {{< param "latest_version" >}}
+  --version {{< param "latest_version" >}} \
+  --skip-crds
 
 # Wait for the operator to be ready
 kubectl wait --for=condition=Available deployment --all -n kafka --timeout=300s
@@ -89,7 +90,7 @@ kubectl wait --for=condition=Available deployment --all -n kafka --timeout=300s
 
 **Expected output:**
 ```
-Pulled: ghcr.io/adobe/helm-charts/kafka-operator:0.28.0-adobe-20260622
+Pulled: ghcr.io/adobe/helm-charts/kafka-operator:{{< param "latest_version" >}}
 Digest: sha256:...
 NAME: kafka-operator
 LAST DEPLOYED: Mon Jan 15 10:35:00 2024
@@ -237,9 +238,8 @@ kubectl top pod -n kafka
 If CRDs are not properly installed:
 
 ```bash
-# Reinstall CRDs
-kubectl delete crd kafkaclusters.kafka.banzaicloud.io
-kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+# Update the CRD in place. Deleting it also deletes KafkaCluster resources.
+kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
 
 # Check CRD status
 kubectl get crd kafkaclusters.kafka.banzaicloud.io -o yaml
@@ -258,7 +258,8 @@ helm uninstall kafka-operator -n kafka
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --namespace=kafka \
   --set webhook.enabled=false \
-  --version {{< param "latest_version" >}}
+  --version {{< param "latest_version" >}} \
+  --skip-crds
 ```
 
 ## 9. Verification Checklist

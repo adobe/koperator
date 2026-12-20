@@ -163,13 +163,21 @@ status:
 - The `state` shows the progress of the request.  
 - The `summary` is Cruise Control's optimization proposal. It shows the scope of the changes that Cruise Control will apply through the operation.  
 - The `retryCount` field shows the number of retries when a task has failed and `cruiseControlOperation.spec.errorPolicy` is set to `retry`. In this case, the `status.failedTask` field shows the history of the failed tasks (including their error messages).  
-For further information on the fields, see the [source code](https://github.com/adobe/koperator/blob/main/api/v1alpha1/cruisecontroloperation_types.go).
+For further information on the fields, see the [source code](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/api/v1alpha1/cruisecontroloperation_types.go).
 
 ## Control the created CruiseControlOperation {#control-cruisecontroloperation}
 
 ### Stop a task
 
-The task execution can be stopped gracefully when the `CruiseControlOperation` is deleted. In this case the corresponding `cruiseControlState` or the `cruiseControlVolumeState` will transition to `Graceful*Succeeded`.
+Deleting a `CruiseControlOperation` requests a stop. An operator success state
+after deletion does not prove that Cruise Control completed the replica drain.
+Before removing brokers or disks, make sure that their replicas moved and the
+original task finished in Cruise Control.
+
+A stop acknowledgement is not task completion, and deletion can finish when
+a later poll omits the original task ID. See the
+[result-persistence guidance]({{< relref "/docs/monitoring/_index.md#cruise-control-result-persistence" >}})
+for operational checks.
 
 ### Handle failed tasks
 
