@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"emperror.dev/errors"
+	"github.com/banzaicloud/k8s-objectmatcher/patch"
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -33,12 +35,141 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 )
+
+func TestKafkaClusterPodUpdatePredicate(t *testing.T) {
+	oldPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "broker", ResourceVersion: "1"},
+	}
+	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(oldPod))
+	oldPod.Status = corev1.PodStatus{
+		Phase:      corev1.PodRunning,
+		Reason:     "TransientWarning",
+		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
+	}
+	managedFields := []metav1.ManagedFieldsEntry{{Manager: "kubelet", Subresource: "status"}}
+	for _, tc := range []struct {
+		name   string
+		change func(*corev1.Pod)
+		want   bool
+	}{
+		{
+			name: "container termination",
+			change: func(pod *corev1.Pod) {
+				pod.ResourceVersion = "2"
+				pod.Status.Phase = corev1.PodFailed
+				pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name:  "kafka",
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137}},
+				}}
+			},
+			want: true,
+		},
+		{
+			name: "readiness transition",
+			change: func(pod *corev1.Pod) {
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+			},
+			want: true,
+		},
+		{
+			name: "status field cleared with last-applied annotation",
+			change: func(pod *corev1.Pod) {
+				pod.ResourceVersion = "2"
+				pod.Status.Reason = ""
+			},
+			want: true,
+		},
+		{
+			name: "status condition removed with last-applied annotation",
+			change: func(pod *corev1.Pod) {
+				pod.ResourceVersion = "2"
+				pod.Status.Conditions = nil
+			},
+			want: true,
+		},
+		{
+			name: "label update",
+			change: func(pod *corev1.Pod) {
+				pod.Labels = map[string]string{"restart": "me"}
+			},
+			want: true,
+		},
+		{
+			name:   "resourceVersion only",
+			change: func(pod *corev1.Pod) { pod.ResourceVersion = "2" },
+		},
+		{
+			name:   "managedFields only",
+			change: func(pod *corev1.Pod) { pod.ManagedFields = managedFields },
+		},
+		{
+			name: "resourceVersion and managedFields only",
+			change: func(pod *corev1.Pod) {
+				pod.ResourceVersion = "2"
+				pod.ManagedFields = managedFields
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newPod := oldPod.DeepCopy()
+			tc.change(newPod)
+			update := event.UpdateEvent{ObjectOld: oldPod, ObjectNew: newPod}
+			require.Equal(t, tc.want, kafkaClusterUpdateRelevant(logr.Discard(), update))
+		})
+	}
+}
+
+func TestKafkaClusterConfigMapAndPVCUpdatePredicate(t *testing.T) {
+	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "broker-config", ResourceVersion: "1"}}
+	configMapMetadata := configMap.DeepCopy()
+	configMapMetadata.ResourceVersion = "2"
+	configMapData := configMapMetadata.DeepCopy()
+	configMapData.Data = map[string]string{"server.properties": "num.partitions=3"}
+
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "broker-storage", ResourceVersion: "1"}}
+	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pvc))
+	pvc.Status = corev1.PersistentVolumeClaimStatus{
+		Phase:      corev1.ClaimPending,
+		Conditions: []corev1.PersistentVolumeClaimCondition{{Type: corev1.PersistentVolumeClaimResizing, Status: corev1.ConditionTrue}},
+	}
+	pvcMetadata := pvc.DeepCopy()
+	pvcMetadata.ResourceVersion = "2"
+	pvcMetadata.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "kube-controller-manager", Subresource: "status"}}
+	pvcStatus := pvc.DeepCopy()
+	pvcStatus.ResourceVersion = "2"
+	pvcStatus.Status.Phase = corev1.ClaimBound
+	pvcConditionRemoved := pvc.DeepCopy()
+	pvcConditionRemoved.ResourceVersion = "2"
+	pvcConditionRemoved.Status.Conditions = nil
+	pvcSpec := pvc.DeepCopy()
+	pvcSpec.Spec.VolumeName = "broker-volume"
+
+	for _, tc := range []struct {
+		name      string
+		oldObject client.Object
+		newObject client.Object
+		want      bool
+	}{
+		{name: "ConfigMap metadata only", oldObject: configMap, newObject: configMapMetadata, want: false},
+		{name: "ConfigMap data", oldObject: configMap, newObject: configMapData, want: true},
+		{name: "PVC metadata only", oldObject: pvc, newObject: pvcMetadata, want: false},
+		{name: "PVC status phase transition", oldObject: pvc, newObject: pvcStatus, want: true},
+		{name: "PVC status condition removed with last-applied annotation", oldObject: pvc, newObject: pvcConditionRemoved, want: true},
+		{name: "PVC spec", oldObject: pvc, newObject: pvcSpec, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			update := event.UpdateEvent{ObjectOld: tc.oldObject, ObjectNew: tc.newObject}
+			require.Equal(t, tc.want, kafkaClusterUpdateRelevant(logr.Discard(), update))
+		})
+	}
+}
 
 // createTestKafkaCluster creates a properly configured KafkaCluster for testing
 func createTestKafkaCluster(name, namespace string) *v1beta1.KafkaCluster {

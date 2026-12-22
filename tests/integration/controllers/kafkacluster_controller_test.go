@@ -28,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/util"
@@ -659,6 +660,108 @@ var _ = Describe("KafkaCluster with two config external listener and tls", func(
 			expectBrokerConfigmapForAz1ExternalListenerTls(kafkaCluster, count)
 			expectBrokerConfigmapForAz2ExternalListenerTls(kafkaCluster, count)
 		})
+	})
+})
+
+var _ = Describe("KafkaCluster broker pod status-only recovery", func() {
+	var (
+		count        uint64 = 0
+		namespace    string
+		namespaceObj *corev1.Namespace
+		kafkaCluster *v1beta1.KafkaCluster
+	)
+
+	BeforeEach(func() {
+		atomic.AddUint64(&count, 1)
+
+		namespace = fmt.Sprintf("kafkacluster-recovery-%v", count)
+		namespaceObj = &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: namespace,
+			},
+		}
+		kafkaCluster = createMinimalKafkaClusterCR(fmt.Sprintf("kafkacluster-recovery-%d", count), namespace)
+	})
+
+	JustBeforeEach(func(ctx SpecContext) {
+		By("creating namespace " + namespace)
+		Expect(k8sClient.Create(ctx, namespaceObj)).To(Succeed())
+
+		By("creating kafka cluster object " + kafkaCluster.Name + " in namespace " + namespace)
+		Expect(k8sClient.Create(ctx, kafkaCluster)).To(Succeed())
+
+		waitForClusterRunningState(ctx, kafkaCluster, namespace)
+	})
+
+	JustAfterEach(func(ctx SpecContext) {
+		By("deleting Kafka cluster object " + kafkaCluster.Name + " in namespace " + namespace)
+		Expect(k8sClient.Delete(ctx, kafkaCluster)).To(Succeed())
+		kafkaCluster = nil
+	})
+
+	It("recreates a broker after a status-only container termination", func(ctx SpecContext) {
+		selector := client.MatchingLabels{
+			v1beta1.AppLabelKey:      "kafka",
+			v1beta1.KafkaCRLabelKey:  kafkaCluster.Name,
+			v1beta1.BrokerIdLabelKey: "0",
+		}
+		var pods corev1.PodList
+		Expect(k8sClient.List(ctx, &pods, client.InNamespace(namespace), selector)).To(Succeed())
+		Expect(pods.Items).To(HaveLen(1))
+		broker := &pods.Items[0]
+		originalUID := broker.UID
+
+		By("transitioning the Pod to Running first so the subsequent termination update does not change Phase")
+		broker.Status.Phase = corev1.PodRunning
+		Expect(k8sClient.Status().Update(ctx, broker)).To(Succeed())
+		Consistently(ctx, func(g Gomega) {
+			var current corev1.PodList
+			g.Expect(k8sClient.List(ctx, &current, client.InNamespace(namespace), selector)).To(Succeed())
+			g.Expect(current.Items).To(HaveLen(1))
+			g.Expect(current.Items[0].UID).To(Equal(originalUID))
+		}, 1*time.Second, 200*time.Millisecond).Should(Succeed())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(broker), broker)).To(Succeed())
+		Expect(broker.Status.Phase).To(Equal(corev1.PodRunning))
+
+		By("reporting container termination through the Pod status subresource while Phase stays Running")
+		broker.Status.ContainerStatuses = []corev1.ContainerStatus{{
+			Name:  "kafka",
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137}},
+		}}
+		Expect(k8sClient.Status().Update(ctx, broker)).To(Succeed())
+
+		Eventually(ctx, func(g Gomega) {
+			var current corev1.PodList
+			g.Expect(k8sClient.List(ctx, &current, client.InNamespace(namespace), selector)).To(Succeed())
+			g.Expect(current.Items).To(HaveLen(1))
+			g.Expect(current.Items[0].UID).NotTo(Equal(originalUID))
+		}, 15*time.Second, 200*time.Millisecond).Should(Succeed())
+	})
+
+	It("recreates a broker after a status-only eviction without container statuses", func(ctx SpecContext) {
+		selector := client.MatchingLabels{
+			v1beta1.AppLabelKey:      "kafka",
+			v1beta1.KafkaCRLabelKey:  kafkaCluster.Name,
+			v1beta1.BrokerIdLabelKey: "0",
+		}
+		var pods corev1.PodList
+		Expect(k8sClient.List(ctx, &pods, client.InNamespace(namespace), selector)).To(Succeed())
+		Expect(pods.Items).To(HaveLen(1))
+		broker := &pods.Items[0]
+		originalUID := broker.UID
+
+		By("reporting eviction through the Pod status subresource")
+		broker.Status.Phase = corev1.PodFailed
+		broker.Status.Reason = "Evicted"
+		Expect(k8sClient.Status().Update(ctx, broker)).To(Succeed())
+
+		Eventually(ctx, func(g Gomega) {
+			var current corev1.PodList
+			g.Expect(k8sClient.List(ctx, &current, client.InNamespace(namespace), selector)).To(Succeed())
+			g.Expect(current.Items).To(HaveLen(1))
+			g.Expect(current.Items[0].UID).NotTo(Equal(originalUID))
+		}, 15*time.Second, 200*time.Millisecond).Should(Succeed())
 	})
 })
 
