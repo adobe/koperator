@@ -440,7 +440,7 @@ kubectl get pvc -n kafka | grep kafka
 
 Based on the tests, typical recovery times are:
 
-- **JVM Crash Recovery**: 30-60 seconds
+- **JVM Crash Recovery**: 30-60 seconds for the first failure (the operator replaces the failed pod immediately). Repeated failures back off exponentially (10s, 20s, 40s, ... up to 5 minutes per retry), reset after 10 minutes without a failure, and log the delay as `requeueAfter` in the operator logs.
 - **Pod Deletion Recovery**: 60-120 seconds
 - **Node Failure Recovery**: 2-5 minutes
 - **Network Partition Recovery**: 30-60 seconds
