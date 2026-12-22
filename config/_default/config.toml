@@ -53,11 +53,11 @@ weight = 1
   # by .github/workflows/operator-release.yml pushing to this file. Both must
   # name the same published, non-prerelease GitHub release; CI and publishing
   # check this with .github/scripts/validate-docs-release.sh.
-  latest_version = "0.33.0" # Used in some installation commands
+  latest_version = "0.34.0" # Used in some installation commands
 
   # The version number for the version of the docs represented in this doc set.
   # The CRD reference pages download their schemas from this release tag.
-  version = "0.33.0"
+  version = "0.34.0"
 
   # Repository that hosts the released CRD YAML (config/base/crds).
   source_repository = "https://github.com/adobe/koperator"
