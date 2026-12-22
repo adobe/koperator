@@ -31,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -1093,18 +1094,7 @@ func (r *Reconciler) handleRollingUpgrade(log logr.Logger, desiredPod, currentPo
 	case r.isPodTainted(log, currentPod):
 		log.Info("pod has tainted labels, deleting it")
 	case r.isLabelsOnlyPatch(patchBytes):
-		log.Info("pod labels changed, fast patching it", "patch", string(patchBytes))
-		metadataPatch := client.MergeFrom(currentPod.DeepCopy())
-		if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod); err != nil {
-			return errors.WrapIf(err, "could not apply last state to annotation")
-		}
-		currentPod.Labels = desiredPod.Labels
-		currentPod.Annotations[patch.LastAppliedConfig] = desiredPod.Annotations[patch.LastAppliedConfig]
-		if err := r.Patch(context.TODO(), currentPod, metadataPatch); err != nil {
-			return errors.WrapIfWithDetails(err, "could not patch pod metadata", "pod", currentPod)
-		}
-
-		return nil
+		return r.updateBrokerPodLabels(log, desiredPod, currentPod, patchBytes)
 	case !intentChanged:
 		if !k8sutil.IsPodContainsTerminatedContainer(currentPod) &&
 			r.KafkaCluster.Status.BrokersState[currentPod.Labels[banzaiv1beta1.BrokerIdLabelKey]].ConfigurationState == banzaiv1beta1.ConfigInSync &&
@@ -1235,6 +1225,67 @@ func (r *Reconciler) handleRollingUpgrade(log logr.Logger, desiredPod, currentPo
 		}
 	}
 	log.Info("broker pod deleted", banzaiv1beta1.BrokerIdLabelKey, currentPod.Labels[banzaiv1beta1.BrokerIdLabelKey])
+	return nil
+}
+
+func (r *Reconciler) updateBrokerPodLabels(log logr.Logger, desiredPod, currentPod *corev1.Pod, patchBytes []byte) error {
+	log.Info("pod labels changed, updating pod metadata in place")
+	log.V(1).Info("pod label diff", "patch", string(patchBytes))
+
+	var labelDiff struct {
+		Metadata struct {
+			Labels map[string]*string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(patchBytes, &labelDiff); err != nil {
+		return errors.WrapIfWithDetails(err, "could not unmarshal pod label diff", "pod", currentPod.Name)
+	}
+
+	if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod); err != nil {
+		return errors.WrapIf(err, "could not apply last state to annotation")
+	}
+
+	ctx := context.TODO()
+	livePod := &unstructured.Unstructured{}
+	livePod.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Pod"))
+	if err := r.DirectClient.Get(ctx, client.ObjectKeyFromObject(currentPod), livePod); err != nil {
+		if apierrors.IsNotFound(err) {
+			return errorfactory.New(errorfactory.ResourceNotReady{}, err, "broker pod disappeared before label update", "pod", currentPod.Name)
+		}
+		return errors.WrapIfWithDetails(err, "could not get live pod for label update", "pod", currentPod.Name)
+	}
+
+	if livePod.GetUID() != currentPod.UID || livePod.GetResourceVersion() != currentPod.ResourceVersion {
+		conflictErr := apierrors.NewConflict(corev1.Resource("pods"), currentPod.Name, errors.New("broker pod changed before label update"))
+		return errorfactory.New(errorfactory.ResourceNotReady{}, conflictErr, "broker pod changed before label update", "pod", currentPod.Name)
+	}
+
+	podLabels := livePod.GetLabels()
+	if podLabels == nil {
+		podLabels = make(map[string]string, len(labelDiff.Metadata.Labels))
+	}
+	for k, v := range labelDiff.Metadata.Labels {
+		if v == nil {
+			delete(podLabels, k)
+		} else {
+			podLabels[k] = *v
+		}
+	}
+	livePod.SetLabels(podLabels)
+
+	annotations := livePod.GetAnnotations()
+	if annotations == nil {
+		annotations = make(map[string]string, 1)
+	}
+	annotations[patch.LastAppliedConfig] = desiredPod.Annotations[patch.LastAppliedConfig]
+	livePod.SetAnnotations(annotations)
+
+	if err := r.Update(ctx, livePod); err != nil {
+		if apierrors.IsConflict(err) {
+			return errorfactory.New(errorfactory.ResourceNotReady{}, err, "broker pod changed before label update", "pod", currentPod.Name)
+		}
+		return errors.WrapIfWithDetails(err, "could not update pod metadata", "pod", currentPod.Name)
+	}
 	return nil
 }
 

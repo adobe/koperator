@@ -42,6 +42,7 @@ import (
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	controllerMocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
+	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/resources"
 	"github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
@@ -60,6 +61,60 @@ type PvcTestCase struct {
 	expectedDeletePvc   bool
 	expectedCreatePvc   bool
 	expectedVolumeState map[string]v1beta1.CruiseControlVolumeState
+}
+
+func TestUpdateBrokerPodLabelsReadsLivePodViaDirectClient(t *testing.T) {
+	t.Parallel()
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+
+	cluster := &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-cluster",
+			Namespace: "kafka",
+			UID:       types.UID("cluster-uid"),
+		},
+	}
+	currentPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "test-cluster-0-abc",
+			Namespace:       cluster.Namespace,
+			UID:             types.UID("pod-uid-1"),
+			ResourceVersion: "77",
+			Labels: map[string]string{
+				v1beta1.BrokerIdLabelKey: "0",
+				"keep-me":                "same",
+				"remove-me":              "gone",
+			},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:v1"}}},
+	}
+	desiredPod := currentPod.DeepCopy()
+	desiredPod.Labels["added"] = "v2"
+	delete(desiredPod.Labels, "remove-me")
+
+	staleCachedPod := currentPod.DeepCopy()
+	liveDirectPod := currentPod.DeepCopy()
+	liveDirectPod.ResourceVersion = "88"
+
+	updateCalled := false
+	cachedClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(cluster, staleCachedPod).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
+				updateCalled = true
+				return nil
+			},
+		}).Build()
+	directClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(cluster, liveDirectPod).Build()
+
+	r := New(cachedClient, directClient, cluster, &kafkaclient.MockedProvider{})
+	err := r.updateBrokerPodLabels(logr.Discard(), desiredPod, currentPod, []byte(`{"metadata":{"labels":{"added":"v2","remove-me":null}}}`))
+	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{})
+	require.False(t, updateCalled, "Update must not be called when DirectClient sees a newer ResourceVersion than the cached Client")
 }
 
 func TestReconcileClearsKRaftBootstrapStatus(t *testing.T) {
