@@ -16,15 +16,23 @@ package kafka
 
 import (
 	"context"
+	"reflect"
 	"testing"
+	"time"
 
+	"github.com/banzaicloud/k8s-objectmatcher/patch"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/errorfactory"
+	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
 )
 
@@ -112,7 +120,14 @@ func TestGetCreatedPvcForBroker(t *testing.T) {
 				list.Items = items
 			}).Return(nil).AnyTimes()
 
-			pvcs, err := getCreatedPvcForBroker(context.TODO(), mockClient, tt.volumeStates, int32(0), tt.storageConfigs, "kafka", "kafka")
+			cluster := &v1beta1.KafkaCluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "kafka",
+					Namespace: "kafka",
+					UID:       "test-cluster-uid",
+				},
+			}
+			pvcs, err := getCreatedPvcForBroker(context.TODO(), mockClient, tt.volumeStates, nil, int32(0), tt.storageConfigs, cluster)
 			assert.NoError(t, err)
 
 			var names []string
@@ -124,63 +139,114 @@ func TestGetCreatedPvcForBroker(t *testing.T) {
 	}
 }
 
-// TestPodUnschedulableReferencingRemovedPVC covers the self-heal predicate: a broker pod that was
-// never scheduled (still Pending, no node) because it references a PVC the desired pod no longer
-// mounts must be recreatable, bypassing the rolling-upgrade health gates. A running pod, or a pod
-// with no stale claim, or one already assigned to a node must NOT be force-recreated.
-func TestPodUnschedulableReferencingRemovedPVC(t *testing.T) {
+// TestHandleRollingUpgradeUnschedulableRemovedPVC verifies that a never-scheduled Pending broker
+// pod still referencing a removed PVC is deleted bypassing the rolling-upgrade gate once the
+// desired spec drops that claim, whereas a Running pod with the same stale claim still enters the
+// rolling-upgrade gate.
+func TestHandleRollingUpgradeUnschedulableRemovedPVC(t *testing.T) {
 	t.Parallel()
+
 	podWithClaims := func(phase corev1.PodPhase, nodeName string, claims ...string) *corev1.Pod {
 		vols := make([]corev1.Volume, 0, len(claims))
 		for _, c := range claims {
 			vols = append(vols, corev1.Volume{
+				Name: c,
 				VolumeSource: corev1.VolumeSource{
 					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: c},
 				},
 			})
 		}
 		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "kafka-0-abc",
+				Namespace: "kafka",
+				Labels:    map[string]string{v1beta1.BrokerIdLabelKey: "0"},
+			},
 			Spec:   corev1.PodSpec{NodeName: nodeName, Volumes: vols},
 			Status: corev1.PodStatus{Phase: phase},
 		}
 	}
 
-	tests := []struct {
-		name    string
-		current *corev1.Pod
-		desired *corev1.Pod
-		want    bool
-	}{
-		{
-			name:    "pending unscheduled pod referencing a removed pvc",
-			current: podWithClaims(corev1.PodPending, "", "kafka-0-storage-0", "kafka-0-storage-2"),
-			desired: podWithClaims(corev1.PodPending, "", "kafka-0-storage-0"),
-			want:    true,
+	cluster := &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka", UID: "cluster-uid"},
+		Spec: v1beta1.KafkaClusterSpec{
+			Brokers:              []v1beta1.Broker{{Id: 0}},
+			RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{FailureThreshold: 1, ConcurrentBrokerRestartCountPerRack: 1},
 		},
-		{
-			name:    "running pod with stale claim is not force-recreated",
-			current: podWithClaims(corev1.PodRunning, "node1", "kafka-0-storage-0", "kafka-0-storage-2"),
-			desired: podWithClaims(corev1.PodPending, "", "kafka-0-storage-0"),
-			want:    false,
-		},
-		{
-			name:    "pending pod with no stale claim",
-			current: podWithClaims(corev1.PodPending, "", "kafka-0-storage-0"),
-			desired: podWithClaims(corev1.PodPending, "", "kafka-0-storage-0"),
-			want:    false,
-		},
-		{
-			name:    "scheduled pending pod (initializing) is not force-recreated",
-			current: podWithClaims(corev1.PodPending, "node1", "kafka-0-storage-0", "kafka-0-storage-2"),
-			desired: podWithClaims(corev1.PodPending, "", "kafka-0-storage-0"),
-			want:    false,
+		Status: v1beta1.KafkaClusterStatus{
+			State: v1beta1.KafkaClusterRollingUpgrading,
+			BrokersState: map[string]v1beta1.BrokerState{
+				"0": {ConfigurationState: v1beta1.ConfigInSync},
+			},
 		},
 	}
 
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, podUnschedulableReferencingRemovedPVC(tt.current, tt.desired))
-		})
-	}
+	t.Run("pending unscheduled pod referencing removed pvc bypasses rolling-upgrade gate", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		mockClient := mocks.NewMockClient(mockCtrl)
+
+		current := podWithClaims(corev1.PodPending, "", "kafka-0-storage-0", "kafka-0-storage-2")
+		setClusterControllerOwnerRef(current, cluster)
+		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(current))
+		desired := podWithClaims(corev1.PodPending, "", "kafka-0-storage-0")
+		setClusterControllerOwnerRef(desired, cluster)
+
+		mockClient.EXPECT().Delete(context.TODO(), current, client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}).Return(nil)
+
+		r := New(mockClient, mockClient, cluster.DeepCopy(), new(kafkaclient.MockedProvider))
+		err := r.reconcileBrokerPodUpdate(logf.Log, desired, current, reflect.TypeOf(desired), false)
+		require.NoError(t, err)
+	})
+
+	t.Run("running pod referencing removed pvc still goes through rolling-upgrade gate", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		mockClient := mocks.NewMockClient(mockCtrl)
+
+		current := podWithClaims(corev1.PodRunning, "node1", "kafka-0-storage-0", "kafka-0-storage-2")
+		setClusterControllerOwnerRef(current, cluster)
+		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(current))
+		desired := podWithClaims(corev1.PodPending, "", "kafka-0-storage-0")
+		setClusterControllerOwnerRef(desired, cluster)
+
+		mockClient.EXPECT().List(
+			context.TODO(),
+			gomock.AssignableToTypeOf(&corev1.PodList{}),
+			gomock.Any(),
+			gomock.Any(),
+		).Return(nil)
+
+		r := New(mockClient, mockClient, cluster.DeepCopy(), new(kafkaclient.MockedProvider))
+		err := r.reconcileBrokerPodUpdate(logf.Log, desired, current, reflect.TypeOf(desired), false)
+		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
+	})
+
+	t.Run("scheduled pending pod with stale claim and unreadable annotation after grace period goes through rolling-upgrade gate", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		mockClient := mocks.NewMockClient(mockCtrl)
+
+		scheduledAt := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+		current := podWithClaims(corev1.PodPending, "node1", "kafka-0-storage-0", "kafka-0-storage-2")
+		current.CreationTimestamp = metav1.NewTime(scheduledAt)
+		current.Annotations = map[string]string{patch.LastAppliedConfig: "{invalid-json"}
+		current.Status.Conditions = []corev1.PodCondition{{
+			Type:               corev1.PodScheduled,
+			Status:             corev1.ConditionTrue,
+			LastTransitionTime: metav1.NewTime(scheduledAt),
+		}}
+		setClusterControllerOwnerRef(current, cluster)
+		desired := podWithClaims(corev1.PodPending, "", "kafka-0-storage-0")
+		setClusterControllerOwnerRef(desired, cluster)
+
+		mockClient.EXPECT().List(
+			context.TODO(),
+			gomock.AssignableToTypeOf(&corev1.PodList{}),
+			gomock.Any(),
+			gomock.Any(),
+		).Return(nil)
+
+		r := New(mockClient, mockClient, cluster.DeepCopy(), new(kafkaclient.MockedProvider))
+		r.now = func() time.Time { return scheduledAt.Add(2 * time.Minute) }
+		err := r.reconcileBrokerPodUpdate(logf.Log, desired, current, reflect.TypeOf(desired), false)
+		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
+	})
 }

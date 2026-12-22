@@ -243,11 +243,13 @@ func TestAddDynamicKRaftQuorumFormatEnv(t *testing.T) {
 	}
 
 	tests := []struct {
-		testName        string
-		brokerID        int32
-		standaloneID    int32
-		readOnlyConfig  string
-		expectedEnvVars []corev1.EnvVar
+		testName             string
+		brokerID             int32
+		brokerConfig         *v1beta1.BrokerConfig
+		standaloneID         int32
+		readOnlyConfig       string
+		leavingDynamicQuorum bool
+		expectedEnvVars      []corev1.EnvVar
 	}{
 		{
 			testName:        "flag absent injects nothing (today's static-quorum behavior)",
@@ -312,6 +314,25 @@ func TestAddDynamicKRaftQuorumFormatEnv(t *testing.T) {
 				{Name: "KRAFT_STORAGE_FORMAT_FLAG", Value: "--no-initial-controllers"},
 			},
 		},
+		{
+			testName:             "leaving combined broker+controller with dynamic quorum joins without initial controllers and never bootstraps standalone",
+			brokerID:             200,
+			brokerConfig:         &v1beta1.BrokerConfig{Roles: []string{"broker", "controller"}},
+			standaloneID:         200,
+			leavingDynamicQuorum: true,
+			expectedEnvVars: []corev1.EnvVar{
+				{Name: "KRAFT_STORAGE_FORMAT_FLAG", Value: "--no-initial-controllers"},
+				{Name: "KRAFT_ENFORCE_DYNAMIC_QUORUM", Value: "true"},
+			},
+		},
+		{
+			testName:             "leaving combined broker+controller with static quorum injects nothing",
+			brokerID:             200,
+			brokerConfig:         &v1beta1.BrokerConfig{Roles: []string{"broker", "controller"}},
+			standaloneID:         200,
+			leavingDynamicQuorum: false,
+			expectedEnvVars:      nil,
+		},
 	}
 
 	for _, test := range tests {
@@ -332,15 +353,17 @@ func TestAddDynamicKRaftQuorumFormatEnv(t *testing.T) {
 				},
 			}
 
-			var brokerConfig *v1beta1.BrokerConfig
-			for _, b := range brokers {
-				if b.Id == test.brokerID {
-					brokerConfig = b.BrokerConfig
+			brokerConfig := test.brokerConfig
+			if brokerConfig == nil {
+				for _, b := range brokers {
+					if b.Id == test.brokerID {
+						brokerConfig = b.BrokerConfig
+					}
 				}
 			}
 
 			pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{}}}}
-			addDynamicKRaftQuorumFormatEnv(r, pod, 0, test.brokerID, brokerConfig, test.standaloneID, logr.Discard())
+			addDynamicKRaftQuorumFormatEnv(r, pod, 0, test.brokerID, brokerConfig, test.standaloneID, test.leavingDynamicQuorum, logr.Discard())
 
 			if !reflect.DeepEqual(pod.Spec.Containers[0].Env, test.expectedEnvVars) {
 				t.Error("Expected:", test.expectedEnvVars, "Got:", pod.Spec.Containers[0].Env)

@@ -91,7 +91,7 @@ if waitForDiskRemovalToFinish {
 
 1. **Multiple brokers with missing pods**: Still returns nil. All missing pods will be created on this reconcile cycle.
 
-2. **Broker pod missing but NO disk removal for that broker**: `runningBrokers` missing + no IsDiskRemoval volume state → doesn't trigger the override. The error is still returned. This is intentional — we only bypass when the deadlock condition is present.
+2. **Broker pod missing or failed with NO disk removal for that broker**: Later changes replaced the `return nil` bypass. During an active disk removal the broker loop still recovers every missing, failed or recoverable never-started Pending broker, also one without disk work. For a broker in the spec, it writes the ConfigMap of a missing or failed broker before it creates the Pod, and keeps the existing ConfigMap of a never-started Pending Pod until that Pod is replaced. A broker that is being removed keeps its existing ConfigMap, and is skipped if it has none. With rack awareness, the first Pod of a broker is created before its ConfigMap, because the rack is known only after scheduling. Healthy brokers are not changed. `Reconcile` then returns `CruiseControlTaskRunning` to retry.
 
 3. **Pod deleted between runningBrokers check and reconcileKafkaPod**: Possible but harmless — `reconcileKafkaPod` re-queries the pod list per broker (line 826).
 

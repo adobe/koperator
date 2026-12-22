@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"emperror.dev/errors"
@@ -609,6 +610,10 @@ func SetupCruiseControlWithManager(mgr ctrl.Manager) *ctrl.Builder {
 // collected from the status field of banzaiv1beta1.KafkaCluster instance.
 func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseControlTasksAndStates {
 	tasksAndStates := newCruiseControlTasksAndStates()
+	specBrokerIDs := make(map[string]struct{}, len(instance.Spec.Brokers))
+	for _, broker := range instance.Spec.Brokers {
+		specBrokerIDs[strconv.Itoa(int(broker.Id))] = struct{}{}
+	}
 
 	for brokerId, brokerStatus := range instance.Status.BrokersState {
 		if brokerStatus.GracefulActionState.CruiseControlState.IsActive() {
@@ -631,6 +636,10 @@ func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseCont
 				}
 				tasksAndStates.Add(t)
 			}
+		}
+
+		if _, inSpec := specBrokerIDs[brokerId]; !inSpec {
+			continue
 		}
 
 		for mountPath, volumeState := range brokerStatus.GracefulActionState.VolumeStates {

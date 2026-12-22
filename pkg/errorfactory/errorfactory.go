@@ -14,7 +14,11 @@
 
 package errorfactory
 
-import "emperror.dev/errors"
+import (
+	"time"
+
+	"emperror.dev/errors"
+)
 
 // ResourceNotReady states that resource is not ready
 type ResourceNotReady struct{ error }
@@ -111,6 +115,21 @@ func (e PerBrokerConfigNotReady) Unwrap() error { return e.error }
 type LoadBalancerIPNotReady struct{ error }
 
 func (e LoadBalancerIPNotReady) Unwrap() error { return e.error }
+
+// BrokerRecoveryBackoff signals that repeated replacement of a failed broker pod is delayed.
+type BrokerRecoveryBackoff struct {
+	Err          error
+	RequeueAfter time.Duration
+}
+
+func (e BrokerRecoveryBackoff) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return "broker pod recovery backed off"
+}
+
+func (e BrokerRecoveryBackoff) Unwrap() error { return e.Err }
 
 // New creates a new error factory error
 func New(t interface{}, err error, msg string, wrapArgs ...interface{}) error {

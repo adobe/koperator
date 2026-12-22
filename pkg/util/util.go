@@ -209,6 +209,23 @@ func GetBrokerFromKafkaClusterSpec(brokerId string, spec v1beta1.KafkaClusterSpe
 	return nil
 }
 
+// GetBrokerFromSpecOrBackup looks up brokerId in spec.Brokers and falls back to brokerStates[brokerId].ConfigurationBackup.
+// It returns (broker, fromSpec, err); if the broker is neither in spec nor backed up, it returns (nil, false, nil).
+func GetBrokerFromSpecOrBackup(brokerId string, spec v1beta1.KafkaClusterSpec, brokerStates map[string]v1beta1.BrokerState) (*v1beta1.Broker, bool, error) {
+	if broker := GetBrokerFromKafkaClusterSpec(brokerId, spec); broker != nil {
+		return broker, true, nil
+	}
+	brokerState, ok := brokerStates[brokerId]
+	if !ok || brokerState.ConfigurationBackup == "" {
+		return nil, false, nil
+	}
+	backupBroker, err := GetBrokerFromBrokerConfigurationBackup(brokerState.ConfigurationBackup)
+	if err != nil {
+		return nil, false, err
+	}
+	return &backupBroker, false, nil
+}
+
 func FilterControllerOnlyNodes(brokerIDs []string, spec v1beta1.KafkaClusterSpec) ([]string, error) {
 	return filterControllerOnlyNodes(brokerIDs, spec, nil)
 }
@@ -222,25 +239,25 @@ func FilterControllerOnlyNodesWithBrokerStates(brokerIDs []string, spec v1beta1.
 func filterControllerOnlyNodes(brokerIDs []string, spec v1beta1.KafkaClusterSpec, brokerStates map[string]v1beta1.BrokerState) ([]string, error) {
 	var filteredIDs []string
 	for _, brokerId := range brokerIDs {
-		broker := GetBrokerFromKafkaClusterSpec(brokerId, spec)
+		broker, fromSpec, err := GetBrokerFromSpecOrBackup(brokerId, spec, brokerStates)
+		if err != nil {
+			return nil, err
+		}
 		if broker == nil {
-			brokerState, ok := brokerStates[brokerId]
-			if !ok || brokerState.ConfigurationBackup == "" {
-				if brokerStates != nil {
-					filteredIDs = append(filteredIDs, brokerId)
-				}
-				continue
+			if brokerStates != nil {
+				filteredIDs = append(filteredIDs, brokerId)
 			}
-
-			backupBroker, err := GetBrokerFromBrokerConfigurationBackup(brokerState.ConfigurationBackup)
-			if err != nil {
-				return nil, err
-			}
-			broker = &backupBroker
+			continue
 		}
 
 		bConfig, err := broker.GetBrokerConfig(spec)
 		if err != nil {
+			if !fromSpec {
+				// Controller-only nodes never get a downscale state, so a removed broker whose
+				// brokerConfigGroup was removed at the same time stays in the downscale list.
+				filteredIDs = append(filteredIDs, brokerId)
+				continue
+			}
 			return nil, err
 		}
 

@@ -34,6 +34,7 @@ import (
 	"github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 	"github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
 	"github.com/banzaicloud/koperator/pkg/scale"
+	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 func TestBrokersJBODSelector(t *testing.T) {
@@ -464,6 +465,7 @@ func TestReconcileDiskRemovalMatchesExactLogDir(t *testing.T) {
 			require.NoError(t, banzaiv1alpha1.AddToScheme(scheme))
 			cluster := &v1beta1.KafkaCluster{
 				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+				Spec:       v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 1}}},
 				Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{
 					brokerID: {GracefulActionState: v1beta1.GracefulActionState{VolumeStates: map[string]v1beta1.VolumeState{
 						tc.mountPath: {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
@@ -504,4 +506,105 @@ func TestReconcileDiskRemovalMatchesExactLogDir(t *testing.T) {
 			assert.Equal(t, operation.Name, state.CruiseControlOperationReference.Name)
 		})
 	}
+}
+
+func TestGetActiveTasksFromClusterSkipsDiskTasksForBrokersOutsideSpec(t *testing.T) {
+	t.Parallel()
+
+	cluster := &v1beta1.KafkaCluster{
+		Spec: v1beta1.KafkaClusterSpec{
+			Brokers: []v1beta1.Broker{{Id: 0}},
+		},
+		Status: v1beta1.KafkaClusterStatus{
+			BrokersState: map[string]v1beta1.BrokerState{
+				"0": {
+					GracefulActionState: v1beta1.GracefulActionState{
+						CruiseControlState: v1beta1.GracefulUpscaleSucceeded,
+						VolumeStates: map[string]v1beta1.VolumeState{
+							"/kafka-logs-1": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
+							"/kafka-logs-2": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceRequired},
+						},
+					},
+				},
+				"1": {
+					GracefulActionState: v1beta1.GracefulActionState{
+						CruiseControlState: v1beta1.GracefulDownscaleRequired,
+						VolumeStates: map[string]v1beta1.VolumeState{
+							"/kafka-logs-1": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
+							"/kafka-logs-2": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceRequired},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	tasks := getActiveTasksFromCluster(cluster)
+	require.Len(t, tasks.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker), 1)
+	assert.Equal(t, "1", tasks.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker)[0].BrokerID)
+
+	removeDiskTasks := tasks.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks)
+	require.Len(t, removeDiskTasks, 1, "must not create disk removal task for broker outside spec")
+	assert.Equal(t, "0", removeDiskTasks[0].BrokerID)
+
+	rebalanceTasks := tasks.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance)
+	require.Len(t, rebalanceTasks, 1, "must not create disk rebalance task for broker outside spec")
+	assert.Equal(t, "0", rebalanceTasks[0].BrokerID)
+
+	// Re-adding broker 1 to the spec resumes its disk tasks.
+	cluster.Spec.Brokers = append(cluster.Spec.Brokers, v1beta1.Broker{Id: 1})
+	resumed := getActiveTasksFromCluster(cluster)
+	assert.Len(t, resumed.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks), 2)
+	assert.Len(t, resumed.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance), 2)
+}
+
+func TestCreateRemoveBrokerOperationWithRemovedBrokerConfigGroup(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+	require.NoError(t, banzaiv1alpha1.AddToScheme(scheme))
+	require.NoError(t, corev1.AddToScheme(scheme))
+
+	backup, err := util.GzipAndBase64BrokerConfiguration(&v1beta1.Broker{
+		Id:                1,
+		BrokerConfigGroup: "removed-group",
+	})
+	require.NoError(t, err)
+
+	cluster := &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+		Spec: v1beta1.KafkaClusterSpec{
+			KRaftMode: true,
+			Brokers:   []v1beta1.Broker{{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{Roles: []string{"broker"}}}},
+		},
+		Status: v1beta1.KafkaClusterStatus{
+			BrokersState: map[string]v1beta1.BrokerState{
+				"0": {GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulUpscaleSucceeded}},
+				"1": {
+					ConfigurationBackup: backup,
+					GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleRequired},
+				},
+			},
+		},
+	}
+
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
+		WithStatusSubresource(cluster, &banzaiv1alpha1.CruiseControlOperation{}).Build()
+	scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+	r := &CruiseControlTaskReconciler{
+		Client:       kube,
+		DirectClient: kube,
+		Scheme:       scheme,
+		ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+	}
+
+	_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+	require.NoError(t, err)
+
+	operations := &banzaiv1alpha1.CruiseControlOperationList{}
+	require.NoError(t, kube.List(ctx, operations, client.InNamespace(cluster.Namespace)))
+	require.Len(t, operations.Items, 1)
+	require.NotNil(t, operations.Items[0].Status.CurrentTask)
+	require.Equal(t, banzaiv1alpha1.OperationRemoveBroker, operations.Items[0].Status.CurrentTask.Operation)
+	require.Equal(t, "1", operations.Items[0].Status.CurrentTask.Parameters[scale.ParamBrokerID])
 }

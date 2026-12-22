@@ -16,8 +16,10 @@
 package kafka
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -110,6 +112,34 @@ ssl.client.auth=modified_value_4
 		if ShouldRefreshOnlyPerBrokerConfigs(current, desired, logger) != testCase.Result {
 			t.Errorf("test case %d failed: %s", i, testCase.Description)
 		}
+	}
+}
+
+func TestShouldRefreshOnlyPerBrokerConfigsDebugLogKeysOnly(t *testing.T) {
+	t.Parallel()
+	current, err := properties.NewFromString("ssl.keystore.password=old-secret-value\nlog.retention.hours=24\n")
+	if err != nil {
+		t.Fatalf("failed to parse current properties: %v", err)
+	}
+	desired, err := properties.NewFromString("ssl.keystore.password=new-secret-value\nlog.retention.hours=48\n")
+	if err != nil {
+		t.Fatalf("failed to parse desired properties: %v", err)
+	}
+
+	var logged string
+	log := funcr.New(func(prefix, args string) {
+		logged += prefix + " " + args + "\n"
+	}, funcr.Options{Verbosity: 1})
+
+	_ = ShouldRefreshOnlyPerBrokerConfigs(current, desired, log)
+	if !strings.Contains(logged, "log.retention.hours") || !strings.Contains(logged, "ssl.keystore.password") {
+		t.Fatalf("expected changed keys in debug log, got: %s", logged)
+	}
+	if strings.Index(logged, "log.retention.hours") > strings.Index(logged, "ssl.keystore.password") {
+		t.Fatalf("expected sorted keys in debug log, got: %s", logged)
+	}
+	if strings.Contains(logged, "old-secret-value") || strings.Contains(logged, "new-secret-value") {
+		t.Fatalf("debug log must not include config values, got: %s", logged)
 	}
 }
 
@@ -349,4 +379,60 @@ func TestGetBootstrapServers(t *testing.T) {
 			t.Errorf("Mismatch in cluster service bootstrap servers string. Expected: %v, got %v", expected, bootstrapServers)
 		}
 	})
+}
+
+func TestIsManagedByCluster(t *testing.T) {
+	isController := true
+	notController := false
+	cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kc", UID: "cluster-uid"}}
+	clusterNoUID := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kc"}}
+
+	testCases := []struct {
+		name    string
+		obj     metav1.Object
+		cluster metav1.Object
+		want    bool
+	}{
+		{name: "ownerless pod", obj: &corev1.Pod{}, cluster: cluster, want: true},
+		{
+			name: "non-controller ownerRef only",
+			obj: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{
+				{UID: "other-uid", Controller: &notController},
+			}}},
+			cluster: cluster,
+			want:    true,
+		},
+		{
+			name: "matching controller UID",
+			obj: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{
+				{UID: "cluster-uid", Controller: &isController},
+			}}},
+			cluster: cluster,
+			want:    true,
+		},
+		{
+			name: "foreign controller UID",
+			obj: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{
+				{UID: "other-uid", Controller: &isController},
+			}}},
+			cluster: cluster,
+			want:    false,
+		},
+		{
+			name: "controlled object when cluster has no UID",
+			obj: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{
+				{UID: "cluster-uid", Controller: &isController},
+			}}},
+			cluster: clusterNoUID,
+			want:    false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsManagedByCluster(tc.obj, tc.cluster); got != tc.want {
+				t.Errorf("IsManagedByCluster() = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

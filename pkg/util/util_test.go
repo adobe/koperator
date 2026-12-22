@@ -739,6 +739,12 @@ func TestFilterControllerOnlyNodesWithBrokerStates(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	removedMissingGroupBackup, err := GzipAndBase64BrokerConfiguration(&v1beta1.Broker{
+		Id:                104,
+		BrokerConfigGroup: "deleted-group",
+	})
+	require.NoError(t, err)
+
 	testCases := []struct {
 		testName                  string
 		kafkaClusterSpec          v1beta1.KafkaClusterSpec
@@ -783,6 +789,13 @@ func TestFilterControllerOnlyNodesWithBrokerStates(t *testing.T) {
 			allBrokerIDs:              []string{"103"},
 			expectedIDsAfterFiltering: []string{"103"},
 		},
+		{
+			testName:                  "removed broker whose brokerConfigGroup was removed is preserved",
+			kafkaClusterSpec:          v1beta1.KafkaClusterSpec{KRaftMode: true},
+			brokerStates:              map[string]v1beta1.BrokerState{"104": {ConfigurationBackup: removedMissingGroupBackup}},
+			allBrokerIDs:              []string{"104"},
+			expectedIDsAfterFiltering: []string{"104"},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -792,6 +805,14 @@ func TestFilterControllerOnlyNodesWithBrokerStates(t *testing.T) {
 			require.Equal(t, tc.expectedIDsAfterFiltering, filteredIDs)
 		})
 	}
+
+	t.Run("in-spec broker with missing brokerConfigGroup still returns error", func(t *testing.T) {
+		_, err := FilterControllerOnlyNodesWithBrokerStates([]string{"0"}, v1beta1.KafkaClusterSpec{
+			KRaftMode: true,
+			Brokers:   []v1beta1.Broker{{Id: 0, BrokerConfigGroup: "missing-group"}},
+		}, map[string]v1beta1.BrokerState{})
+		require.Error(t, err)
+	})
 }
 
 func TestConstructEListenerLabelName(t *testing.T) {

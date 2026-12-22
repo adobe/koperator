@@ -665,7 +665,7 @@ func TestGenerateCapacityConfig_JBOD(t *testing.T) {
 
 		t.Run(test.testName, func(t *testing.T) {
 			var actual CapacityConfig
-			rawStringActual, _ := GenerateCapacityConfig(&test.kafkaCluster, logr.Discard(), nil)
+			rawStringActual, _ := GenerateCapacityConfig(&test.kafkaCluster, logr.Discard(), nil, nil)
 			err := json.Unmarshal([]byte(rawStringActual), &actual)
 			if err != nil {
 				t.Error(err, "could not unmarshal actual json")
@@ -721,7 +721,7 @@ func TestReturnErrorStorageConfigLessThan1MB(t *testing.T) {
 		},
 	}
 
-	_, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), nil)
+	_, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), nil, nil)
 
 	if err == nil {
 		t.Error("Expected error to be thrown when storage config < 1MB")
@@ -822,7 +822,7 @@ func TestGenerateCapacityConfigKeepsDiskPendingRemoval(t *testing.T) {
 				},
 			}
 
-			rawStringActual, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig)
+			rawStringActual, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig, nil)
 			if err != nil {
 				t.Fatal("unexpected error:", err)
 			}
@@ -951,7 +951,7 @@ func TestGenerateCapacityConfigFallsBackWhenExactCapacityIsUnavailable(t *testin
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			logSink, capturedLog := newCapturingLogger()
-			rawStringActual, err := GenerateCapacityConfig(&kafkaCluster, logSink, test.oldConfig)
+			rawStringActual, err := GenerateCapacityConfig(&kafkaCluster, logSink, test.oldConfig, nil)
 			if err != nil {
 				t.Fatal("expected a degraded capacity config rather than an error, got:", err)
 			}
@@ -1023,7 +1023,7 @@ func TestGenerateCapacityConfigFallsBackToMinimumWithoutDesiredDisks(t *testing.
 		},
 	}
 
-	rawStringActual, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), nil)
+	rawStringActual, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), nil, nil)
 	if err != nil {
 		t.Fatal("expected a degraded capacity config rather than an error, got:", err)
 	}
@@ -1122,7 +1122,7 @@ func TestGenerateCapacityConfigParsesOldBrokerEntriesIndependently(t *testing.T)
 		},
 	}
 
-	actualJSON, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig)
+	actualJSON, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig, nil)
 	if err != nil {
 		t.Fatal("unexpected error:", err)
 	}
@@ -1270,7 +1270,7 @@ func TestGenerateCapacityConfigIsIdempotentAcrossReconciles(t *testing.T) {
 		},
 	}
 
-	firstPass, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), seedConfig)
+	firstPass, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), seedConfig, nil)
 	if err != nil {
 		t.Fatal("unexpected error on first pass:", err)
 	}
@@ -1280,7 +1280,7 @@ func TestGenerateCapacityConfigIsIdempotentAcrossReconciles(t *testing.T) {
 	}
 
 	oldConfig := &v1.ConfigMap{Data: map[string]string{"capacity.json": firstPass}}
-	secondPass, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig)
+	secondPass, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig, nil)
 	if err != nil {
 		t.Fatal("unexpected error on second pass:", err)
 	}
@@ -1291,7 +1291,7 @@ func TestGenerateCapacityConfigIsIdempotentAcrossReconciles(t *testing.T) {
 
 	// A third pass, reusing the second pass's output, must also be stable (guards against slow drift).
 	oldConfig2 := &v1.ConfigMap{Data: map[string]string{"capacity.json": secondPass}}
-	thirdPass, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig2)
+	thirdPass, err := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), oldConfig2, nil)
 	if err != nil {
 		t.Fatal("unexpected error on third pass:", err)
 	}
@@ -1686,7 +1686,7 @@ func TestGenerateCapacityConfigWithUserProvidedInput(t *testing.T) {
 				},
 			}
 			var actual JBODInvariantCapacityConfig
-			rawStringActual, _ := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), nil)
+			rawStringActual, _ := GenerateCapacityConfig(&kafkaCluster, logr.Discard(), nil, nil)
 			err := json.Unmarshal([]byte(rawStringActual), &actual)
 			if err != nil {
 				t.Error(err, "could not unmarshal actual json")
@@ -1702,5 +1702,35 @@ func TestGenerateCapacityConfigWithUserProvidedInput(t *testing.T) {
 				t.Error("Expected:", expected, ", got:", actual)
 			}
 		})
+	}
+}
+
+func TestConfigMapInvalidConfigDoesNotLogConfigValue(t *testing.T) {
+	const secretValue = "super-secret-cc-password"
+	cluster := &v1beta1.KafkaCluster{
+		Spec: v1beta1.KafkaClusterSpec{
+			ListenersConfig: v1beta1.ListenersConfig{
+				InternalListeners: []v1beta1.InternalListenerConfig{
+					{ContainerPort: 9092, UsedForInnerBrokerCommunication: true},
+				},
+			},
+			CruiseControlConfig: v1beta1.CruiseControlConfig{
+				Config: "ssl.keystore.password=" + secretValue + "\n=malformed",
+			},
+		},
+	}
+
+	logger, captured := newCapturingLogger()
+	_ = New(nil, cluster, nil).configMap("", "", logger)
+
+	logged := captured.String()
+	if !strings.Contains(logged, "parsing Cruise Control configuration failed") {
+		t.Fatalf("expected parse error log, got: %s", logged)
+	}
+	if strings.Contains(logged, secretValue) {
+		t.Fatalf("log line must not include Cruise Control config value, got: %s", logged)
+	}
+	if strings.Contains(logged, `"config"`) {
+		t.Fatalf("log line must not include config key, got: %s", logged)
 	}
 }

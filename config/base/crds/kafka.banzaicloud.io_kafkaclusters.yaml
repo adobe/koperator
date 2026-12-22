@@ -23655,7 +23655,13 @@ spec:
                       racks spreads out the replicas, we know that restarting multiple brokers in the same rack will not cause more than
                       1/Nth of the replicas of a topic-partition to be unavailable at the same time, where N is the number of racks used.
                       This is a safe way to speed up the rolling upgrade. Note that for the rack distribution explained above, Cruise Control
-                      requires `com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal` to be configured. Default value is 1.
+                      requires `com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal` to be configured. Pods that failed,
+                      or whose Kafka or init container failed and does not restart, Pods with a stopped helper container (when the broker Services
+                      exclude Pods that are not Ready) and eligible Pending Pods (never started and tainted or with an outdated spec) are replaced
+                      without waiting for this limit. While such a Pod is terminating, Pending or has a waiting container, it still takes a slot, so a rolling
+                      restart can wait for it. A KRaft controller with a stopped helper waits for the other controllers, unless its own Kafka
+                      container is not Ready. Repeated replacements wait for a backoff of up to 5 minutes. Scheduled Pending Pods first get 1 minute
+                      to start, unless a container reports an error such as ImagePullBackOff. Default value is 1.
                     minimum: 1
                     type: integer
                   failureThreshold:

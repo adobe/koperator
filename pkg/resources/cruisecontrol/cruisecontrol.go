@@ -18,14 +18,18 @@ package cruisecontrol
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
@@ -96,14 +100,8 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 	}
 
 	if r.KafkaCluster.Spec.CruiseControlConfig.CruiseControlEndpoint == "" {
-		genErr := generateCCTopic(r.KafkaCluster, r.Client, r.KafkaClientProvider, log.WithName("generateCCTopic"))
-		if genErr != nil {
-			updateErr := k8sutil.UpdateCRStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicNotReady, log)
-			return errors.Combine(genErr, updateErr)
-		}
-		statusErr := k8sutil.UpdateCRStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicReady, log)
-		if statusErr != nil {
-			return errors.WrapIf(statusErr, "could not update CC topic status")
+		if err := r.ensureCCTopic(log); err != nil {
+			return err
 		}
 
 		if r.KafkaCluster.Status.CruiseControlTopicStatus == v1beta1.CruiseControlTopicReady {
@@ -117,7 +115,7 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 			if err != nil {
 				return err
 			}
-			capacityConfig, err := GenerateCapacityConfig(r.KafkaCluster, log, config)
+			capacityConfig, err := r.generateCapacityConfig(context.Background(), log, config)
 			if err != nil {
 				return errors.WrapIf(err, "failed to generate capacity config")
 			}
@@ -146,6 +144,96 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 	return nil
 }
 
+func (r *Reconciler) ensureCCTopic(log logr.Logger) error {
+	genErr := generateCCTopic(r.KafkaCluster, r.Client, r.KafkaClientProvider, log.WithName("generateCCTopic"))
+	if genErr != nil {
+		updateErr := k8sutil.UpdateCRStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicNotReady, log)
+		return errors.Combine(genErr, updateErr)
+	}
+	if statusErr := k8sutil.UpdateCRStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicReady, log); statusErr != nil {
+		return errors.WrapIf(statusErr, "could not update CC topic status")
+	}
+	return nil
+}
+
+// EnsureMissingResources recreates missing Cruise Control Service, ConfigMap,
+// or Deployment resources without modifying any existing ones.
+func (r *Reconciler) EnsureMissingResources(ctx context.Context, log logr.Logger) error {
+	log = log.WithValues("component", fmt.Sprintf(componentNameTemplate, r.KafkaCluster.Name))
+
+	if r.KafkaCluster.Spec.CruiseControlConfig.CruiseControlEndpoint != "" {
+		return nil
+	}
+	if r.KafkaCluster.Status.CruiseControlTopicStatus != v1beta1.CruiseControlTopicReady {
+		if err := r.ensureCCTopic(log); err != nil {
+			return errorfactory.New(errorfactory.CruiseControlNotReady{}, err, "cruise control topic is not ready")
+		}
+	}
+
+	svcKey := types.NamespacedName{
+		Name:      fmt.Sprintf(serviceNameTemplate, r.KafkaCluster.Name),
+		Namespace: r.KafkaCluster.Namespace,
+	}
+	if err := k8sutil.EnsureMissingObject(ctx, r.Client, svcKey, &corev1.Service{}, r.service, log); err != nil {
+		return err
+	}
+
+	cmData, err := r.ensureMissingConfigMapData(ctx, log)
+	if err != nil {
+		return err
+	}
+
+	depKey := types.NamespacedName{
+		Name:      fmt.Sprintf(deploymentNameTemplate, r.KafkaCluster.Name),
+		Namespace: r.KafkaCluster.Namespace,
+	}
+	return k8sutil.EnsureMissingObject(ctx, r.Client, depKey, &appsv1.Deployment{}, func() runtime.Object {
+		podAnnotations := GeneratePodAnnotations(
+			r.KafkaCluster.Spec.CruiseControlConfig.GetCruiseControlAnnotations(),
+			cmData,
+		)
+		return r.deployment(podAnnotations)
+	}, log)
+}
+
+func (r *Reconciler) ensureMissingConfigMapData(ctx context.Context, log logr.Logger) (map[string]string, error) {
+	cmKey := types.NamespacedName{
+		Name:      fmt.Sprintf(configAndVolumeNameTemplate, r.KafkaCluster.Name),
+		Namespace: r.KafkaCluster.Namespace,
+	}
+	existingCM := &corev1.ConfigMap{}
+	err := r.Get(ctx, cmKey, existingCM)
+	if err == nil {
+		return existingCM.Data, nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return nil, errorfactory.New(errorfactory.APIFailure{}, err, "getting cruise control configmap failed", "name", cmKey.Name)
+	}
+
+	var clientPass string
+	if r.KafkaCluster.Spec.IsClientSSLSecretPresent() {
+		if clientPass, err = r.getClientPassword(); err != nil {
+			return nil, err
+		}
+	}
+	capacityConfig, err := r.generateCapacityConfig(ctx, log, nil)
+	if err != nil {
+		return nil, errors.WrapIf(err, "failed to generate capacity config")
+	}
+	desiredCM := r.configMap(clientPass, capacityConfig, log).(*corev1.ConfigMap)
+	alreadyExists, err := k8sutil.CreateIfMissing(ctx, r.Client, desiredCM, log)
+	if err != nil {
+		return nil, err
+	}
+	if !alreadyExists {
+		return desiredCM.Data, nil
+	}
+	if err := r.Get(ctx, cmKey, existingCM); err != nil {
+		return nil, errorfactory.New(errorfactory.APIFailure{}, err, "getting cruise control configmap failed", "name", cmKey.Name)
+	}
+	return existingCM.Data, nil
+}
+
 func (r *Reconciler) getPreviousCapacityConfig(ctx context.Context) (*corev1.ConfigMap, error) {
 	brokerState := r.KafkaCluster.Status.BrokersState
 	if !isBrokerDeletionInProgress(brokerState) && !isDiskRemovalOrRebalanceInProgress(brokerState) {
@@ -169,6 +257,44 @@ func (r *Reconciler) getPreviousCapacityConfig(ctx context.Context) (*corev1.Con
 		)
 	}
 	return config, nil
+}
+
+func (r *Reconciler) generateCapacityConfig(ctx context.Context, log logr.Logger, previousConfig *corev1.ConfigMap) (string, error) {
+	removedBrokerStorage, err := r.storageConfigsFromBrokerPVCs(ctx)
+	if err != nil {
+		return "", err
+	}
+	return GenerateCapacityConfig(r.KafkaCluster, log, previousConfig, removedBrokerStorage)
+}
+
+func (r *Reconciler) storageConfigsFromBrokerPVCs(ctx context.Context) (map[string][]v1beta1.StorageConfig, error) {
+	pvcList := &corev1.PersistentVolumeClaimList{}
+	if err := r.List(ctx, pvcList,
+		client.InNamespace(r.KafkaCluster.Namespace),
+		client.MatchingLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name)),
+	); err != nil {
+		return nil, errors.WrapIf(err, "failed to list broker PVCs for Cruise Control capacity config")
+	}
+
+	clusterPVCs := kafkautils.FilterClusterDataPVCs(pvcList.Items, r.KafkaCluster)
+	sort.Slice(clusterPVCs, func(i, j int) bool {
+		return clusterPVCs[i].Name < clusterPVCs[j].Name
+	})
+
+	result := make(map[string][]v1beta1.StorageConfig)
+	for i := range clusterPVCs {
+		pvc := &clusterPVCs[i]
+		brokerID := pvc.Labels[v1beta1.BrokerIdLabelKey]
+		if brokerID == "" {
+			continue
+		}
+		pvcSpec := pvc.Spec
+		result[brokerID] = append(result[brokerID], v1beta1.StorageConfig{
+			MountPath: pvc.Annotations[kafkautils.MountPathAnnotationKey],
+			PvcSpec:   &pvcSpec,
+		})
+	}
+	return result, nil
 }
 
 func (r *Reconciler) getClientPassword() (string, error) {
