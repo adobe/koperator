@@ -17,7 +17,7 @@ To run one scenario, set `E2E_SCENARIO`. For example, run `make test-e2e E2E_SCE
 
 | Scenario | What it checks |
 | --- | --- |
-| `plaintext` | Internal Kafka messaging, metrics, and labels-only broker pod updates |
+| `plaintext` | Internal Kafka messaging, metrics, broker crash recovery, and labels-only broker pod updates |
 | `tls` | Internal Kafka messaging with TLS and metrics |
 | `disk-removal` | Multi-disk removal and disk removal during a configuration change |
 | `batched-broker-removal` | One completed operation for two brokers, recovery of the remaining brokers, and deletion of the removed brokers' volume claims |
