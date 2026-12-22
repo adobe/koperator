@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sync"
 	"time"
 
 	"emperror.dev/errors"
@@ -63,9 +64,20 @@ var clusterUsersFinalizer = "users.kafkaclusters.kafka.banzaicloud.io"
 // KafkaClusterReconciler reconciles a KafkaCluster object
 type KafkaClusterReconciler struct {
 	client.Client
-	DirectClient        client.Reader
-	Namespaces          []string
-	KafkaClientProvider kafkaclient.Provider
+	DirectClient            client.Reader
+	Namespaces              []string
+	KafkaClientProvider     kafkaclient.Provider
+	podRecoveryBackoffOnce  sync.Once
+	podRecoveryBackoffState *kafka.PodRecoveryBackoff
+}
+
+func (r *KafkaClusterReconciler) podRecoveryBackoff() *kafka.PodRecoveryBackoff {
+	r.podRecoveryBackoffOnce.Do(func() {
+		if r.podRecoveryBackoffState == nil {
+			r.podRecoveryBackoffState = kafka.NewPodRecoveryBackoff()
+		}
+	})
+	return r.podRecoveryBackoffState
 }
 
 // Reconcile reads that state of the cluster for a KafkaCluster object and makes changes based on the state read
@@ -99,6 +111,7 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 	err := r.Get(ctx, request.NamespacedName, instance)
 	if err != nil {
 		if apiErrors.IsNotFound(err) {
+			r.podRecoveryBackoff().DeleteCluster(request.Namespace, request.Name)
 			// Object not found, return.  Created objects are automatically garbage collected.
 			// For additional cleanup logic use finalizers.
 			return reconciled()
@@ -122,20 +135,47 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		}
 	}
 
+	ccReconciler := cruisecontrol.New(r.Client, instance, r.KafkaClientProvider)
 	reconcilers := []resources.ComponentReconciler{
 		envoy.New(r.Client, instance),
 		nodeportexternalaccess.New(r.Client, instance),
 		contouringress.New(r.Client, instance),
 		kafkamonitoring.New(r.Client, instance),
 		cruisecontrolmonitoring.New(r.Client, instance),
-		kafka.New(r.Client, r.DirectClient, instance, r.KafkaClientProvider),
-		cruisecontrol.New(r.Client, instance, r.KafkaClientProvider),
+		kafka.New(r.Client, r.DirectClient, instance, r.KafkaClientProvider).WithPodRecoveryBackoff(r.podRecoveryBackoff()),
+		ccReconciler,
 	}
 
+	var recoveryBackoffRequeue time.Duration
 	for _, rec := range reconcilers {
 		err = rec.Reconcile(log)
 		if err != nil {
+			var backoffErr errorfactory.BrokerRecoveryBackoff
 			switch {
+			case errors.As(err, &errorfactory.CruiseControlTaskRunning{}):
+				requeueAfter := 20 * time.Second
+				if errors.As(err, &backoffErr) && backoffErr.RequeueAfter > 0 && backoffErr.RequeueAfter < requeueAfter {
+					requeueAfter = backoffErr.RequeueAfter
+				}
+				if ccErr := ccReconciler.EnsureMissingResources(ctx, log); ccErr != nil {
+					if errors.As(ccErr, &errorfactory.CruiseControlNotReady{}) {
+						log.Info("Cruise Control topic is not ready during disk removal, requeuing", "error", ccErr.Error())
+						return ctrl.Result{RequeueAfter: requeueAfter}, nil
+					}
+					if errors.As(ccErr, &errorfactory.ResourceNotReady{}) {
+						log.Info("A new Cruise Control resource dependency was not found or may not be ready", "error", ccErr.Error())
+						return ctrl.Result{RequeueAfter: min(7*time.Second, requeueAfter)}, nil
+					}
+					return requeueWithError(log, ccErr.Error(), ccErr)
+				}
+				log.Info("Cruise Control task running, requeuing", "error", err.Error())
+				return ctrl.Result{RequeueAfter: requeueAfter}, nil
+			case errors.As(err, &backoffErr):
+				log.Info("broker pod replacement is delayed", "requeueAfter", backoffErr.RequeueAfter)
+				if recoveryBackoffRequeue == 0 || backoffErr.RequeueAfter < recoveryBackoffRequeue {
+					recoveryBackoffRequeue = backoffErr.RequeueAfter
+				}
+				continue
 			case allBrokerStartupErrors(err):
 				log.Info("Brokers may still be starting up", "error", err.Error())
 				return ctrl.Result{
@@ -152,13 +192,11 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 					RequeueAfter: time.Duration(15) * time.Second,
 				}, nil
 			case errors.As(err, &errorfactory.CruiseControlNotReady{}):
+				if ccErr := ccReconciler.EnsureMissingResources(ctx, log); ccErr != nil {
+					log.Error(ccErr, "ensuring missing Cruise Control resources while Cruise Control is not ready failed")
+				}
 				return ctrl.Result{
 					RequeueAfter: time.Duration(15) * time.Second,
-				}, nil
-			case errors.As(err, &errorfactory.CruiseControlTaskRunning{}):
-				log.Info("Cruise Control task running, requeuing", "error", err.Error())
-				return ctrl.Result{
-					RequeueAfter: time.Duration(20) * time.Second,
 				}, nil
 			case errors.As(err, &errorfactory.CruiseControlTaskTimeout{}):
 				return ctrl.Result{
@@ -180,6 +218,12 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 				return requeueWithError(log, err.Error(), err)
 			}
 		}
+	}
+
+	if recoveryBackoffRequeue > 0 {
+		return ctrl.Result{
+			RequeueAfter: recoveryBackoffRequeue,
+		}, nil
 	}
 
 	// Update rolling upgrade last successful state
@@ -418,12 +462,10 @@ func kafkaClusterUpdateRelevant(log logr.Logger, e event.UpdateEvent) bool {
 			return true
 		}
 	case *corev1.PersistentVolumeClaim:
-		// Compare PVC status directly: 3-way merge against last-applied ignores status field removals.
 		if oldPVC, ok := e.ObjectOld.(*corev1.PersistentVolumeClaim); !ok || !reflect.DeepEqual(oldPVC.Status, newObj.Status) {
 			return true
 		}
 	case *corev1.ConfigMap:
-		// No status field; fall through to spec/metadata patch comparison.
 	case *v1beta1.KafkaCluster:
 		oldObj := e.ObjectOld.(*v1beta1.KafkaCluster)
 		return !reflect.DeepEqual(oldObj.Spec, newObj.Spec) ||
@@ -433,7 +475,6 @@ func kafkaClusterUpdateRelevant(log logr.Logger, e event.UpdateEvent) bool {
 	default:
 		return true
 	}
-
 	patchResult, err := patch.DefaultPatchMaker.Calculate(e.ObjectOld, e.ObjectNew, patch.IgnoreStatusFields(), patch.IgnoreMetadataFields("managedFields", "resourceVersion"))
 	if err != nil {
 		log.Error(err, "could not match objects", "kind", e.ObjectOld.GetObjectKind())

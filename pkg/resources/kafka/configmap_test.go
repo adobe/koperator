@@ -16,15 +16,22 @@
 package kafka
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
 
@@ -854,8 +861,9 @@ zookeeper.connect=example.zk:2181/`,
 				superUsers = []string{"CN=kafka-headless.kafka.svc.cluster.local"}
 			}
 
-			generatedConfig := r.generateBrokerConfig(r.KafkaCluster.Spec.Brokers[0], r.KafkaCluster.Spec.Brokers[0].BrokerConfig, nil, nil, map[string]v1beta1.ListenerStatusList{},
+			generatedConfig, err := r.generateBrokerConfig(r.KafkaCluster.Spec.Brokers[0], r.KafkaCluster.Spec.Brokers[0].BrokerConfig, nil, nil, map[string]v1beta1.ListenerStatusList{},
 				map[string]v1beta1.ListenerStatusList{}, controllerListenerStatus, serverPasses, clientPass, superUsers, logr.Discard())
+			require.NoError(t, err)
 
 			generated, err := properties.NewFromString(generatedConfig)
 			if err != nil {
@@ -1558,8 +1566,9 @@ process.roles=controller
 					t.Error(err)
 				}
 
-				generatedConfig := r.generateBrokerConfig(b, b.BrokerConfig, quorumVoters, quorumBootstrapServers, map[string]v1beta1.ListenerStatusList{},
+				generatedConfig, err := r.generateBrokerConfig(b, b.BrokerConfig, quorumVoters, quorumBootstrapServers, map[string]v1beta1.ListenerStatusList{},
 					test.internalListenerStatuses, test.controllerListenerStatus, nil, "", nil, logr.Discard())
+				require.NoError(t, err)
 
 				require.Equal(t, test.expectedBrokerConfigs[i], generatedConfig)
 			}
@@ -1621,7 +1630,8 @@ func TestGenerateBrokerConfigKRaftMigrationFlags(t *testing.T) {
 						},
 					}
 
-					generated := r.generateBrokerConfig(broker, broker.BrokerConfig, nil, nil, nil, nil, nil, nil, "", nil, logr.Discard())
+					generated, err := r.generateBrokerConfig(broker, broker.BrokerConfig, nil, nil, nil, nil, nil, nil, "", nil, logr.Discard())
+					require.NoError(t, err)
 					config, err := properties.NewFromString(generated)
 					require.NoError(t, err)
 
@@ -1960,8 +1970,9 @@ process.roles=controller
 				if err != nil {
 					t.Error(err)
 				}
-				generatedConfig := r.generateBrokerConfig(b, b.BrokerConfig, quorumVoters, quorumBootstrapServers, map[string]v1beta1.ListenerStatusList{},
+				generatedConfig, err := r.generateBrokerConfig(b, b.BrokerConfig, quorumVoters, quorumBootstrapServers, map[string]v1beta1.ListenerStatusList{},
 					test.internalListenerStatuses, test.controllerListenerStatus, nil, "", nil, logr.Discard())
+				require.NoError(t, err)
 
 				require.Equal(t, test.expectedBrokerConfigs[i], generatedConfig)
 			}
@@ -2019,4 +2030,346 @@ func TestIsControllerListenerEntry(t *testing.T) {
 			require.Equal(t, test.expected, isControllerListenerEntry(test.listenerEntry, test.controllerListenerName))
 		})
 	}
+}
+
+func buildLogDirsTestCluster(desiredPaths []string, volumeStates map[string]v1beta1.VolumeState) *v1beta1.KafkaCluster {
+	storageConfigs := make([]v1beta1.StorageConfig, 0, len(desiredPaths))
+	for _, p := range desiredPaths {
+		storageConfigs = append(storageConfigs, v1beta1.StorageConfig{MountPath: p})
+	}
+	return &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka", UID: "cluster-uid"},
+		Spec: v1beta1.KafkaClusterSpec{
+			ZKAddresses: []string{"example.zk:2181"},
+			ListenersConfig: v1beta1.ListenersConfig{
+				InternalListeners: []v1beta1.InternalListenerConfig{{
+					CommonListenerSpec: v1beta1.CommonListenerSpec{
+						Type:                            v1beta1.SecurityProtocolPlaintext,
+						Name:                            "internal",
+						ContainerPort:                   9092,
+						UsedForInnerBrokerCommunication: true,
+					},
+				}},
+			},
+			Brokers: []v1beta1.Broker{{
+				Id: 0,
+				BrokerConfig: &v1beta1.BrokerConfig{
+					StorageConfigs: storageConfigs,
+				},
+			}},
+		},
+		Status: v1beta1.KafkaClusterStatus{
+			BrokersState: map[string]v1beta1.BrokerState{
+				"0": {
+					GracefulActionState: v1beta1.GracefulActionState{
+						VolumeStates: volumeStates,
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *testing.T) {
+	t.Parallel()
+
+	makePVC := func(cluster *v1beta1.KafkaCluster, name, mountPath string) *v1.PersistentVolumeClaim {
+		return makeBoundTestPVC(t, cluster, name, "0", mountPath)
+	}
+	buildCluster := buildLogDirsTestCluster
+
+	t.Run("draining disk first with numeric PVC storage index ordering (10 after 2)", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-1", "/kafka-logs-2", "/kafka-logs-10"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-0":  {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+				"/kafka-logs-1":  {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-2":  {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-10": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+			},
+		)
+		// Deliberately create PVCs in non-sorted order with random suffixes; index 10 must come after 2.
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			cluster,
+			makePVC(cluster, "kafka-0-storage-10-aaa", "/kafka-logs-10"),
+			makePVC(cluster, "kafka-0-storage-2-zzz", "/kafka-logs-2"),
+			makePVC(cluster, "kafka-0-storage-0-mmm", "/kafka-logs-0"),
+			makePVC(cluster, "kafka-0-storage-1-bbb", "/kafka-logs-1"),
+		).Build()
+
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		got, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.NoError(t, err)
+		props, err := properties.NewFromString(got)
+		require.NoError(t, err)
+		logDirs, found := props.Get("log.dirs")
+		require.True(t, found)
+		require.Equal(t, "/kafka-logs-0/kafka,/kafka-logs-1/kafka,/kafka-logs-2/kafka,/kafka-logs-10/kafka", logDirs.Value())
+	})
+
+	t.Run("draining disk last with numeric PVC storage index ordering", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-0", "/kafka-logs-2"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-0":  {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-2":  {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-10": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
+			},
+		)
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			cluster,
+			makePVC(cluster, "kafka-0-storage-10-aaa", "/kafka-logs-10"),
+			makePVC(cluster, "kafka-0-storage-2-zzz", "/kafka-logs-2"),
+			makePVC(cluster, "kafka-0-storage-0-bbb", "/kafka-logs-0"),
+		).Build()
+
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		got, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.NoError(t, err)
+		props, err := properties.NewFromString(got)
+		require.NoError(t, err)
+		logDirs, found := props.Get("log.dirs")
+		require.True(t, found)
+		require.Equal(t, "/kafka-logs-0/kafka,/kafka-logs-2/kafka,/kafka-logs-10/kafka", logDirs.Value())
+	})
+
+	t.Run("no draining disk keeps desired storage order unchanged without listing PVCs", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-b", "/kafka-logs-a"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-b": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-a": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+			},
+		)
+		listCalled := false
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			cluster,
+			makePVC(cluster, "kafka-0-storage-0-aaa", "/kafka-logs-a"),
+			makePVC(cluster, "kafka-0-storage-1-bbb", "/kafka-logs-b"),
+		).WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				listCalled = true
+				return cl.List(ctx, list, opts...)
+			},
+		}).Build()
+
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		got, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.NoError(t, err)
+		require.False(t, listCalled, "must not list PVCs when no removed disk is retained")
+		props, err := properties.NewFromString(got)
+		require.NoError(t, err)
+		logDirs, found := props.Get("log.dirs")
+		require.True(t, found)
+		require.Equal(t, "/kafka-logs-b/kafka,/kafka-logs-a/kafka", logDirs.Value())
+	})
+
+	t.Run("non-NotFound ConfigMap Get error is returned instead of dropping draining disk", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-0"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-0": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-1": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+			},
+		)
+		apiErr := errors.New("simulated apiserver timeout")
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*v1.ConfigMap); ok {
+						return apiErr
+					}
+					return cl.Get(ctx, key, obj, opts...)
+				},
+			}).Build()
+
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		_, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.ErrorIs(t, err, apiErr)
+	})
+
+	t.Run("reused storage index keeps older PVC first in log.dirs", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-old", "/kafka-logs-new"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-old":   {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-new":   {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-drain": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+			},
+		)
+		t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		oldPVC := makePVC(cluster, "kafka-0-storage-1-zzz", "/kafka-logs-old")
+		oldPVC.CreationTimestamp = metav1.NewTime(t0)
+		newPVC := makePVC(cluster, "kafka-0-storage-1-aaa", "/kafka-logs-new")
+		newPVC.CreationTimestamp = metav1.NewTime(t0.Add(24 * time.Hour))
+		drainPVC := makePVC(cluster, "kafka-0-storage-2-bbb", "/kafka-logs-drain")
+		drainPVC.CreationTimestamp = metav1.NewTime(t0.Add(48 * time.Hour))
+
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, drainPVC, newPVC, oldPVC).Build()
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		got, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.NoError(t, err)
+		props, err := properties.NewFromString(got)
+		require.NoError(t, err)
+		logDirs, found := props.Get("log.dirs")
+		require.True(t, found)
+		require.Equal(t, "/kafka-logs-old/kafka,/kafka-logs-new/kafka,/kafka-logs-drain/kafka", logDirs.Value())
+	})
+
+	t.Run("older higher-index PVC precedes newer lower-index PVC and unparseable PVC sorts last on same timestamp", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-a", "/kafka-logs-b", "/kafka-logs-c"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-a":     {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-b":     {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-c":     {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-drain": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+			},
+		)
+		t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		olderHighIdx := makePVC(cluster, "kafka-0-storage-2-old", "/kafka-logs-a")
+		olderHighIdx.CreationTimestamp = metav1.NewTime(t0)
+		newerLowIdx := makePVC(cluster, "kafka-0-storage-0-new", "/kafka-logs-b")
+		newerLowIdx.CreationTimestamp = metav1.NewTime(t0.Add(time.Hour))
+		sameTsCustom := makePVC(cluster, "custom-pvc-0", "/kafka-logs-c")
+		sameTsCustom.CreationTimestamp = metav1.NewTime(t0.Add(time.Hour))
+		drainPVC := makePVC(cluster, "kafka-0-storage-1-drain", "/kafka-logs-drain")
+		drainPVC.CreationTimestamp = metav1.NewTime(t0.Add(time.Hour))
+
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			cluster, sameTsCustom, drainPVC, newerLowIdx, olderHighIdx,
+		).Build()
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		got, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.NoError(t, err)
+		props, err := properties.NewFromString(got)
+		require.NoError(t, err)
+		logDirs, found := props.Get("log.dirs")
+		require.True(t, found)
+		require.Equal(t, "/kafka-logs-a/kafka,/kafka-logs-b/kafka,/kafka-logs-drain/kafka,/kafka-logs-c/kafka", logDirs.Value())
+	})
+
+	t.Run("PVC list error while rebuilding log.dirs is returned", func(t *testing.T) {
+		t.Parallel()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		cluster := buildCluster(
+			[]string{"/kafka-logs-0"},
+			map[string]v1beta1.VolumeState{
+				"/kafka-logs-0": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+				"/kafka-logs-1": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+			},
+		)
+		listErr := errors.New("simulated pvc list failure")
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*v1.PersistentVolumeClaimList); ok {
+						return listErr
+					}
+					return cl.List(ctx, list, opts...)
+				},
+			}).Build()
+
+		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+		_, err := r.generateBrokerConfig(
+			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+		)
+		require.ErrorIs(t, err, listErr)
+	})
+}
+
+func TestGenerateBrokerConfigRepairsStaleLogDirsMissingRetainedRemovedVolume(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1.AddToScheme(scheme))
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+
+	cluster := buildLogDirsTestCluster(
+		[]string{"/a", "/c"},
+		map[string]v1beta1.VolumeState{
+			"/a": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+			"/b": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+			"/c": {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceSucceeded},
+		},
+	)
+	existingCM := &v1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kafka-config-0",
+			Namespace: cluster.Namespace,
+		},
+		Data: map[string]string{
+			"broker-config": "log.dirs=/a/kafka,/c/kafka\n",
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		cluster,
+		existingCM,
+		makeBoundTestPVC(t, cluster, "kafka-0-storage-0-a", "0", "/a"),
+		makeBoundTestPVC(t, cluster, "kafka-0-storage-1-b", "0", "/b"),
+		makeBoundTestPVC(t, cluster, "kafka-0-storage-2-c", "0", "/c"),
+	).Build()
+
+	r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+	got, err := r.generateBrokerConfig(
+		cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
+		nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
+	)
+	require.NoError(t, err)
+	props, err := properties.NewFromString(got)
+	require.NoError(t, err)
+	logDirs, found := props.Get("log.dirs")
+	require.True(t, found)
+	require.Equal(t, "/a/kafka,/c/kafka,/b/kafka", logDirs.Value())
 }

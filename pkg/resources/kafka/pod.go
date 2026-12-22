@@ -38,14 +38,18 @@ import (
 	pkicommon "github.com/banzaicloud/koperator/pkg/util/pki"
 )
 
+const kafkaContainerName = "kafka"
+
 var (
 	//go:embed wait-for-envoy-sidecar.sh
 	envoySidecarScript string
 )
 
-func (r *Reconciler) pod(id int32, brokerConfig *v1beta1.BrokerConfig, pvcs []corev1.PersistentVolumeClaim, standaloneBootstrapControllerID int32, log logr.Logger) runtime.Object {
-	const kafkaContainerName = "kafka"
+func brokerHostName(clusterName string, id int32) string {
+	return fmt.Sprintf("%s-%d", clusterName, id)
+}
 
+func (r *Reconciler) pod(id int32, brokerConfig *v1beta1.BrokerConfig, pvcs []corev1.PersistentVolumeClaim, standaloneBootstrapControllerID int32, headlessServiceEnabled, leavingDynamicQuorum bool, log logr.Logger) runtime.Object {
 	dataVolume, dataVolumeMount := generateDataVolumeAndVolumeMount(pvcs, brokerConfig.StorageConfigs)
 
 	// TODO remove this bash envoy sidecar checker script once sidecar precedence becomes available to Kubernetes(baluchicken)
@@ -155,8 +159,8 @@ fi`},
 			PriorityClassName:             brokerConfig.GetPriorityClassName(),
 		},
 	}
-	if r.KafkaCluster.Spec.HeadlessServiceEnabled {
-		pod.Spec.Hostname = fmt.Sprintf("%s-%d", r.KafkaCluster.Name, id)
+	if headlessServiceEnabled {
+		pod.Spec.Hostname = brokerHostName(r.KafkaCluster.Name, id)
 
 		if brokerConfig.IsControllerNode() {
 			pod.Spec.Subdomain = fmt.Sprintf(kafkautils.HeadlessControllerServiceTemplate, r.KafkaCluster.Name)
@@ -183,7 +187,7 @@ fi`},
 				}
 
 				// see how these env vars are used in wait-for-envoy-sidecars.sh
-				addDynamicKRaftQuorumFormatEnv(r, pod, i, id, brokerConfig, standaloneBootstrapControllerID, log)
+				addDynamicKRaftQuorumFormatEnv(r, pod, i, id, brokerConfig, standaloneBootstrapControllerID, leavingDynamicQuorum, log)
 				break
 			}
 		}
@@ -211,9 +215,10 @@ func addClusterIdEnv(r *Reconciler, pod *corev1.Pod, i int) {
 // addDynamicKRaftQuorumFormatEnv injects the storage-format env vars consumed by
 // wait-for-envoy-sidecar.sh when this broker has opted into a dynamic KRaft controller
 // quorum (see DynamicKRaftControllerQuorum / shouldUseDynamicKRaftQuorum). When the flag is absent
-// or false for this broker, nothing is changed from
-// the static-quorum behavior.
-func addDynamicKRaftQuorumFormatEnv(r *Reconciler, pod *corev1.Pod, i int, id int32, brokerConfig *v1beta1.BrokerConfig, standaloneBootstrapControllerID int32, log logr.Logger) {
+// or false for this broker, nothing is changed from the static-quorum behavior.
+// A leaving broker (absent from spec.Brokers) uses leavingDynamicQuorum derived from its retained
+// ConfigMap and always joins with --no-initial-controllers, never --standalone.
+func addDynamicKRaftQuorumFormatEnv(r *Reconciler, pod *corev1.Pod, i int, id int32, brokerConfig *v1beta1.BrokerConfig, standaloneBootstrapControllerID int32, leavingDynamicQuorum bool, log logr.Logger) {
 	var broker v1beta1.Broker
 	found := false
 	for _, b := range r.KafkaCluster.Spec.Brokers {
@@ -223,12 +228,12 @@ func addDynamicKRaftQuorumFormatEnv(r *Reconciler, pod *corev1.Pod, i int, id in
 			break
 		}
 	}
-	if !found {
-		return
-	}
-
-	brokerReadOnlyConfig := getBrokerReadOnlyConfig(broker, r.KafkaCluster, log)
-	if !shouldUseDynamicKRaftQuorum(brokerReadOnlyConfig) {
+	if found {
+		brokerReadOnlyConfig := getBrokerReadOnlyConfig(broker, r.KafkaCluster, log)
+		if !shouldUseDynamicKRaftQuorum(brokerReadOnlyConfig) {
+			return
+		}
+	} else if !leavingDynamicQuorum {
 		return
 	}
 
@@ -236,8 +241,9 @@ func addDynamicKRaftQuorumFormatEnv(r *Reconciler, pod *corev1.Pod, i int, id in
 	// standaloneBootstrapControllerID is -1 once bootstrapped (see the reconcile loop), so a controller
 	// that later reformats a fresh disk joins with --no-initial-controllers and rejoins as an observer
 	// rather than bootstrapping a divergent single-voter quorum.
+	// A leaving broker (not in spec.Brokers) never bootstraps standalone.
 	formatFlag := "--no-initial-controllers"
-	if brokerConfig.IsControllerNode() && id == standaloneBootstrapControllerID {
+	if found && brokerConfig.IsControllerNode() && id == standaloneBootstrapControllerID {
 		formatFlag = "--standalone"
 	}
 	pod.Spec.Containers[i].Env = append(pod.Spec.Containers[i].Env,
@@ -500,7 +506,7 @@ func generateDataVolumeAndVolumeMount(pvcs []corev1.PersistentVolumeClaim, stora
 		})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{
 			Name:      fmt.Sprintf(kafkaDataVolumeMount+"-"+"%d", i),
-			MountPath: pvc.Annotations[mountPathAnnotationKey],
+			MountPath: pvc.Annotations[kafkautils.MountPathAnnotationKey],
 		})
 	}
 

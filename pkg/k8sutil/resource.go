@@ -17,6 +17,7 @@ package k8sutil
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 
 	"emperror.dev/errors"
@@ -41,6 +42,48 @@ import (
 	"github.com/banzaicloud/koperator/pkg/util/kafka"
 	properties "github.com/banzaicloud/koperator/properties/pkg"
 )
+
+// CreateIfMissing creates desired with its last-applied annotation and treats AlreadyExists as a no-op.
+// It returns alreadyExists=true when the object already existed in the API server.
+func CreateIfMissing(ctx context.Context, client runtimeClient.Client, desired runtime.Object, log logr.Logger) (bool, error) {
+	desiredType := reflect.TypeOf(desired)
+	if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desired); err != nil {
+		return false, errors.WrapIf(err, "could not apply last state to annotation")
+	}
+	obj := desired.(runtimeClient.Object)
+	if err := client.Create(ctx, obj); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			return true, nil
+		}
+		return false, errorfactory.New(
+			errorfactory.APIFailure{},
+			err,
+			"creating resource failed",
+			"kind", desiredType, "name", obj.GetName(),
+		)
+	}
+	log.Info("resource created", "kind", desiredType, "name", obj.GetName())
+	return false, nil
+}
+
+// EnsureMissingObject creates the object returned by build only when key does not already exist.
+// Existing objects are never updated.
+func EnsureMissingObject(ctx context.Context, client runtimeClient.Client, key types.NamespacedName, existing runtimeClient.Object, build func() runtime.Object, log logr.Logger) error {
+	err := client.Get(ctx, key, existing)
+	if err == nil {
+		return nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return errorfactory.New(
+			errorfactory.APIFailure{},
+			err,
+			"getting resource failed",
+			"kind", reflect.TypeOf(existing), "name", key.Name,
+		)
+	}
+	_, err = CreateIfMissing(ctx, client, build(), log)
+	return err
+}
 
 // Reconcile reconciles K8S resources
 func Reconcile(log logr.Logger, client runtimeClient.Client, desired runtime.Object, cr *v1beta1.KafkaCluster) error {
@@ -170,52 +213,114 @@ func CheckIfObjectUpdated(log logr.Logger, desiredType reflect.Type, current, de
 		return true
 	}
 	if !patchResult.IsEmpty() {
-		log.V(1).Info("resource diffs",
-			"patch", string(patchResult.Patch),
-			"current", string(patchResult.Current),
-			"modified", string(patchResult.Modified),
-			"original", string(patchResult.Original))
+		switch desired.(type) {
+		case *corev1.ConfigMap, *corev1.Secret:
+			log.V(1).Info("resource diffs", "kind", desiredType, "name", desired.(metav1.Object).GetName())
+		default:
+			log.V(1).Info("resource diffs",
+				"patch", string(patchResult.Patch),
+				"current", string(patchResult.Current),
+				"modified", string(patchResult.Modified),
+				"original", string(patchResult.Original))
+		}
 		return true
 	}
 	log.V(1).Info("resource is in sync")
 	return false
 }
 
-func IsPodContainsTerminatedContainer(pod *corev1.Pod) bool {
-	for _, initContainerState := range pod.Status.InitContainerStatuses {
-		if initContainerState.State.Terminated != nil &&
-			strings.Contains(initContainerState.State.Terminated.Reason, "Error") {
-			return true
-		}
-	}
-	for _, containerState := range pod.Status.ContainerStatuses {
-		if containerState.State.Terminated != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// IsPodContainsEvictedContainer returns true if pod status has an evicted reason false otherwise
-func IsPodContainsEvictedContainer(pod *corev1.Pod) bool {
-	if pod.Status.Phase == corev1.PodFailed && strings.Contains(pod.Status.Reason, "Evicted") {
-		return true
-	}
-	return false
-}
-
-// IsPodContainsShutdownContainer returns true if pod status has an shutdown reason false otherwise
-func IsPodContainsShutdownContainer(pod *corev1.Pod) bool {
-	isShutdownReason := func() bool {
-		for _, reason := range []string{"Terminated", "NodeShutdown", "Shutdown"} {
-			if strings.Contains(pod.Status.Reason, reason) {
-				return true
-			}
-		}
+func containerRestartRuleMatches(rule corev1.ContainerRestartRule, exitCode int32) bool {
+	if rule.ExitCodes == nil {
 		return false
 	}
-	if pod.Status.Phase == corev1.PodFailed && isShutdownReason() {
-		return true
+	inValues := slices.Contains(rule.ExitCodes.Values, exitCode)
+	switch rule.ExitCodes.Operator {
+	case corev1.ContainerRestartRuleOnExitCodesOpIn:
+		return inValues
+	case corev1.ContainerRestartRuleOnExitCodesOpNotIn:
+		return !inValues
+	default:
+		return false
+	}
+}
+
+func isContainerRestartableForExit(containers []corev1.Container, name string, podRestartPolicy corev1.RestartPolicy, exitCode int32) bool {
+	for i := range containers {
+		if containers[i].Name == name {
+			for _, rule := range containers[i].RestartPolicyRules {
+				if containerRestartRuleMatches(rule, exitCode) {
+					return rule.Action == corev1.ContainerRestartRuleActionRestart ||
+						rule.Action == corev1.ContainerRestartRuleActionRestartAllContainers
+				}
+			}
+			if rp := containers[i].RestartPolicy; rp != nil {
+				return *rp == corev1.ContainerRestartPolicyAlways ||
+					(*rp == corev1.ContainerRestartPolicyOnFailure && exitCode != 0)
+			}
+			break
+		}
+	}
+	return podRestartPolicy == corev1.RestartPolicyAlways ||
+		(podRestartPolicy == corev1.RestartPolicyOnFailure && exitCode != 0)
+}
+
+func isAllContainersRestarting(pod *corev1.Pod) bool {
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.AllContainersRestarting {
+			return cond.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// IsFailedTermination reports whether a terminated container state indicates failure
+// (non-zero exit code or a reason containing "Error").
+func IsFailedTermination(terminated *corev1.ContainerStateTerminated) bool {
+	return terminated != nil && (terminated.ExitCode != 0 || strings.Contains(terminated.Reason, "Error"))
+}
+
+func hasNonRestartableTerminatedContainer(pod *corev1.Pod, match func(corev1.ContainerStatus) bool) bool {
+	if isAllContainersRestarting(pod) {
+		return false
+	}
+	for _, containerState := range pod.Status.ContainerStatuses {
+		if match(containerState) &&
+			containerState.State.Terminated != nil &&
+			!isContainerRestartableForExit(pod.Spec.Containers, containerState.Name, pod.Spec.RestartPolicy, containerState.State.Terminated.ExitCode) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPodContainsTerminatedContainerByName reports whether pod has a failed non-restartable
+// init container or the named regular container has terminated and will not restart.
+func IsPodContainsTerminatedContainerByName(pod *corev1.Pod, containerName string) bool {
+	return hasFailedNonRestartableInitContainer(pod) ||
+		hasNonRestartableTerminatedContainer(pod, func(cs corev1.ContainerStatus) bool {
+			return cs.Name == containerName
+		})
+}
+
+// IsPodContainsTerminatedOtherContainer reports whether any regular container other than
+// excludedContainerName has terminated (with any exit code) and will not restart.
+func IsPodContainsTerminatedOtherContainer(pod *corev1.Pod, excludedContainerName string) bool {
+	return hasNonRestartableTerminatedContainer(pod, func(cs corev1.ContainerStatus) bool {
+		return cs.Name != excludedContainerName
+	})
+}
+
+func hasFailedNonRestartableInitContainer(pod *corev1.Pod) bool {
+	if isAllContainersRestarting(pod) {
+		return false
+	}
+	for _, initContainerState := range pod.Status.InitContainerStatuses {
+		if IsFailedTermination(initContainerState.State.Terminated) {
+			if isContainerRestartableForExit(pod.Spec.InitContainers, initContainerState.Name, pod.Spec.RestartPolicy, initContainerState.State.Terminated.ExitCode) {
+				continue
+			}
+			return true
+		}
 	}
 	return false
 }

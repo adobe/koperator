@@ -56,7 +56,7 @@ func (r *Reconciler) configMap(clientPass string, capacityConfig string, log log
 	// Add base Cruise Control configuration
 	conf, err := properties.NewFromString(r.KafkaCluster.Spec.CruiseControlConfig.Config)
 	if err != nil {
-		log.Error(err, "parsing Cruise Control configuration failed", "config", r.KafkaCluster.Spec.CruiseControlConfig.Config)
+		log.Error(err, "parsing Cruise Control configuration failed")
 	}
 	ccConfig.Merge(conf)
 
@@ -193,7 +193,12 @@ var ErrCapacityDegraded = errors.New("could not recover exact capacity for a dis
 // broker has a disk removal/rebalance in progress, the user is responsible for keeping the disk listed
 // in their pinned capacity config until it completes, otherwise Cruise Control reports
 // "Missing disk information" for the still-mounted log dir.
-func GenerateCapacityConfig(kafkaCluster *v1beta1.KafkaCluster, log logr.Logger, config *corev1.ConfigMap) (string, error) {
+func GenerateCapacityConfig(
+	kafkaCluster *v1beta1.KafkaCluster,
+	log logr.Logger,
+	config *corev1.ConfigMap,
+	removedBrokerStorage map[string][]v1beta1.StorageConfig,
+) (string, error) {
 	var err error
 
 	log.V(2).Info("generating capacity config")
@@ -245,7 +250,7 @@ func GenerateCapacityConfig(kafkaCluster *v1beta1.KafkaCluster, log logr.Logger,
 
 	// If there was no user provided config we shall generate all configuration or
 	// adding generated values to all Brokers not provided by the user.
-	brokerCapacities, err := appendGeneratedBrokerCapacities(kafkaCluster, log, userConfigBrokerIds, oldBrokerCapacities)
+	brokerCapacities, err := appendGeneratedBrokerCapacities(kafkaCluster, log, userConfigBrokerIds, oldBrokerCapacities, removedBrokerStorage)
 	if err != nil {
 		return "", err
 	}
@@ -259,7 +264,13 @@ func GenerateCapacityConfig(kafkaCluster *v1beta1.KafkaCluster, log logr.Logger,
 	return string(result), nil
 }
 
-func appendGeneratedBrokerCapacities(kafkaCluster *v1beta1.KafkaCluster, log logr.Logger, userConfigBrokerIds []string, oldBrokerCapacities map[string]previousBrokerCapacity) ([]interface{}, error) {
+func appendGeneratedBrokerCapacities(
+	kafkaCluster *v1beta1.KafkaCluster,
+	log logr.Logger,
+	userConfigBrokerIds []string,
+	oldBrokerCapacities map[string]previousBrokerCapacity,
+	removedBrokerStorage map[string][]v1beta1.StorageConfig,
+) ([]interface{}, error) {
 	var brokerCapacities []interface{}
 
 	brokerIdFromStatus := make([]string, 0, len(kafkaCluster.Status.BrokersState))
@@ -277,41 +288,56 @@ func appendGeneratedBrokerCapacities(kafkaCluster *v1beta1.KafkaCluster, log log
 		return nil, nil
 	}
 
+	specBrokers := make(map[string]v1beta1.Broker, len(kafkaCluster.Spec.Brokers))
+	for _, broker := range kafkaCluster.Spec.Brokers {
+		specBrokers[strconv.Itoa(int(broker.Id))] = broker
+	}
+
 	for _, brokerId := range brokerIdFromStatus {
-		brokerCapacity := BrokerCapacity{}
-		brokerFoundInSpec := false
-		for _, broker := range kafkaCluster.Spec.Brokers {
-			if brokerId == strconv.Itoa(int(broker.Id)) {
-				brokerFoundInSpec = true
-				volumeStates := kafkaCluster.Status.BrokersState[brokerId].GracefulActionState.VolumeStates
-				brokerDisks, err := generateBrokerDisks(broker, kafkaCluster.Spec, volumeStates, oldBrokerCapacities[brokerId].diskSizes, log)
-				if err != nil {
-					return nil, errors.WrapIfWithDetails(err, "could not generate broker disks config for broker", v1beta1.BrokerIdLabelKey, broker.Id)
-				}
-				brokerCapacity = BrokerCapacity{
-					BrokerID: strconv.Itoa(int(broker.Id)),
-					Capacity: Capacity{
-						DISK:  brokerDisks,
-						CPU:   generateBrokerCPU(broker, kafkaCluster.Spec, log),
-						NWIN:  generateBrokerNetworkIn(broker, kafkaCluster.Spec, log),
-						NWOUT: generateBrokerNetworkOut(broker, kafkaCluster.Spec, log),
-					},
-					Doc: defaultDoc,
-				}
+		if broker, brokerFoundInSpec := specBrokers[brokerId]; brokerFoundInSpec {
+			volumeStates := kafkaCluster.Status.BrokersState[brokerId].GracefulActionState.VolumeStates
+			brokerDisks, err := generateBrokerDisks(broker, kafkaCluster.Spec, volumeStates, oldBrokerCapacities[brokerId].diskSizes, log)
+			if err != nil {
+				return nil, errors.WrapIfWithDetails(err, "could not generate broker disks config for broker", v1beta1.BrokerIdLabelKey, broker.Id)
 			}
+			brokerCapacity := BrokerCapacity{
+				BrokerID: strconv.Itoa(int(broker.Id)),
+				Capacity: Capacity{
+					DISK:  brokerDisks,
+					CPU:   generateBrokerCPU(broker, kafkaCluster.Spec, log),
+					NWIN:  generateBrokerNetworkIn(broker, kafkaCluster.Spec, log),
+					NWOUT: generateBrokerNetworkOut(broker, kafkaCluster.Spec, log),
+				},
+				Doc: defaultDoc,
+			}
+			log.V(1).Info("capacity config successfully generated for broker", "capacity config", brokerCapacity)
+			brokerCapacities = append(brokerCapacities, &brokerCapacity)
+			continue
 		}
-		// When removing a broker it still needs to have values assigned in capacity config. Reuse the
-		// broker's last known real capacity entry from the old config if available (it can no longer be
-		// regenerated from spec once the broker has been removed from it), otherwise fall back to
-		// placeholder defaults, since it doesn't really matter what the values are in that case.
-		if !brokerFoundInSpec {
-			if oldCapacity, found := oldBrokerCapacities[brokerId]; found {
-				log.V(1).Info("broker spec not found, reusing last known capacity config", v1beta1.BrokerIdLabelKey, brokerId)
-				brokerCapacities = append(brokerCapacities, oldCapacity.raw)
-				continue
+
+		// When removing a broker it still needs to have values assigned in capacity config.
+		// Precedence: previous capacity entry > PVCs on cluster > default placeholder.
+		if oldCapacity, found := oldBrokerCapacities[brokerId]; found {
+			log.V(1).Info("broker spec not found, reusing last known capacity config", v1beta1.BrokerIdLabelKey, brokerId)
+			brokerCapacities = append(brokerCapacities, oldCapacity.raw)
+			continue
+		}
+
+		brokerCapacity := generateDefaultBrokerCapacityWithId(brokerId)
+		if storageConfigs := removedBrokerStorage[brokerId]; len(storageConfigs) > 0 {
+			removedBroker := v1beta1.Broker{
+				BrokerConfig: &v1beta1.BrokerConfig{StorageConfigs: storageConfigs},
 			}
-			log.Info("broker spec not found, using default fallback")
-			brokerCapacity = generateDefaultBrokerCapacityWithId(brokerId)
+			if id, err := strconv.ParseInt(brokerId, 10, 32); err == nil {
+				removedBroker.Id = int32(id)
+			}
+			brokerDisks, err := generateBrokerDisks(removedBroker, v1beta1.KafkaClusterSpec{}, nil, nil, log)
+			if err != nil {
+				return nil, errors.WrapIfWithDetails(err, "could not generate broker disks config for removed broker", v1beta1.BrokerIdLabelKey, brokerId)
+			}
+			brokerCapacity.Capacity.DISK = brokerDisks
+		} else {
+			log.Info("broker spec not found, using default fallback", v1beta1.BrokerIdLabelKey, brokerId)
 		}
 		log.V(1).Info("capacity config successfully generated for broker", "capacity config", brokerCapacity)
 

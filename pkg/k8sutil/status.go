@@ -148,7 +148,11 @@ func generateBrokerState(brokerIDs []string, cluster *banzaicloudv1beta1.KafkaCl
 		case banzaicloudv1beta1.RackAwarenessState:
 			brokerState.RackAwarenessState = s
 		case banzaicloudv1beta1.GracefulActionState:
-			brokerState.GracefulActionState = s
+			updated := *s.DeepCopy()
+			if updated.VolumeStates == nil {
+				updated.VolumeStates = brokerState.GracefulActionState.VolumeStates
+			}
+			brokerState.GracefulActionState = updated
 		case map[string]banzaicloudv1beta1.GracefulActionState:
 			state := s[brokerID]
 			brokerState.GracefulActionState = state

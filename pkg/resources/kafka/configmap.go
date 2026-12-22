@@ -16,10 +16,14 @@
 package kafka
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
+	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"emperror.dev/errors"
@@ -42,7 +46,7 @@ import (
 
 func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v1beta1.Broker, quorumVoters, quorumBootstrapServers []string,
 	extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList,
-	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) *properties.Properties {
+	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) (*properties.Properties, error) {
 	config := properties.NewProperties()
 
 	// bootstrapServers, err := kafkautils.GetBootstrapServersService(r.KafkaCluster)
@@ -79,16 +83,31 @@ func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v
 	var brokerConfigMapOld corev1.ConfigMap
 	err := r.Get(context.Background(), client.ObjectKey{Name: brokerConfigMapName, Namespace: r.KafkaCluster.GetNamespace()}, &brokerConfigMapOld)
 	if err != nil && !apierrors.IsNotFound(err) {
-		log.Error(err, "getting broker configmap from the Kubernetes API server resulted an error")
+		return nil, errors.WrapIfWithDetails(err, "getting broker configmap from the Kubernetes API server failed", v1beta1.BrokerIdLabelKey, broker.Id)
 	}
 
-	mountPathsOld, err := getMountPathsFromBrokerConfigMap(&brokerConfigMapOld)
-	if err != nil {
-		log.Error(err, "could not get mountPaths from broker configmap", v1beta1.BrokerIdLabelKey, broker.Id)
+	var mountPathsOld []string
+	if err == nil {
+		mountPathsOld, err = getMountPathsFromBrokerConfigMap(&brokerConfigMapOld)
+		if err != nil {
+			log.Error(err, "could not get mountPaths from broker configmap", v1beta1.BrokerIdLabelKey, broker.Id)
+		}
 	}
 
+	brokerIDStr := strconv.Itoa(int(broker.Id))
 	mountPathsNew := generateStorageConfig(bConfig.StorageConfigs)
-	mountPathsMerged := getEffectiveLogDirsMountPaths(mountPathsOld, mountPathsNew, fmt.Sprintf("%d", broker.Id), r.KafkaCluster)
+	if brokerMissingRetainedRemovedVolume(brokerIDStr, bConfig.StorageConfigs, mountPathsOld, r.KafkaCluster) {
+		pvcMountPaths, err := r.getLogDirsMountPathsFromBrokerPVCs(context.Background(), broker.Id, bConfig.StorageConfigs)
+		if err != nil {
+			return nil, errors.WrapIfWithDetails(err, "rebuilding broker log.dirs from PVCs failed", v1beta1.BrokerIdLabelKey, broker.Id)
+		}
+		for _, path := range pvcMountPaths {
+			if !slices.Contains(mountPathsOld, path) {
+				mountPathsOld = append(mountPathsOld, path)
+			}
+		}
+	}
+	mountPathsMerged := getEffectiveLogDirsMountPaths(mountPathsOld, mountPathsNew, brokerIDStr, r.KafkaCluster)
 
 	if len(mountPathsMerged) != 0 {
 		if err := config.Set(kafkautils.KafkaConfigBrokerLogDirectory, strings.Join(mountPathsMerged, ",")); err != nil {
@@ -103,7 +122,7 @@ func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v
 			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigSuperUsers))
 		}
 	}
-	return config
+	return config, nil
 }
 
 func (r *Reconciler) configCCMetricsReporter(broker v1beta1.Broker, bConfig *v1beta1.BrokerConfig, config *properties.Properties, clientPass string, log logr.Logger) {
@@ -374,6 +393,92 @@ func shouldKeepRemovedLogDirInConfig(logDirPath, brokerID string, kafkaCluster *
 	return kafkautils.KeepRemovedVolume(brokerState.GracefulActionState.VolumeStates, volumePath)
 }
 
+func desiredStorageMountPaths(storageConfigs []v1beta1.StorageConfig) map[string]struct{} {
+	paths := make(map[string]struct{}, len(storageConfigs))
+	for i := range storageConfigs {
+		paths[storageConfigs[i].MountPath] = struct{}{}
+	}
+	return paths
+}
+
+func brokerMissingRetainedRemovedVolume(brokerID string, storageConfigs []v1beta1.StorageConfig, mountPathsOld []string, kafkaCluster *v1beta1.KafkaCluster) bool {
+	if kafkaCluster == nil {
+		return false
+	}
+	brokerState, found := kafkaCluster.Status.BrokersState[brokerID]
+	if !found || len(brokerState.GracefulActionState.VolumeStates) == 0 {
+		return false
+	}
+	desiredMountPaths := desiredStorageMountPaths(storageConfigs)
+	for volumePath := range brokerState.GracefulActionState.VolumeStates {
+		if _, desired := desiredMountPaths[volumePath]; desired {
+			continue
+		}
+		if kafkautils.KeepRemovedVolume(brokerState.GracefulActionState.VolumeStates, volumePath) &&
+			!slices.Contains(mountPathsOld, util.StorageConfigKafkaMountPath(volumePath)) {
+			return true
+		}
+	}
+	return false
+}
+
+// pvcStorageIndex returns the index from "<cluster>-<broker>-storage-<index>-<suffix>", or math.MaxInt.
+func pvcStorageIndex(pvcName, clusterName string, brokerID int32) int {
+	rest, ok := strings.CutPrefix(pvcName, fmt.Sprintf("%s-%d-storage-", clusterName, brokerID))
+	if !ok {
+		return math.MaxInt
+	}
+	index, _, _ := strings.Cut(rest, "-")
+	if idx, err := strconv.Atoi(index); err == nil && idx >= 0 {
+		return idx
+	}
+	return math.MaxInt
+}
+
+func (r *Reconciler) getLogDirsMountPathsFromBrokerPVCs(ctx context.Context, brokerID int32, storageConfigs []v1beta1.StorageConfig) ([]string, error) {
+	brokerIDStr := strconv.Itoa(int(brokerID))
+	pvcList := &corev1.PersistentVolumeClaimList{}
+	matchingLabels := client.MatchingLabels(
+		apiutil.MergeLabels(
+			apiutil.LabelsForKafka(r.KafkaCluster.Name),
+			map[string]string{v1beta1.BrokerIdLabelKey: brokerIDStr},
+		),
+	)
+	if err := r.List(ctx, pvcList, client.InNamespace(r.KafkaCluster.Namespace), matchingLabels); err != nil {
+		return nil, err
+	}
+
+	desiredMountPaths := desiredStorageMountPaths(storageConfigs)
+	var volumeStates map[string]v1beta1.VolumeState
+	if brokerState, ok := r.KafkaCluster.Status.BrokersState[brokerIDStr]; ok {
+		volumeStates = brokerState.GracefulActionState.VolumeStates
+	}
+
+	pvcs := slices.DeleteFunc(kafkautils.FilterClusterDataPVCs(pvcList.Items, r.KafkaCluster), func(pvc corev1.PersistentVolumeClaim) bool {
+		mountPath := pvc.GetAnnotations()[kafkautils.MountPathAnnotationKey]
+		_, desired := desiredMountPaths[mountPath]
+		return !desired && !kafkautils.KeepRemovedVolume(volumeStates, mountPath)
+	})
+	// Creation order reflects the order in which log.dirs grew (KRaft defaults metadata.log.dir to log.dirs[0]);
+	// the storage index only breaks ties within one batch because indices are reused after disk removal.
+	slices.SortFunc(pvcs, func(a, b corev1.PersistentVolumeClaim) int {
+		return cmp.Or(
+			a.CreationTimestamp.Compare(b.CreationTimestamp.Time),
+			cmp.Compare(pvcStorageIndex(a.Name, r.KafkaCluster.Name, brokerID), pvcStorageIndex(b.Name, r.KafkaCluster.Name, brokerID)),
+			cmp.Compare(a.Name, b.Name),
+		)
+	})
+
+	mountPaths := make([]string, 0, len(pvcs))
+	for i := range pvcs {
+		mountPath := util.StorageConfigKafkaMountPath(pvcs[i].GetAnnotations()[kafkautils.MountPathAnnotationKey])
+		if !slices.Contains(mountPaths, mountPath) {
+			mountPaths = append(mountPaths, mountPath)
+		}
+	}
+	return mountPaths, nil
+}
+
 func generateSuperUsers(users []string) (suStrings []string) {
 	suStrings = make([]string, 0)
 	for _, x := range users {
@@ -384,7 +489,12 @@ func generateSuperUsers(users []string) (suStrings []string) {
 
 func (r *Reconciler) configMap(broker v1beta1.Broker, brokerConfig *v1beta1.BrokerConfig, quorumVoters, quorumBootstrapServers []string,
 	extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList,
-	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) *corev1.ConfigMap {
+	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) (*corev1.ConfigMap, error) {
+	brokerConfigData, err := r.generateBrokerConfig(broker, brokerConfig, quorumVoters, quorumBootstrapServers, extListenerStatuses,
+		intListenerStatuses, controllerIntListenerStatuses, serverPasses, clientPass, superUsers, log)
+	if err != nil {
+		return nil, err
+	}
 	brokerConf := &corev1.ConfigMap{
 		ObjectMeta: templates.ObjectMeta(
 			fmt.Sprintf(brokerConfigTemplate+"-"+"%d", r.KafkaCluster.Name, broker.Id), //nolint:goconst
@@ -394,13 +504,12 @@ func (r *Reconciler) configMap(broker v1beta1.Broker, brokerConfig *v1beta1.Brok
 			),
 			r.KafkaCluster,
 		),
-		Data: map[string]string{kafkautils.ConfigPropertyName: r.generateBrokerConfig(broker, brokerConfig, quorumVoters, quorumBootstrapServers, extListenerStatuses,
-			intListenerStatuses, controllerIntListenerStatuses, serverPasses, clientPass, superUsers, log)},
+		Data: map[string]string{kafkautils.ConfigPropertyName: brokerConfigData},
 	}
 	if brokerConfig.Log4jConfig != "" {
 		brokerConf.Data["log4j.properties"] = brokerConfig.Log4jConfig
 	}
-	return brokerConf
+	return brokerConf, nil
 }
 
 func generateAdvertisedListenerConfig(id int32, l v1beta1.ListenersConfig,
@@ -431,21 +540,78 @@ func appendListenerConfigs(advertisedListenerConfig []string, id int32,
 	return advertisedListenerConfig
 }
 
-func getMountPathsFromBrokerConfigMap(configMap *corev1.ConfigMap) ([]string, error) {
+func parseBrokerConfigMap(configMap *corev1.ConfigMap) (*properties.Properties, error) {
 	if configMap == nil {
 		return nil, nil
 	}
-	brokerConfig := configMap.Data[kafkautils.ConfigPropertyName]
-	brokerConfigProperties, err := properties.NewFromString(brokerConfig)
-	if err != nil {
-		return nil, err
+	return properties.NewFromString(configMap.Data[kafkautils.ConfigPropertyName])
+}
+
+func mountPathsFromBrokerConfig(brokerConfigProperties *properties.Properties) []string {
+	if brokerConfigProperties == nil {
+		return nil
 	}
 	brokerLogDirProperty, found := brokerConfigProperties.Get(kafkautils.KafkaConfigBrokerLogDirectory)
 	if !found || brokerLogDirProperty.Value() == "" {
-		return nil, nil
+		return nil
+	}
+	return strings.Split(brokerLogDirProperty.Value(), ",")
+}
+
+func getMountPathsFromBrokerConfigMap(configMap *corev1.ConfigMap) ([]string, error) {
+	brokerConfigProperties, err := parseBrokerConfigMap(configMap)
+	if err != nil {
+		return nil, err
+	}
+	return mountPathsFromBrokerConfig(brokerConfigProperties), nil
+}
+
+// headlessServiceEnabledFromBrokerConfig derives a leaving broker's addressing mode from its
+// retained ConfigMap's advertised.listeners instead of the current cluster spec, because the
+// ConfigMap is kept unchanged across downscale recovery and the restored Pod and Service must
+// match the DNS name the broker still advertises even if spec.headlessServiceEnabled changed.
+func headlessServiceEnabledFromBrokerConfig(cluster *v1beta1.KafkaCluster, brokerID int32, brokerConfigProperties *properties.Properties) bool {
+	if brokerConfigProperties == nil {
+		return cluster.Spec.HeadlessServiceEnabled
+	}
+	prop, found := brokerConfigProperties.Get(kafkautils.KafkaConfigAdvertisedListeners)
+	if !found {
+		return cluster.Spec.HeadlessServiceEnabled
 	}
 
-	return strings.Split(brokerLogDirProperty.Value(), ","), nil
+	brokerHost := brokerHostName(cluster.Name, brokerID)
+	headlessPrefix := brokerHost + "." + fmt.Sprintf(kafkautils.HeadlessServiceTemplate, cluster.Name) + "."
+	controllerHeadlessPrefix := brokerHost + "." + fmt.Sprintf(kafkautils.HeadlessControllerServiceTemplate, cluster.Name) + "."
+	perBrokerServicePrefix := fmt.Sprintf("%s.%s.svc.", brokerHost, cluster.Namespace)
+
+	for _, listener := range strings.Split(prop.Value(), ",") {
+		_, hostPort, ok := strings.Cut(strings.TrimSpace(listener), "://")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(hostPort, perBrokerServicePrefix) {
+			return false
+		}
+		if strings.HasPrefix(hostPort, headlessPrefix) || strings.HasPrefix(hostPort, controllerHeadlessPrefix) {
+			return true
+		}
+	}
+	return cluster.Spec.HeadlessServiceEnabled
+}
+
+// dynamicKRaftQuorumFromBrokerConfig reports whether a retained broker ConfigMap was generated
+// for a dynamic KRaft controller quorum. generateBrokerConfig strips the operator-only
+// DynamicKRaftControllerQuorum flag and renders controller.quorum.bootstrap.servers instead of
+// controller.quorum.voters.
+func dynamicKRaftQuorumFromBrokerConfig(brokerConfigProperties *properties.Properties) bool {
+	if brokerConfigProperties == nil {
+		return false
+	}
+	if voters, found := brokerConfigProperties.Get(kafkautils.KafkaConfigControllerQuorumVoters); found && strings.TrimSpace(voters.Value()) != "" {
+		return false
+	}
+	prop, found := brokerConfigProperties.Get(kafkautils.KafkaConfigControllerQuorumBootstrapServers)
+	return found && strings.TrimSpace(prop.Value()) != ""
 }
 
 func generateStorageConfig(sConfig []v1beta1.StorageConfig) []string {
@@ -645,12 +811,15 @@ func mergeSuperUsersPropertyValue(source *properties.Properties, target *propert
 
 func (r Reconciler) generateBrokerConfig(broker v1beta1.Broker, brokerConfig *v1beta1.BrokerConfig, quorumVoters, quorumBootstrapServers []string,
 	extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList,
-	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) string {
+	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) (string, error) {
 	finalBrokerConfig := getBrokerReadOnlyConfig(broker, r.KafkaCluster, log)
 
 	// Get operator generated configuration
-	opGenConf := r.getConfigProperties(brokerConfig, broker, quorumVoters, quorumBootstrapServers, extListenerStatuses, intListenerStatuses,
+	opGenConf, err := r.getConfigProperties(brokerConfig, broker, quorumVoters, quorumBootstrapServers, extListenerStatuses, intListenerStatuses,
 		controllerIntListenerStatuses, serverPasses, clientPass, superUsers, log)
+	if err != nil {
+		return "", err
+	}
 
 	// Merge operator generated configuration to the final one
 	if opGenConf != nil {
@@ -673,7 +842,7 @@ func (r Reconciler) generateBrokerConfig(broker v1beta1.Broker, brokerConfig *v1
 
 	finalBrokerConfig.Sort()
 
-	return finalBrokerConfig.String()
+	return finalBrokerConfig.String(), nil
 }
 
 // TODO move this into api in the future (adamantal)

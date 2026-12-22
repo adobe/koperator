@@ -14,7 +14,47 @@
 
 package kafka
 
-import "github.com/banzaicloud/koperator/api/v1beta1"
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/banzaicloud/koperator/api/v1beta1"
+)
+
+// MountPathAnnotationKey is the annotation on broker PVCs storing their Kafka mount path.
+const MountPathAnnotationKey = "mountPath"
+
+// IsManagedByCluster reports whether obj is managed by cluster: it has no controller
+// ownerReference, or its controller ownerReference matches cluster's UID. Ownerless objects
+// (for example after orphan delete and re-apply, or restore) are accepted; objects controlled
+// by a different owner UID are rejected.
+func IsManagedByCluster(obj, cluster metav1.Object) bool {
+	controller := metav1.GetControllerOf(obj)
+	if controller == nil {
+		return true
+	}
+	return cluster != nil && cluster.GetUID() != "" && controller.UID == cluster.GetUID()
+}
+
+// IsClusterDataPVC reports whether pvc is a usable data PVC for cluster: it carries a non-empty
+// mountPath annotation and satisfies IsManagedByCluster.
+func IsClusterDataPVC(pvc *corev1.PersistentVolumeClaim, cluster metav1.Object) bool {
+	if pvc == nil || pvc.GetAnnotations()[MountPathAnnotationKey] == "" {
+		return false
+	}
+	return IsManagedByCluster(pvc, cluster)
+}
+
+// FilterClusterDataPVCs returns the subset of pvcs that satisfy IsClusterDataPVC for cluster.
+func FilterClusterDataPVCs(pvcs []corev1.PersistentVolumeClaim, cluster metav1.Object) []corev1.PersistentVolumeClaim {
+	filtered := make([]corev1.PersistentVolumeClaim, 0, len(pvcs))
+	for i := range pvcs {
+		if IsClusterDataPVC(&pvcs[i], cluster) {
+			filtered = append(filtered, pvcs[i])
+		}
+	}
+	return filtered
+}
 
 // KeepRemovedVolume reports whether a volume (identified by its PVC mount path) that is no longer in
 // the broker's desired storage config must still be kept — mounted into the broker pod, listed in its

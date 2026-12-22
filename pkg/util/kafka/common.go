@@ -17,6 +17,8 @@ package kafka
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"emperror.dev/errors"
@@ -100,7 +102,8 @@ func ShouldRefreshOnlyPerBrokerConfigs(currentConfigs, desiredConfigs *propertie
 		return true
 	}
 
-	log.V(1).Info("configs have been changed", "configs", configDiff)
+	changedKeys := slices.Sorted(maps.Keys(configDiff))
+	log.V(1).Info("configs have been changed", "keys", changedKeys)
 
 	if diff, ok := configDiff[KafkaConfigListenerSecurityProtocolMap]; ok {
 		if listenersSecurityProtocolChanged(diff[0].Value(), diff[1].Value()) {
