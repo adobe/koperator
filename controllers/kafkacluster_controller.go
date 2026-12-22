@@ -403,29 +403,43 @@ func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool) *ctrl.B
 				return false
 			},
 			UpdateFunc: func(e event.UpdateEvent) bool {
-				switch newObj := e.ObjectNew.(type) {
-				case *corev1.Pod, *corev1.ConfigMap, *corev1.PersistentVolumeClaim:
-					patchResult, err := patch.DefaultPatchMaker.Calculate(e.ObjectOld, e.ObjectNew, patch.IgnoreStatusFields(), patch.IgnoreMetadataFields("managedFields", "resourceVersion"))
-					if err != nil {
-						log.Error(err, "could not match objects", "kind", e.ObjectOld.GetObjectKind())
-					} else if patchResult.IsEmpty() {
-						return false
-					}
-				case *v1beta1.KafkaCluster:
-					oldObj := e.ObjectOld.(*v1beta1.KafkaCluster)
-					if !reflect.DeepEqual(oldObj.Spec, newObj.Spec) ||
-						oldObj.GetDeletionTimestamp() != newObj.GetDeletionTimestamp() ||
-						oldObj.GetGeneration() != newObj.GetGeneration() ||
-						!reflect.DeepEqual(oldObj.Status.BrokersState, newObj.Status.BrokersState) {
-						return true
-					}
-					return false
-				}
-				return true
+				return kafkaClusterUpdateRelevant(log, e)
 			},
 		})
 
 	return builder
+}
+
+func kafkaClusterUpdateRelevant(log logr.Logger, e event.UpdateEvent) bool {
+	switch newObj := e.ObjectNew.(type) {
+	case *corev1.Pod:
+		// Compare Pod status directly: 3-way merge against last-applied ignores status field removals.
+		if oldPod, ok := e.ObjectOld.(*corev1.Pod); !ok || !reflect.DeepEqual(oldPod.Status, newObj.Status) {
+			return true
+		}
+	case *corev1.PersistentVolumeClaim:
+		// Compare PVC status directly: 3-way merge against last-applied ignores status field removals.
+		if oldPVC, ok := e.ObjectOld.(*corev1.PersistentVolumeClaim); !ok || !reflect.DeepEqual(oldPVC.Status, newObj.Status) {
+			return true
+		}
+	case *corev1.ConfigMap:
+		// No status field; fall through to spec/metadata patch comparison.
+	case *v1beta1.KafkaCluster:
+		oldObj := e.ObjectOld.(*v1beta1.KafkaCluster)
+		return !reflect.DeepEqual(oldObj.Spec, newObj.Spec) ||
+			oldObj.GetDeletionTimestamp() != newObj.GetDeletionTimestamp() ||
+			oldObj.GetGeneration() != newObj.GetGeneration() ||
+			!reflect.DeepEqual(oldObj.Status.BrokersState, newObj.Status.BrokersState)
+	default:
+		return true
+	}
+
+	patchResult, err := patch.DefaultPatchMaker.Calculate(e.ObjectOld, e.ObjectNew, patch.IgnoreStatusFields(), patch.IgnoreMetadataFields("managedFields", "resourceVersion"))
+	if err != nil {
+		log.Error(err, "could not match objects", "kind", e.ObjectOld.GetObjectKind())
+		return true
+	}
+	return !patchResult.IsEmpty()
 }
 
 func kafkaWatches(builder *ctrl.Builder) *ctrl.Builder {
