@@ -42,6 +42,7 @@ var zookeeperScenarios = []e2eScenario{
 		register: func() {
 			testProduceConsumeInternal()
 			testJmxExporter()
+			testBrokerLabelUpdate()
 		},
 	},
 	{

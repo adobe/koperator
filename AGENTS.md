@@ -35,6 +35,20 @@ Uses multiple Go modules with local replacements:
 - E2E tests: `/tests/e2e/go.mod`
 - Third-party vendored: `/third_party/github.com/banzaicloud/*/go.mod`
 
+## Permissions
+
+Koperator must run in a regular user namespace, without cluster-admin and without cluster-wide permissions. This setup is supported with these chart values: `rbac.enabled=false`, `certSigning.enabled=false`, `webhook.enabled=false`, `prometheusMetrics.authProxy.enabled=false`, and `operator.namespaces` set to the watched namespaces. The user creates a `Role` and a `RoleBinding` in each watched namespace, and in the namespace of the operator for the leader election `Lease`. An admin installs the CRDs once. Without the auth proxy, metrics are served over plain HTTP: set `prometheusMetrics.enabled=false` if nothing collects them. The chart creates a `ClusterRole` by default. A rule in it does not mean that every installation has that permission.
+
+- Core features (broker reconcile, recovery, rolling upgrade, scaling, disk removal, Cruise Control) use only namespaced resources in the watched namespaces.
+- Do not read or watch cluster-scoped resources such as Nodes, Namespaces, PersistentVolumes or StorageClasses in these paths. Decide from Pods, PVCs, the KafkaCluster status, Kafka or Cruise Control.
+- Only these optional features use cluster-scoped resources. Do not add to this list, and do not make a core path depend on it:
+  - Nodes: `rackAwareness`, and NodePort listeners with `nodePortNodeAddressType`
+  - ClusterIssuers: the `cert-manager` PKI backend without an `issuerRef`
+  - CertificateSigningRequests: `certSigning.enabled=true` and the `k8s-csr` PKI backend, which can also read a ClusterIssuer
+  - TokenReviews and SubjectAccessReviews: the metrics auth proxy, `prometheusMetrics.authProxy.enabled=true`
+  - ValidatingWebhookConfiguration: `webhook.enabled=true`. The installer creates it, not the operator.
+- A new permission, also a new verb on a namespaced resource, needs the approval of a maintainer before you write the code. Existing installations with their own `Role` do not get it with an upgrade.
+
 ## Directory Structure
 
 ```
