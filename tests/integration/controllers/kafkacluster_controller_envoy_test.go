@@ -137,12 +137,16 @@ func expectEnvoyConfigMap(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 	}
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyConfigMapZK(svcTemplate string, configMap corev1.ConfigMap) {
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -271,6 +275,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -281,10 +296,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -307,10 +341,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_1 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-1
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-1
+      name: broker_1
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -333,10 +386,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -359,10 +431,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -430,16 +521,69 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "1"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyConfigMapKRaft(svcTemplate string, configMap corev1.ConfigMap) {
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -540,6 +684,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -550,10 +705,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -576,10 +750,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -602,10 +795,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -673,6 +885,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
@@ -796,6 +1057,7 @@ func expectEnvoy(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, eListe
 	}
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz1(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az1-%s", kafkaCluster.Name)
@@ -867,9 +1129,12 @@ func expectEnvoyWithConfigAz1(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -942,6 +1207,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -952,10 +1228,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -978,10 +1273,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1051,10 +1365,60 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz1Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az1-%s", kafkaCluster.Name)
@@ -1116,9 +1480,12 @@ func expectEnvoyWithConfigAz1Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -1149,6 +1516,11 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 0.100s
+    loadAssignment:
+      clusterName: unmatched-sni-blackhole
+    name: unmatched-sni-blackhole
+    type: STATIC
   - circuitBreakers:
       thresholds:
       - maxConnections: 1000000000
@@ -1191,8 +1563,41 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
-  - address:
+  - accessLog:
+    - filter:
+        andFilter:
+          filters:
+          - runtimeFilter:
+              percentSampled:
+                denominator: TEN_THOUSAND
+              runtimeKey: access_log.unmatched_sni_sample_rate
+              useIndependentRandomness: true
+          - extensionFilter:
+              name: envoy.access_loggers.extension_filters.cel
+              typedConfig:
+                '@type': type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                expression: xds.filter_chain_name == ''
+      name: envoy.access_loggers.file
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+        logFormat:
+          textFormatSource:
+            inlineString: |
+              [%%START_TIME%%] chain=listener_rejected type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+        path: /dev/stdout
+    address:
       socketAddress:
         address: 0.0.0.0
         portValue: 29092
@@ -1205,10 +1610,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_0 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-0
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-0
+      name: broker_0
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -1230,10 +1654,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -1247,7 +1690,36 @@ staticResources:
             tlsParams:
               tlsMaximumProtocolVersion: TLSv1_3
               tlsMinimumProtocolVersion: TLSv1_2
+    - filters:
+      - name: envoy.filters.network.tcp_proxy
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.unmatched_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=unmatched_sni type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
+          cluster: unmatched-sni-blackhole
+          statPrefix: unmatched_sni
+      name: unmatched_sni
     listenerFilters:
+    - name: envoy.filters.listener.proxy_protocol
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.listener.proxy_protocol.v3.ProxyProtocol
+        allowRequestsWithoutProxyProtocol: true
     - name: tls_inspector
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
@@ -1318,10 +1790,60 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "0"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)
@@ -1402,9 +1924,12 @@ func expectEnvoyWithConfigAz2(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -1505,6 +2030,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -1515,10 +2051,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_1 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-1
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-1
+      name: broker_1
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1541,10 +2096,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1567,10 +2141,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1640,10 +2233,60 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "1"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2KRaft(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)
@@ -1715,9 +2358,12 @@ func expectEnvoyWithConfigAz2KRaft(ctx context.Context, kafkaCluster *v1beta1.Ka
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -1790,6 +2436,17 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
   - address:
       socketAddress:
@@ -1800,10 +2457,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1826,10 +2502,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
     socketOptions:
     - intValue: "1"
       level: "1"
@@ -1899,10 +2594,60 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }
 
+//nolint:lll,funlen // pinned envoy.yaml render with long access-log format
 func expectEnvoyWithConfigAz2Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	var loadBalancer corev1.Service
 	lbName := fmt.Sprintf("envoy-loadbalancer-test-az2-%s", kafkaCluster.Name)
@@ -1964,9 +2709,12 @@ func expectEnvoyWithConfigAz2Tls(kafkaCluster *v1beta1.KafkaCluster) {
 	svcTemplate := fmt.Sprintf("%s-%s.%s.svc.%s", kafkaCluster.Name, "%s", kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain())
 	expected := fmt.Sprintf(`admin:
   address:
-    socketAddress:
-      address: 0.0.0.0
-      portValue: 8081
+    pipe:
+      path: '@koperator-envoy-admin'
+layeredRuntime:
+  layers:
+  - adminLayer: {}
+    name: admin
 staticResources:
   clusters:
   - circuitBreakers:
@@ -2025,6 +2773,11 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 0.100s
+    loadAssignment:
+      clusterName: unmatched-sni-blackhole
+    name: unmatched-sni-blackhole
+    type: STATIC
   - circuitBreakers:
       thresholds:
       - maxConnections: 1000000000
@@ -2067,8 +2820,41 @@ staticResources:
         keepaliveInterval: 30
         keepaliveProbes: 3
         keepaliveTime: 30
+  - connectTimeout: 1s
+    loadAssignment:
+      clusterName: envoy-admin
+      endpoints:
+      - lbEndpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: '@koperator-envoy-admin'
+    name: envoy-admin
+    type: STATIC
   listeners:
-  - address:
+  - accessLog:
+    - filter:
+        andFilter:
+          filters:
+          - runtimeFilter:
+              percentSampled:
+                denominator: TEN_THOUSAND
+              runtimeKey: access_log.unmatched_sni_sample_rate
+              useIndependentRandomness: true
+          - extensionFilter:
+              name: envoy.access_loggers.extension_filters.cel
+              typedConfig:
+                '@type': type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                expression: xds.filter_chain_name == ''
+      name: envoy.access_loggers.file
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+        logFormat:
+          textFormatSource:
+            inlineString: |
+              [%%START_TIME%%] chain=listener_rejected type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+        path: /dev/stdout
+    address:
       socketAddress:
         address: 0.0.0.0
         portValue: 29092
@@ -2081,10 +2867,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_1 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-1
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-1
+      name: broker_1
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -2106,10 +2911,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=broker_2 type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: broker-2
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: broker_tcp-2
+      name: broker_2
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -2131,10 +2955,29 @@ staticResources:
       - name: envoy.filters.network.tcp_proxy
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.broker_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=anycast type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
           cluster: all-brokers
           idleTimeout: 560s
           maxConnectAttempts: 2
           statPrefix: all-brokers
+      name: anycast
       transportSocket:
         name: envoy.transport_sockets.tls
         typedConfig:
@@ -2148,7 +2991,36 @@ staticResources:
             tlsParams:
               tlsMaximumProtocolVersion: TLSv1_3
               tlsMinimumProtocolVersion: TLSv1_2
+    - filters:
+      - name: envoy.filters.network.tcp_proxy
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          accessLog:
+          - filter:
+              runtimeFilter:
+                percentSampled:
+                  denominator: TEN_THOUSAND
+                runtimeKey: access_log.unmatched_sni_sample_rate
+                useIndependentRandomness: true
+            name: envoy.access_loggers.file
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+              logFormat:
+                textFormatSource:
+                  inlineString: |
+                    [%%START_TIME%%] chain=unmatched_sni type=%%ACCESS_LOG_TYPE%% src=%%DOWNSTREAM_REMOTE_ADDRESS%% peer=%%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%% local=%%DOWNSTREAM_LOCAL_ADDRESS%% sni="%%REQUESTED_SERVER_NAME%%" bytes_recv=%%BYTES_RECEIVED%% bytes_sent=%%BYTES_SENT%% duration=%%DURATION%% flags=%%RESPONSE_FLAGS%% upstream_cluster=%%UPSTREAM_CLUSTER%% upstream_host=%%UPSTREAM_HOST%% upstream_local=%%UPSTREAM_LOCAL_ADDRESS%% upstream_attempts=%%UPSTREAM_REQUEST_ATTEMPT_COUNT%% upstream_failure="%%UPSTREAM_TRANSPORT_FAILURE_REASON%%"
+              path: /dev/stdout
+          accessLogOptions:
+            accessLogFlushInterval: 60s
+            flushAccessLogOnConnected: true
+          cluster: unmatched-sni-blackhole
+          statPrefix: unmatched_sni
+      name: unmatched_sni
     listenerFilters:
+    - name: envoy.filters.listener.proxy_protocol
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.listener.proxy_protocol.v3.ProxyProtocol
+        allowRequestsWithoutProxyProtocol: true
     - name: tls_inspector
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
@@ -2219,6 +3091,55 @@ staticResources:
     - intValue: "3"
       level: "6"
       name: "6"
+  - address:
+      socketAddress:
+        address: 0.0.0.0
+        portValue: 8081
+    filterChains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          httpFilters:
+          - name: envoy.filters.http.router
+            typedConfig:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          routeConfig:
+            name: admin_gate
+            virtualHosts:
+            - domains:
+              - '*'
+              name: admin
+              routes:
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: GET
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - match:
+                  headers:
+                  - name: :method
+                    stringMatch:
+                      exact: POST
+                  - name: :path
+                    stringMatch:
+                      safeRegex:
+                        regex: ^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$
+                  prefix: /
+                route:
+                  cluster: envoy-admin
+              - directResponse:
+                  body:
+                    inlineString: |
+                      forbidden by the koperator admin gate
+                  status: 403
+                match:
+                  prefix: /
+          statPrefix: admin_gate
+    name: admin_gate
 `, fmt.Sprintf(svcTemplate, "1"), fmt.Sprintf(svcTemplate, "2"), fmt.Sprintf(svcTemplate, "all-broker"))
 	Expect(configMap.Data["envoy.yaml"]).To(Equal(expected))
 }

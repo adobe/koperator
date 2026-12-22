@@ -19,7 +19,9 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
+	"emperror.dev/errors"
 	envoyaccesslog "github.com/envoyproxy/go-control-plane/envoy/config/accesslog/v3"
 	envoybootstrap "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoycluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
@@ -27,9 +29,12 @@ import (
 	envoyendpoint "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoylistener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	envoyroute "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
+	envoyfileaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/file/v3"
+	celfilterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/filters/cel/v3"
 	envoystdoutaccesslog "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/stream/v3"
 	envoyhttphealthcheck "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	envoyhttprouter "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
+	proxyprotocolv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/proxy_protocol/v3"
 	tls_inspectorv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	envoyhcm "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	envoytcpproxy "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/tcp_proxy/v3"
@@ -57,6 +62,361 @@ import (
 
 // bindAddressAny is the wildcard address Envoy listeners and clusters bind to.
 const bindAddressAny = "0.0.0.0"
+
+// Access-log sampling runtime keys, set via POST /runtime_modify on the admin port.
+// Values are numerators over accessLogSampleDenominator; the rendered default is 0.
+const (
+	// accessLogRuntimeKeyBroker samples the broker and anycast chains.
+	accessLogRuntimeKeyBroker = "access_log.broker_sni_sample_rate"
+	// accessLogRuntimeKeyUnmatched samples the catch-all chain and listener rejections.
+	accessLogRuntimeKeyUnmatched = "access_log.unmatched_sni_sample_rate"
+)
+
+// accessLogSampleDenominator gives the knobs a 0-10000 range (1 == 0.01%).
+const accessLogSampleDenominator = envoytypes.FractionalPercent_TEN_THOUSAND
+
+// Access-log format, split around the chain name. Not built with fmt.Sprintf because
+// go vet reads Envoy's %COMMAND% operators as format verbs.
+const (
+	accessLogFormatPrefix = "[%START_TIME%] chain="
+	accessLogFormatSuffix = " type=%ACCESS_LOG_TYPE% src=%DOWNSTREAM_REMOTE_ADDRESS% peer=%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%" +
+		" local=%DOWNSTREAM_LOCAL_ADDRESS%" +
+		" sni=\"%REQUESTED_SERVER_NAME%\" bytes_recv=%BYTES_RECEIVED% bytes_sent=%BYTES_SENT%" +
+		" duration=%DURATION% flags=%RESPONSE_FLAGS%" +
+		" upstream_cluster=%UPSTREAM_CLUSTER% upstream_host=%UPSTREAM_HOST%" +
+		" upstream_local=%UPSTREAM_LOCAL_ADDRESS% upstream_attempts=%UPSTREAM_REQUEST_ATTEMPT_COUNT%" +
+		" upstream_failure=\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\n"
+)
+
+// accessLogFlushInterval makes long-lived connections log periodically, not only at close.
+const accessLogFlushInterval = 60 * time.Second
+
+// accessLogRuntimeLayerName is shown by the /runtime admin endpoint.
+const accessLogRuntimeLayerName = "admin"
+
+// newAccessLogRuntimeLayer builds the in-memory layer /runtime_modify writes to (lost on restart).
+func newAccessLogRuntimeLayer() *envoybootstrap.LayeredRuntime {
+	return &envoybootstrap.LayeredRuntime{
+		Layers: []*envoybootstrap.RuntimeLayer{{
+			Name: accessLogRuntimeLayerName,
+			LayerSpecifier: &envoybootstrap.RuntimeLayer_AdminLayer_{
+				AdminLayer: &envoybootstrap.RuntimeLayer_AdminLayer{},
+			},
+		}},
+	}
+}
+
+// newRuntimeSampledAccessLog builds a stdout access log for chainName, sampled on runtimeKey.
+func newRuntimeSampledAccessLog(chainName, runtimeKey string) (*envoyaccesslog.AccessLog, error) {
+	fileAccessLog := &envoyfileaccesslog.FileAccessLog{
+		Path: "/dev/stdout",
+		AccessLogFormat: &envoyfileaccesslog.FileAccessLog_LogFormat{
+			LogFormat: &envoycore.SubstitutionFormatString{
+				Format: &envoycore.SubstitutionFormatString_TextFormatSource{
+					TextFormatSource: &envoycore.DataSource{
+						Specifier: &envoycore.DataSource_InlineString{
+							InlineString: accessLogFormatPrefix + chainName + accessLogFormatSuffix,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	pbstFileAccessLog, err := anypb.New(fileAccessLog)
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy file access log config")
+	}
+
+	return &envoyaccesslog.AccessLog{
+		Name: wellknown.FileAccessLog,
+		Filter: &envoyaccesslog.AccessLogFilter{
+			FilterSpecifier: &envoyaccesslog.AccessLogFilter_RuntimeFilter{
+				RuntimeFilter: &envoyaccesslog.RuntimeFilter{
+					RuntimeKey: runtimeKey,
+					// Numerator left unset: 0%, rendered as a bare denominator.
+					PercentSampled: &envoytypes.FractionalPercent{
+						Denominator: accessLogSampleDenominator,
+					},
+					// Already implied on TCP (there is no x-request-id to
+					// pivot on); set to state the intent explicitly.
+					UseIndependentRandomness: true,
+				},
+			},
+		},
+		ConfigType: &envoyaccesslog.AccessLog_TypedConfig{
+			TypedConfig: pbstFileAccessLog,
+		},
+	}, nil
+}
+
+func brokerFilterChainName(brokerId int) string {
+	return fmt.Sprintf("broker_%d", brokerId)
+}
+
+const anycastFilterChainName = "anycast"
+
+// attachAccessLogSampler adds the sampled access log to tcpProxy; the caller must name the
+// filter chain chainName. Lines are also written on upstream connect and every
+// accessLogFlushInterval, each sampled independently.
+func attachAccessLogSampler(tcpProxy *envoytcpproxy.TcpProxy, chainName, runtimeKey string) error {
+	accessLog, err := newRuntimeSampledAccessLog(chainName, runtimeKey)
+	if err != nil {
+		return err
+	}
+	tcpProxy.AccessLog = []*envoyaccesslog.AccessLog{accessLog}
+	tcpProxy.AccessLogOptions = &envoytcpproxy.TcpProxy_TcpAccessLogOptions{
+		AccessLogFlushInterval:    durationpb.New(accessLogFlushInterval),
+		FlushAccessLogOnConnected: true,
+	}
+
+	return nil
+}
+
+// catchallFilterChainName is the chain for unknown or missing SNI; also its stat prefix.
+const catchallFilterChainName = "unmatched_sni"
+
+// blackholeClusterName is the endpoint-less cluster the catch-all routes to (flags=UH).
+const blackholeClusterName = "unmatched-sni-blackhole"
+
+// newCatchallFilterChain builds the catch-all chain: no FilterChainMatch, so it is the
+// fallback, and no TransportSocket, so non-TLS traffic is still logged.
+func newCatchallFilterChain(log logr.Logger) (*envoylistener.FilterChain, error) {
+	tcpProxy := &envoytcpproxy.TcpProxy{
+		StatPrefix: catchallFilterChainName,
+		ClusterSpecifier: &envoytcpproxy.TcpProxy_Cluster{
+			Cluster: blackholeClusterName,
+		},
+	}
+
+	if err := attachAccessLogSampler(tcpProxy, catchallFilterChainName, accessLogRuntimeKeyUnmatched); err != nil {
+		return nil, err
+	}
+
+	filterChain, err := GenerateEnvoyFilterChain(tcpProxy, log)
+	if err != nil {
+		return nil, err
+	}
+	filterChain.Name = catchallFilterChainName
+
+	return filterChain, nil
+}
+
+// listenerRejectedLogName labels connections closed before a chain was chosen,
+// e.g. a malformed PROXY header or a listener filter timeout.
+const listenerRejectedLogName = "listener_rejected"
+
+const celAccessLogFilterName = "envoy.access_loggers.extension_filters.cel"
+
+// newListenerRejectedAccessLog builds the listener access log. Envoy runs it for every
+// connection, so a CEL filter keeps only those that never reached a chain.
+func newListenerRejectedAccessLog() (*envoyaccesslog.AccessLog, error) {
+	accessLog, err := newRuntimeSampledAccessLog(listenerRejectedLogName, accessLogRuntimeKeyUnmatched)
+	if err != nil {
+		return nil, err
+	}
+
+	pbNoFilterChain, err := anypb.New(&celfilterv3.ExpressionFilter{
+		Expression: "xds.filter_chain_name == ''",
+	})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy CEL access log filter config")
+	}
+
+	accessLog.Filter = &envoyaccesslog.AccessLogFilter{
+		FilterSpecifier: &envoyaccesslog.AccessLogFilter_AndFilter{
+			AndFilter: &envoyaccesslog.AndFilter{
+				Filters: []*envoyaccesslog.AccessLogFilter{
+					accessLog.Filter,
+					{
+						FilterSpecifier: &envoyaccesslog.AccessLogFilter_ExtensionFilter{
+							ExtensionFilter: &envoyaccesslog.ExtensionFilter{
+								Name:       celAccessLogFilterName,
+								ConfigType: &envoyaccesslog.ExtensionFilter_TypedConfig{TypedConfig: pbNoFilterChain},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	return accessLog, nil
+}
+
+// newProxyProtocolListenerFilter must precede tls_inspector, as the PROXY header comes
+// before the ClientHello. Headerless connections are accepted, so until the load balancer
+// sends PROXY, clients can set src= themselves; peer= is always the direct address.
+func newProxyProtocolListenerFilter() (*envoylistener.ListenerFilter, error) {
+	pbProxyProtocol, err := anypb.New(&proxyprotocolv3.ProxyProtocol{
+		AllowRequestsWithoutProxyProtocol: true,
+	})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy proxy protocol listener filter config")
+	}
+
+	return &envoylistener.ListenerFilter{
+		Name: wellknown.ProxyProtocol,
+		ConfigType: &envoylistener.ListenerFilter_TypedConfig{
+			TypedConfig: pbProxyProtocol,
+		},
+	}, nil
+}
+
+// newBlackholeCluster sets an empty LoadAssignment, which Envoy requires for STATIC clusters.
+func newBlackholeCluster() *envoycluster.Cluster {
+	return &envoycluster.Cluster{
+		Name:                 blackholeClusterName,
+		ClusterDiscoveryType: &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STATIC},
+		ConnectTimeout:       durationpb.New(100 * time.Millisecond),
+		LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
+			ClusterName: blackholeClusterName,
+		},
+	}
+}
+
+// The admin API listens on an abstract Unix socket, private to the pod. The admin port is
+// served by a gate that proxies GETs, allows POST /runtime_modify only for the sampling
+// keys and answers 403 otherwise; Envoy cannot restrict these by itself.
+const (
+	adminPipePath    = "@koperator-envoy-admin"
+	adminClusterName = "envoy-admin"
+	adminGateName    = "admin_gate"
+)
+
+// adminRuntimeModifyRegex matches a /runtime_modify :path setting only the sampling keys.
+// Hand-written because Envoy caps RE2 program size at 100; TestAdminRuntimeModifyRegex
+// keeps it in sync with the key constants.
+const adminRuntimeModifyRegex = `^/runtime_modify\?(?:access_log\.(?:broker|unmatched)_sni_sample_rate=[0-9]*&?)+$`
+
+func adminPipeAddress() *envoycore.Address {
+	return &envoycore.Address{
+		Address: &envoycore.Address_Pipe{Pipe: &envoycore.Pipe{Path: adminPipePath}},
+	}
+}
+
+func exactHeaderMatcher(name, value string) *envoyroute.HeaderMatcher {
+	return &envoyroute.HeaderMatcher{
+		Name: name,
+		HeaderMatchSpecifier: &envoyroute.HeaderMatcher_StringMatch{
+			StringMatch: &envoytypesmatcher.StringMatcher{
+				MatchPattern: &envoytypesmatcher.StringMatcher_Exact{Exact: value},
+			},
+		},
+	}
+}
+
+func newAdminGateListener(adminPort int32) (*envoylistener.Listener, error) {
+	toAdmin := &envoyroute.Route_Route{
+		Route: &envoyroute.RouteAction{
+			ClusterSpecifier: &envoyroute.RouteAction_Cluster{Cluster: adminClusterName},
+		},
+	}
+	allPaths := &envoyroute.RouteMatch_Prefix{Prefix: "/"}
+
+	pbRouter, err := anypb.New(&envoyhttprouter.Router{})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy admin gate router config")
+	}
+
+	pbHcm, err := anypb.New(&envoyhcm.HttpConnectionManager{
+		StatPrefix: adminGateName,
+		RouteSpecifier: &envoyhcm.HttpConnectionManager_RouteConfig{
+			RouteConfig: &envoyroute.RouteConfiguration{
+				Name: adminGateName,
+				VirtualHosts: []*envoyroute.VirtualHost{{
+					Name:    "admin",
+					Domains: []string{"*"},
+					Routes: []*envoyroute.Route{
+						{
+							// Envoy answers GET on a mutating endpoint with 405.
+							Match: &envoyroute.RouteMatch{
+								PathSpecifier: allPaths,
+								Headers:       []*envoyroute.HeaderMatcher{exactHeaderMatcher(":method", "GET")},
+							},
+							Action: toAdmin,
+						},
+						{
+							Match: &envoyroute.RouteMatch{
+								PathSpecifier: allPaths,
+								Headers: []*envoyroute.HeaderMatcher{
+									exactHeaderMatcher(":method", "POST"),
+									{
+										Name: ":path",
+										HeaderMatchSpecifier: &envoyroute.HeaderMatcher_StringMatch{
+											StringMatch: &envoytypesmatcher.StringMatcher{
+												MatchPattern: &envoytypesmatcher.StringMatcher_SafeRegex{
+													SafeRegex: &envoytypesmatcher.RegexMatcher{Regex: adminRuntimeModifyRegex},
+												},
+											},
+										},
+									},
+								},
+							},
+							Action: toAdmin,
+						},
+						{
+							Match: &envoyroute.RouteMatch{PathSpecifier: allPaths},
+							Action: &envoyroute.Route_DirectResponse{
+								DirectResponse: &envoyroute.DirectResponseAction{
+									Status: 403,
+									Body: &envoycore.DataSource{
+										Specifier: &envoycore.DataSource_InlineString{
+											InlineString: "forbidden by the koperator admin gate\n",
+										},
+									},
+								},
+							},
+						},
+					},
+				}},
+			},
+		},
+		HttpFilters: []*envoyhcm.HttpFilter{{
+			Name:       wellknown.Router,
+			ConfigType: &envoyhcm.HttpFilter_TypedConfig{TypedConfig: pbRouter},
+		}},
+	})
+	if err != nil {
+		return nil, errors.WrapIf(err, "could not marshall envoy admin gate config")
+	}
+
+	return &envoylistener.Listener{
+		Name: adminGateName,
+		Address: &envoycore.Address{
+			Address: &envoycore.Address_SocketAddress{
+				SocketAddress: &envoycore.SocketAddress{
+					Address:       bindAddressAny,
+					PortSpecifier: &envoycore.SocketAddress_PortValue{PortValue: uint32(adminPort)},
+				},
+			},
+		},
+		FilterChains: []*envoylistener.FilterChain{{
+			Filters: []*envoylistener.Filter{{
+				Name:       wellknown.HTTPConnectionManager,
+				ConfigType: &envoylistener.Filter_TypedConfig{TypedConfig: pbHcm},
+			}},
+		}},
+	}, nil
+}
+
+func newAdminCluster() *envoycluster.Cluster {
+	return &envoycluster.Cluster{
+		Name:                 adminClusterName,
+		ClusterDiscoveryType: &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STATIC},
+		ConnectTimeout:       durationpb.New(time.Second),
+		LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
+			ClusterName: adminClusterName,
+			Endpoints: []*envoyendpoint.LocalityLbEndpoints{{
+				LbEndpoints: []*envoyendpoint.LbEndpoint{{
+					HostIdentifier: &envoyendpoint.LbEndpoint_Endpoint{
+						Endpoint: &envoyendpoint.Endpoint{Address: adminPipeAddress()},
+					},
+				}},
+			}},
+		},
+	}
+}
 
 func (r *Reconciler) configMap(log logr.Logger, extListener v1beta1.ExternalListenerConfig,
 	ingressConfig v1beta1.IngressConfig, ingressConfigName, defaultIngressConfigName string) runtime.Object {
@@ -306,18 +666,7 @@ func GenerateEnvoyFilterChain(tcpProxy *envoytcpproxy.TcpProxy, log logr.Logger)
 // GenerateEnvoyConfig generate envoy configuration file
 func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalListenerConfig, ingressConfig v1beta1.IngressConfig,
 	ingressConfigName, defaultIngressConfigName string, log logr.Logger) string {
-	adminConfig := envoybootstrap.Admin{
-		Address: &envoycore.Address{
-			Address: &envoycore.Address_SocketAddress{
-				SocketAddress: &envoycore.SocketAddress{
-					Address: bindAddressAny,
-					PortSpecifier: &envoycore.SocketAddress_PortValue{
-						PortValue: uint32(ingressConfig.EnvoyConfig.GetEnvoyAdminPort()),
-					},
-				},
-			},
-		},
-	}
+	adminConfig := envoybootstrap.Admin{Address: adminPipeAddress()}
 
 	var listeners []*envoylistener.Listener
 	var clusters []*envoycluster.Cluster
@@ -343,6 +692,12 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 				},
 			}
 
+			brokerChainName := brokerFilterChainName(brokerId)
+			if err := attachAccessLogSampler(tcpProxy, brokerChainName, accessLogRuntimeKeyBroker); err != nil {
+				log.Error(err, "Unable to generate broker envoy access log")
+				return ""
+			}
+
 			if elistener.TLSEnabled() {
 				filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, func() string {
 					// Broker IDs are always within valid range for int32 conversion
@@ -364,6 +719,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 					return ""
 				}
 			}
+
+			filterChain.Name = brokerChainName
 
 			brokerPort := func() int32 {
 				// Broker IDs are always within valid range for int32 conversion
@@ -440,6 +797,11 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		},
 	}
 
+	if err := attachAccessLogSampler(tcpProxy, anycastFilterChainName, accessLogRuntimeKeyBroker); err != nil {
+		log.Error(err, "Unable to generate anycast envoy access log")
+		return ""
+	}
+
 	// Create TLS anycast broker listener
 	if elistener.TLSEnabled() {
 		filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, ingressConfig.HostnameOverride, log)
@@ -455,7 +817,20 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		}
 	}
 
+	filterChain.Name = anycastFilterChainName
+
 	tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], filterChain)
+
+	// TLS only: plaintext listeners already have an unrestricted chain, and Envoy
+	// rejects two chains with identical match rules.
+	if elistener.TLSEnabled() {
+		catchallChain, err := newCatchallFilterChain(log)
+		if err != nil {
+			log.Error(err, "Unable to generate catch-all envoy filter chain")
+			return ""
+		}
+		tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], catchallChain)
+	}
 
 	// sort the tempListeners map for consistent results
 	ports := make([]int, 0, len(tempListeners))
@@ -484,7 +859,19 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		}
 
 		if elistener.TLSEnabled() {
+			proxyProtocolFilter, err := newProxyProtocolListenerFilter()
+			if err != nil {
+				log.Error(err, "Unable to generate envoy proxy protocol listener filter")
+				return ""
+			}
+			listenerRejectedLog, err := newListenerRejectedAccessLog()
+			if err != nil {
+				log.Error(err, "Unable to generate envoy listener access log")
+				return ""
+			}
+			newListener.AccessLog = []*envoyaccesslog.AccessLog{listenerRejectedLog}
 			newListener.ListenerFilters = []*envoylistener.ListenerFilter{
+				proxyProtocolFilter,
 				{
 					Name: "tls_inspector",
 					ConfigType: &envoylistener.ListenerFilter_TypedConfig{
@@ -502,6 +889,17 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		return ""
 	}
 	listeners = append(listeners, healthCheckListener)
+
+	adminGateListener, err := newAdminGateListener(ingressConfig.EnvoyConfig.GetEnvoyAdminPort())
+	if err != nil {
+		log.Error(err, "Unable to generate envoy admin gate listener")
+		return ""
+	}
+	listeners = append(listeners, adminGateListener)
+
+	if elistener.TLSEnabled() {
+		clusters = append(clusters, newBlackholeCluster())
+	}
 
 	clusters = append(clusters, &envoycluster.Cluster{
 		Name:           envoyutils.AllBrokerEnvoyConfigName,
@@ -576,6 +974,8 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		},
 	})
 
+	clusters = append(clusters, newAdminCluster())
+
 	config := envoybootstrap.Bootstrap_StaticResources{
 		Listeners: listeners,
 		Clusters:  clusters,
@@ -583,6 +983,7 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 	generatedConfig := envoybootstrap.Bootstrap{
 		Admin:           &adminConfig,
 		StaticResources: &config,
+		LayeredRuntime:  newAccessLogRuntimeLayer(),
 	}
 	marshaller := &protojson.MarshalOptions{}
 	marshalledProtobufConfig, err := marshaller.Marshal(&generatedConfig)
