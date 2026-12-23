@@ -28,7 +28,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	banzaicloudv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
+	controllerMocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
+	"github.com/banzaicloud/koperator/pkg/scale"
 )
 
 const defaultBrokerConfigGroup = "default"
@@ -191,4 +193,18 @@ func resetMockKafkaClient(kafkaCluster *banzaicloudv1beta1.KafkaCluster) {
 
 	// delete all acls
 	_ = mockKafkaClient.DeleteUserACLs("", "")
+}
+
+func newScaleFactoryForCluster(
+	target *banzaicloudv1beta1.KafkaCluster,
+	mock scale.CruiseControlScaler,
+) func(ctx context.Context, kafkaCluster *banzaicloudv1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+	targetKey := types.NamespacedName{Namespace: target.Namespace, Name: target.Name}
+	noop := controllerMocks.NewNoopCruiseControlScaler()
+	return func(ctx context.Context, kafkaCluster *banzaicloudv1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+		if kafkaCluster != nil && kafkaCluster.Namespace == targetKey.Namespace && kafkaCluster.Name == targetKey.Name {
+			return mock, nil
+		}
+		return noop, nil
+	}
 }
