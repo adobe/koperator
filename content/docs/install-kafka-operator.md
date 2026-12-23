@@ -21,7 +21,7 @@ For the release defaults and supported Kubernetes versions, see
 
 ### Install cert-manager with Helm {#install-cert-manager-with-helm}
 
-Koperator uses [cert-manager](https://cert-manager.io) for issuing certificates to clients and brokers and cert-manager is required for TLS-encrypted client connections. It is recommended to deploy and configure a cert-manager instance if there is none in your environment yet.
+Koperator uses [cert-manager](https://cert-manager.io) for issuing certificates to clients and brokers and cert-manager is required for TLS-encrypted client connections. When you install Koperator, set `certManager.enabled=true` to use it (see [Install Koperator](#install-kafka-operator-with-helm)). It is recommended to deploy and configure a cert-manager instance if there is none in your environment yet.
 
 > Note:
 > - Koperator 0.24.0 and newer versions support cert-manager 1.10.0+ (which is a requirement for Red Hat OpenShift)
@@ -547,6 +547,21 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version {{< param "latest_version" >}} --namespace=kafka --create-namespace --skip-crds
     ```
 
+    By default, this install needs no cluster-wide permissions. The chart creates only a `Role` and a `RoleBinding`, and Koperator watches only the release namespace (`kafka` here). Features that need cluster-wide permissions are off by default. Turn them on with these values:
+
+    | Value | When to set it |
+    | --- | --- |
+    | `certManager.enabled=true` | TLS with cert-manager (see {{% xref "/docs/ssl.md" %}}). Add `--set certManager.namespace=<namespace>` if cert-manager is not in `cert-manager`. |
+    | `rbac.nodeAccess.enabled=true` | [Rack awareness]({{< relref "/docs/rackawareness/index.md" >}}), or NodePort listeners that set `nodePortNodeAddressType` |
+    | `webhook.enabled=true` | The validating webhook for `KafkaCluster` and `KafkaTopic`. Without it, a `KafkaTopic` whose `spec.name` already exists in Kafka takes over that topic, and deleting the `KafkaTopic` deletes the topic and its data. |
+    | `certSigning.enabled=true` | `KafkaUser` with the `k8s-csr` backend |
+    | `prometheusMetrics.authProxy.enabled=true` | Metrics served over HTTPS through `kube-rbac-proxy` |
+    | `operator.namespaces=""` | Watch all namespaces. To watch specific namespaces instead, set a comma-separated list. |
+
+    A cluster admin must install the chart when you set any of these values, except a list in `operator.namespaces`. A list needs rights only in the listed namespaces, which must exist. An empty value (all namespaces) needs a cluster admin. To install as a namespace admin, or to watch namespaces that you have no rights in, see the [chart README](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/charts/kafka-operator/README.md#permissions).
+
+    > Note: Koperator checks its access to each watched namespace only when it starts. It logs and skips a namespace that it cannot use, and it does not start if it can use none. After permissions change, restart it: `kubectl rollout restart deployment --namespace=kafka --selector=app.kubernetes.io/instance=kafka-operator,app.kubernetes.io/component=operator`.
+
     #### Pull and inspect the chart before installation
 
     ```bash
@@ -588,8 +603,10 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
 
     ```bash
     NAME                                       READY   STATUS    RESTARTS   AGE
-    kafka-operator-operator-8458b45587-286f9   2/2     Running   0          62s
+    kafka-operator-operator-8458b45587-286f9   1/1     Running   0          62s
     ```
+
+    With `prometheusMetrics.authProxy.enabled=true`, the pod also runs the `kube-rbac-proxy` container and shows `2/2`.
 
 ### Deploy a Kafka cluster {#deploy-a-kafka-cluster}
 
@@ -605,7 +622,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
         -f https://raw.githubusercontent.com/adobe/koperator/v{{< param "latest_version" >}}/config/samples/simplekafkacluster.yaml
         ```
 
-    - To create a sample Kafka cluster that allows TLS-encrypted client connections, run the following command. For details on the configuration parameters related to SSL, see {{% xref "/docs/ssl.md#enable-ssl" %}}.
+    - To create a sample Kafka cluster that allows TLS-encrypted client connections, install Koperator with `--set certManager.enabled=true` first, and then run the following command. For details on the configuration parameters related to SSL, see {{% xref "/docs/ssl.md#enable-ssl" %}}.
 
         ```bash
         kubectl create \
@@ -671,7 +688,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     kafka-1-c2spf                              1/1     Running   0          93s
     kafka-2-p6sg2                              1/1     Running   0          92s
     kafka-cruisecontrol-776f49fdbb-rjhp8       1/1     Running   0          51s
-    kafka-operator-operator-7d47f65d86-2mx6b   2/2     Running   0          13m
+    kafka-operator-operator-7d47f65d86-2mx6b   1/1     Running   0          13m
     ```
 
 1. If prometheus-operator is deployed, create a Prometheus instance and corresponding ServiceMonitors for Koperator.
@@ -708,7 +725,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     kafka-1-swps9                             1/1     Running   0          15m
     kafka-2-lppzr                             1/1     Running   0          15m
     kafka-cruisecontrol-fb659b84b-7cwpn       1/1     Running   0          15m
-    kafka-operator-operator-8bb75c7fb-7w4lh   2/2     Running   0          17m
+    kafka-operator-operator-8bb75c7fb-7w4lh   1/1     Running   0          17m
     prometheus-kafka-prometheus-0             2/2     Running   0          16m
     ```
 

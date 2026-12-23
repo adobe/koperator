@@ -194,6 +194,8 @@ The node IP of the node where the broker pod is scheduled will be used in the ad
 Its value determines which IP or domain name of the Kubernetes node will be used, the possible values are: Hostname, ExternalIP, InternalIP, InternalDNS and ExternalDNS.  
 The hostNameOverride and nodePortExternalIP must not be specified in this case.
 
+The operator must be able to read the nodes. Install or upgrade the Helm chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin. The chart does not grant this by default.
+
 ```yaml
 brokers:
 - id: 0

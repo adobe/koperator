@@ -13,7 +13,7 @@ The following tips and commands can help you to troubleshoot your Koperator inst
 
     ```bash
     NAME                                          READY   STATUS      RESTARTS   AGE
-    kafka-operator-operator-6968c67c7b-9d2xq   2/2     Running   0          10m
+    kafka-operator-operator-6968c67c7b-9d2xq   1/1     Running   0          10m
     ```
 
 1. Verify that the Kafka broker pods are running. Issue the following command: `kubectl get pods -n kafka`
@@ -25,7 +25,7 @@ The following tips and commands can help you to troubleshoot your Koperator inst
     kafka-1-2nhj5                              1/1     Running   0          3h15m
     kafka-2-z4t84                              1/1     Running   0          3h15m
     kafka-cruisecontrol-7f77ccf997-cqhsw       1/1     Running   1          3h15m
-    kafka-operator-operator-6968c67c7b-9d2xq   2/2     Running   0          3h17m
+    kafka-operator-operator-6968c67c7b-9d2xq   1/1     Running   0          3h17m
     prometheus-kafka-prometheus-0              2/2     Running   1          3h16m
     ```
 
@@ -201,7 +201,7 @@ Before asking for help, prepare the following information to make troubleshootin
 - Koperator version
 - Kubernetes version (**kubectl version**)
 - Helm/chart version (if you installed the Koperator with Helm)
-- Koperator logs, for example **kubectl logs kafka-operator-operator-6968c67c7b-9d2xq manager -n kafka** and **kubectl logs kafka-operator-operator-6968c67c7b-9d2xq kube-rbac-proxy -n kafka**
+- Koperator logs, for example **kubectl logs kafka-operator-operator-6968c67c7b-9d2xq manager -n kafka** (and, if `prometheusMetrics.authProxy.enabled=true`, **kubectl logs kafka-operator-operator-6968c67c7b-9d2xq kube-rbac-proxy -n kafka**)
 - Kafka broker logs
 - Koperator configuration
 - Kafka cluster configuration (**kubectl describe KafkaCluster kafka -n kafka**)
