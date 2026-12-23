@@ -20,6 +20,8 @@ When the `broker.rack` configuration option is enabled on the Kafka brokers, Kaf
 
 ## Enable rack awareness
 
+The operator reads the labels of the nodes that run the brokers. By default, the Helm chart does not give it permission to read `Nodes`. Install or upgrade the chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin. Without it, the operator logs an error that it needs the `get` permission on `nodes`.
+
 Enabling rack awareness on a production cluster in a cloud environment is essential, since regions, nodes, and network partitions may vary.
 
 To configure rack awareness, add the following to the **spec** section of your KafkaCluster CRD.

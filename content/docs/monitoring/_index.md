@@ -155,7 +155,10 @@ instrumentation, not proof of improved performance.
 
 The change does not alter authentication or scraping routes. These are operator
 metrics, not the Kafka JMX endpoint on port 9020. Keep the Helm chart's
-`prometheusMetrics` configuration and its authentication proxy. If your
+`prometheusMetrics` configuration. The authentication proxy is off by default,
+so the operator serves metrics over plain HTTP. To serve them through the proxy,
+install with `prometheusMetrics.authProxy.enabled=true`, which needs a cluster
+admin. If your
 deployment uses a PodMonitor, enable `prometheusMetrics.podMonitor.enabled`.
 
 ## Cruise Control result persistence

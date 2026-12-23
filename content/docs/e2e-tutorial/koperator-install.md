@@ -80,7 +80,7 @@ Now install the Koperator using the OCI Helm chart:
 # "latest" tag, so --version is required)
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --namespace=kafka \
-  --set webhook.enabled=false \
+  --set rbac.nodeAccess.enabled=true \
   --version {{< param "latest_version" >}} \
   --skip-crds
 
@@ -117,7 +117,7 @@ kubectl logs -l app.kubernetes.io/instance=kafka-operator -c manager -n kafka
 **Expected output:**
 ```
 NAME                                    READY   STATUS    RESTARTS   AGE
-kafka-operator-operator-xyz123-abc456   2/2     Running   0          2m
+kafka-operator-operator-xyz123-abc456   1/1     Running   0          2m
 ```
 
 ### Check Operator Services
@@ -151,14 +151,14 @@ The Koperator installation includes several components:
 
 ### Webhook (Disabled)
 - **Purpose**: Admission control and validation
-- **Status**: Disabled in this tutorial for simplicity
-- **Production Note**: Should be enabled in production environments
+- **Status**: Disabled by default, and in this tutorial
+- **Production Note**: Enable it with `webhook.enabled=true`, which needs a cluster admin. Without it, a `KafkaTopic` whose `spec.name` already exists in Kafka takes over that topic, and deleting the `KafkaTopic` deletes the topic and its data
 
 ### RBAC Resources
 The operator creates several RBAC resources:
 - ServiceAccount
-- ClusterRole and ClusterRoleBinding
 - Role and RoleBinding
+- ClusterRole and ClusterRoleBinding, only for the features that need them. This tutorial sets `rbac.nodeAccess.enabled=true` so that rack awareness can read the nodes.
 
 ```bash
 # Check RBAC resources
@@ -183,7 +183,8 @@ kubectl get deployment kafka-operator-operator -n kafka -o jsonpath='{.spec.temp
 
 The operator is configured with the following key settings:
 
-- **Webhook disabled**: Simplifies the tutorial setup
+- **Node access enabled**: The tutorial cluster uses rack awareness, which reads the nodes
+- **Webhook disabled**: The chart default
 - **Namespace**: Operates in the `kafka` namespace
 - **Image**: Uses the official Adobe Koperator image
 - **Version**: {{< param "latest_version" >}}
@@ -257,7 +258,7 @@ helm list -n kafka
 helm uninstall kafka-operator -n kafka
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --namespace=kafka \
-  --set webhook.enabled=false \
+  --set rbac.nodeAccess.enabled=true \
   --version {{< param "latest_version" >}} \
   --skip-crds
 ```
@@ -297,7 +298,7 @@ kafkausers.kafka.banzaicloud.io                2024-01-15T10:30:00Z
 
 === Operator Pod ===
 NAME                                    READY   STATUS    RESTARTS   AGE
-kafka-operator-operator-xyz123-abc456   2/2     Running   0          5m
+kafka-operator-operator-xyz123-abc456   1/1     Running   0          5m
 
 === Ready for Kafka Cluster Deployment ===
 No resources found in kafka namespace.

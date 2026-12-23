@@ -104,7 +104,7 @@ kubectl auth can-i create kafkaclusters --as=system:serviceaccount:kafka:kafka-o
 helm uninstall kafka-operator -n kafka
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --namespace=kafka \
-  --set webhook.enabled=false \
+  --set rbac.nodeAccess.enabled=true \
   --version {{< param "latest_version" >}} \
   --skip-crds
 ```

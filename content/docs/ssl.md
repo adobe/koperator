@@ -8,6 +8,8 @@ The Koperator makes securing your Apache Kafka cluster with SSL simple.
 
 ## Enable SSL encryption in Apache Kafka {#enable-ssl}
 
+> Note: Operator-managed certificates, for the KafkaCluster listeners and for `KafkaUser` resources, use cert-manager. Install the Helm chart with `--set certManager.enabled=true` (and `--set certManager.namespace=<namespace>` if cert-manager is not in `cert-manager`). The chart no longer enables it by default. It needs a cluster admin, and it also watches the cert-manager namespace. For `KafkaUser` with the `k8s-csr` backend, set `certSigning.enabled=true` instead. This also needs a cluster admin.
+
 To create an Apache Kafka cluster which has listener(s) with SSL encryption enabled, you must enable SSL encryption and configure the secrets in the **listenersConfig** section of your **KafkaCluster** Custom Resource. You can either provide your own CA certificate and the corresponding private key, or let the operator to create them for you from your cluster configuration. Using **sslSecrets**, Koperator generates client and server certificates signed using CA. The server certificate is shared across listeners. The client certificate is used by the Koperator, Cruise Control, and Cruise Control Metrics Reporter to communicate Kafka brokers using listener with SSL enabled.
 
 Providing custom certificates per listener is supported from Koperator version 0.21.0+. Having configurations where certain external listeners use user provided certificates while others rely on the auto-generated ones provided by Koperator are also supported. See details below.
