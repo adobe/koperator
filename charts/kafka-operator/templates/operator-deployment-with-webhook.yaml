@@ -119,6 +119,13 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app.kubernetes.io/component: operator
   replicas: {{ .Values.replicaCount }}
+  # An upgrade from a chart without --leader-election-id changes the ID, so stop the old pods first.
+  # Not "Recreate": server-side apply rejects that change on an existing Deployment.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 100%
   template:
     metadata:
       annotations:
@@ -168,6 +175,7 @@ spec:
             - /manager
           args:
             - --enable-leader-election
+            - --leader-election-id={{ include "kafka-operator.fullname" . }}-leader-election
             - --cert-manager-namespace={{ .Values.certManager.namespace }}
             - --cert-manager-enabled={{ .Values.certManager.enabled }}
             - --contour-enabled={{ .Values.contour.enabled }}
@@ -184,8 +192,8 @@ spec:
           {{- else }}
             - --disable-webhooks
           {{- end }}
-          {{- if .Values.operator.namespaces }}
-            - --namespaces={{ .Values.operator.namespaces }}
+          {{- with include "kafka-operator.watchedNamespaces" . | fromJsonArray }}
+            - --namespaces={{ join "," . }}
           {{- end }}
           {{- if .Values.operator.verboseLogging }}
             - --verbose

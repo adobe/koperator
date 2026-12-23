@@ -108,6 +108,14 @@ jobs:
             done
           done
 
+      # Runs first: it needs a cluster that has no dependencies yet, and it removes what it creates.
+      - name: Run namespaced install E2E test
+        env:
+           KUBECONFIG: ${{ steps.setup-kind.outputs.kubeconfig }}
+        run: |
+          rm -f go.work go.work.sum
+          E2E_SCENARIO=namespaced IMG_E2E=$REPOSITORY:$GITHUB_SHA make test-e2e
+
       - name: Run E2E tests
         env:
            KUBECONFIG: ${{ steps.setup-kind.outputs.kubeconfig }}
@@ -131,7 +139,7 @@ jobs:
           echo "::group::all pods"
           kubectl get pods -A -o wide
           echo "::endgroup::"
-          for ns in cert-manager projectcontour zookeeper prometheus kafka; do
+          for ns in cert-manager projectcontour zookeeper prometheus kafka koperator-tenant; do
             echo "::group::namespace ${ns}"
             kubectl get pods -n "${ns}" -o wide
             echo "----- events (${ns}) -----"

@@ -23,3 +23,4 @@ spec:
         - "--cert-manager-namespace=cert-manager"
         - "--metrics-addr=127.0.0.1:8080"
         - "--enable-leader-election"
+        - "--leader-election-id=koperator-leader-election"

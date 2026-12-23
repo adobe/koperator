@@ -10,6 +10,12 @@ spec:
     matchLabels:
       control-plane: controller-manager
   replicas: 1
+  # An upgrade from a manifest without --leader-election-id changes the ID, so stop the old pods first.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 100%
   template:
     metadata:
       labels:
@@ -20,6 +26,7 @@ spec:
         - /manager
         args:
         - --enable-leader-election
+        - --leader-election-id=koperator-leader-election
         image: ghcr.io/adobe/koperator:latest # renovate: datasource=docker depName=ghcr.io/adobe/koperator
         name: manager
         livenessProbe:

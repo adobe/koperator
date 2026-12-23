@@ -134,6 +134,11 @@ OCI registries have no floating "latest" tag, so `--version` is required (replac
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version 0.34.0 --namespace=kafka --create-namespace --skip-crds
 ```
 
+With default values, the chart needs only namespaced permissions, and the operator watches the release namespace.
+TLS with cert-manager, rack awareness, the validating webhook and watching all namespaces need extra settings.
+See [Permissions](charts/kafka-operator/README.md#permissions). If you upgrade an existing install, read the
+[upgrade notes](charts/kafka-operator/README.md#upgrading-the-chart) first.
+
 #### Pull and inspect the chart before installation
 
 ```sh

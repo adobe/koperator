@@ -32,6 +32,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -47,10 +48,13 @@ import (
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"golang.org/x/sync/singleflight"
+	certsigningreqv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	contour "github.com/projectcontour/contour/apis/projectcontour/v1"
 
@@ -59,6 +63,7 @@ import (
 	"github.com/banzaicloud/koperator/controllers"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
+	"github.com/banzaicloud/koperator/pkg/rbac/access"
 	"github.com/banzaicloud/koperator/pkg/scale"
 	"github.com/banzaicloud/koperator/pkg/util"
 	"github.com/banzaicloud/koperator/pkg/webhooks"
@@ -87,6 +92,8 @@ func init() {
 	_ = banzaicloudv1beta1.AddToScheme(scheme)
 
 	_ = contour.AddToScheme(scheme)
+
+	_ = certv1.AddToScheme(scheme)
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -105,12 +112,15 @@ func main() {
 		contourEnabled                    bool
 		maxKafkaTopicConcurrentReconciles int
 		healthProbesAddr                  string
+		leaderElectionID                  string
 	)
 
 	flag.StringVar(&namespaces, "namespaces", "", "Comma separated list of namespaces where operator listens for resources")
 	flag.StringVar(&metricsAddr, "metrics-addr", ":8080", "The address the metric endpoint binds to.")
 	flag.BoolVar(&enableLeaderElection, "enable-leader-election", false,
 		"Enable leader election for controller manager. Enabling this will ensure there is only one active controller manager.")
+	flag.StringVar(&leaderElectionID, "leader-election-id", "",
+		"Name of the leader election Lease. Keep it the same across upgrades. If empty, it is derived from the watched namespaces.")
 	flag.BoolVar(&webhookDisabled, "disable-webhooks", false, "Disable webhooks used to validate custom resources")
 	flag.StringVar(&webhookCertDir, "tls-cert-dir", "/etc/webhook/certs", "The directory with a tls.key and tls.crt for serving HTTPS requests")
 	flag.IntVar(&webhookServerPort, "webhook-server-port", 9443, "The port that the webhook server serves at")
@@ -124,16 +134,8 @@ func main() {
 	flag.Parse()
 	ctrl.SetLogger(util.CreateLogger(verboseLogging, developmentLogging))
 
-	// adding indexers to KafkaTopics so that the KafkaTopic admission webhooks could work
-	ctx := context.Background()
-
-	// When operator is started to watch resources in a specific set of namespaces, we use the MultiNamespacedCacheBuilder cache.
-	// In this scenario, it is also suggested to restrict the provided authorization to this namespace by replacing the default
-	// ClusterRole and ClusterRoleBinding to Role and RoleBinding respectively
-	// For further information see the kubernetes documentation about
-	// Using [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+	// An empty list means all namespaces. The Helm chart passes the watched namespaces.
 	var namespaceList []string
-	watchedNamespaces := make(map[string]cache.Config)
 	if namespaces != "" {
 		namespaceList = strings.Split(namespaces, ",")
 	} else {
@@ -141,12 +143,25 @@ func main() {
 		namespaceList = strings.Split(namespaces, ",")
 	}
 	for i := range namespaceList {
-		watchedNamespaces[strings.TrimSpace(namespaceList[i])] = cache.Config{}
+		namespaceList[i] = strings.TrimSpace(namespaceList[i])
+	}
+
+	// adding indexers to KafkaTopics so that the KafkaTopic admission webhooks could work
+	ctx := context.Background()
+
+	if namespaces != "" {
+		namespaceList = watchAccessibleNamespaces(ctx, namespaceList)
+	}
+	watchedNamespaces := make(map[string]cache.Config)
+	for _, namespace := range namespaceList {
+		watchedNamespaces[namespace] = cache.Config{}
 	}
 
 	// hash the watched namespaces to allow for more than one operator deployment per namespace
 	// same watched namespaces will return the same hash so only one operator will be active
-	leaderElectionID := fmt.Sprintf("%s-%x", "controller-leader-election-helper", util.GetMD5Hash(namespaces))
+	if leaderElectionID == "" {
+		leaderElectionID = fmt.Sprintf("%s-%x", "controller-leader-election-helper", util.GetMD5Hash(namespaces))
+	}
 	setupLog.Info("Using leader electrion id", "LeaderElectionID", leaderElectionID, "watched namespaces", namespaceList)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -162,6 +177,13 @@ func main() {
 			BindAddress: metricsAddr,
 		},
 		Cache: cache.Options{DefaultNamespaces: watchedNamespaces},
+		// Read these from the API server. An informer needs cluster-wide list and watch, and without
+		// them a cached Get blocks instead of returning the permission error.
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{
+			&corev1.Node{},
+			&certv1.ClusterIssuer{},
+			&certsigningreqv1.CertificateSigningRequest{},
+		}}},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
@@ -175,11 +197,6 @@ func main() {
 
 	if err = addReadinessChecks(mgr, webhookDisabled); err != nil {
 		setupLog.Error(err, "unable to start /readyz endpoint")
-		os.Exit(1)
-	}
-
-	if err := certv1.AddToScheme(mgr.GetScheme()); err != nil {
-		setupLog.Error(err, "")
 		os.Exit(1)
 	}
 
@@ -290,6 +307,30 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// watchAccessibleNamespaces returns the namespaces that the operator has access to, and logs the others.
+func watchAccessibleNamespaces(ctx context.Context, namespaces []string) []string {
+	c, err := client.New(ctrl.GetConfigOrDie(), client.Options{})
+	if err != nil {
+		setupLog.Error(err, "unable to create client")
+		os.Exit(1)
+	}
+	accessible, missing, err := access.Check(ctx, c, namespaces)
+	if err != nil {
+		setupLog.Error(err, "unable to check namespace access")
+		os.Exit(1)
+	}
+	for namespace, permissions := range missing {
+		setupLog.Info("skipping namespace, the operator does not have access to it. Restart the operator after fixing permissions on this namespace",
+			"namespace", namespace, "missingPermissions", permissions)
+	}
+	// an empty list would make the manager watch all namespaces
+	if len(accessible) == 0 {
+		setupLog.Error(errors.New("no accessible namespace"), "the operator does not have access to any watched namespace", "namespaces", namespaces)
+		os.Exit(1)
+	}
+	return accessible
 }
 
 func addReadinessChecks(mgr ctrl.Manager, webhookDisabled bool) error {

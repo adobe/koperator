@@ -70,3 +70,15 @@ Sidecar volume implementation details
     {{- toYaml . -}}
 {{- end }}
 {{- end}}
+
+{{/*
+Namespaces that the operator watches, as a JSON list. An empty list means all namespaces.
+*/}}
+{{- define "kafka-operator.watchedNamespaces" -}}
+{{- $namespaces := list -}}
+{{- range splitList "," (tpl (.Values.operator.namespaces | default "") .) -}}
+{{- with trim . }}{{ $namespaces = append $namespaces . }}{{ end -}}
+{{- end -}}
+{{- if and $namespaces (or .Values.certManager.enabled .Values.certSigning.enabled) }}{{ $namespaces = append $namespaces .Values.certManager.namespace }}{{ end -}}
+{{- $namespaces | uniq | toJson -}}
+{{- end -}}

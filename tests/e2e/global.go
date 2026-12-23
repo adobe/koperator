@@ -74,6 +74,9 @@ var (
 			// CRD), so enable the operator's Contour integration to exercise it.
 			SetValues: map[string]string{
 				"contour.enabled": trueString,
+				// The scenarios use cluster-wide features that are off by default.
+				"certManager.enabled": trueString,
+				"webhook.enabled":     trueString,
 			},
 		}
 		// Set helm chart values for Koperator to be able to use custom image
