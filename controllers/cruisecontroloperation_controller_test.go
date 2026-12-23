@@ -22,9 +22,11 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -223,4 +225,225 @@ func TestGetStatusDoesNotPanicWhenStatusNil(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error, got nil")
 	}
+}
+
+func TestStaleRemoveDisksRetryDoesNotBlockOtherOperations(t *testing.T) {
+	now := time.Now()
+	readyFinished := v1.Time{Time: now.Add(-time.Hour)}
+	notReadyFinished := v1.Time{Time: now}
+	startedAt := "Mon, 02 Jan 2006 15:04:05 GMT"
+
+	newCluster := func() *v1beta1.KafkaCluster {
+		return &v1beta1.KafkaCluster{
+			ObjectMeta: v1.ObjectMeta{Name: "kafka", Namespace: "default"},
+		}
+	}
+
+	newRetryOp := func(name, taskID string, created time.Time, finished v1.Time, op v1alpha1.CruiseControlTaskOperation, params map[string]string) *v1alpha1.CruiseControlOperation {
+		return &v1alpha1.CruiseControlOperation{
+			ObjectMeta: v1.ObjectMeta{
+				Name:              name,
+				Namespace:         "default",
+				CreationTimestamp: v1.Time{Time: created},
+				Labels:            map[string]string{v1beta1.KafkaCRLabelKey: "kafka"},
+			},
+			Spec: v1alpha1.CruiseControlOperationSpec{
+				ErrorPolicy: v1alpha1.ErrorPolicyRetry,
+			},
+			Status: v1alpha1.CruiseControlOperationStatus{
+				ErrorPolicy: v1alpha1.ErrorPolicyRetry,
+				CurrentTask: &v1alpha1.CruiseControlTask{
+					ID:         taskID,
+					Operation:  op,
+					State:      v1beta1.CruiseControlTaskCompletedWithError,
+					Finished:   &finished,
+					Parameters: params,
+				},
+			},
+		}
+	}
+
+	newFirstExecOp := func(name string, created time.Time, op v1alpha1.CruiseControlTaskOperation, params map[string]string) *v1alpha1.CruiseControlOperation {
+		return &v1alpha1.CruiseControlOperation{
+			ObjectMeta: v1.ObjectMeta{
+				Name:              name,
+				Namespace:         "default",
+				CreationTimestamp: v1.Time{Time: created},
+				Labels:            map[string]string{v1beta1.KafkaCRLabelKey: "kafka"},
+			},
+			Spec: v1alpha1.CruiseControlOperationSpec{
+				ErrorPolicy: v1alpha1.ErrorPolicyRetry,
+			},
+			Status: v1alpha1.CruiseControlOperationStatus{
+				ErrorPolicy: v1alpha1.ErrorPolicyRetry,
+				CurrentTask: &v1alpha1.CruiseControlTask{
+					Operation:  op,
+					Parameters: params,
+				},
+			},
+		}
+	}
+
+	newReconciler := func(t *testing.T, mockScaler *mocks.MockCruiseControlScaler, objs ...client.Object) (*CruiseControlOperationReconciler, client.Client) {
+		t.Helper()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1alpha1.AddToScheme(scheme))
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+
+		c := fake.NewClientBuilder().WithScheme(scheme).
+			WithObjects(objs...).
+			WithStatusSubresource(&v1alpha1.CruiseControlOperation{}).
+			Build()
+
+		return &CruiseControlOperationReconciler{
+			Client:       c,
+			DirectClient: c,
+			Scheme:       scheme,
+			ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+				return mockScaler, nil
+			},
+		}, c
+	}
+
+	t.Run("stale remove_disks retry passes to waiting remove_broker", func(t *testing.T) {
+		ctrlMock := gomock.NewController(t)
+		mockScaler := mocks.NewMockCruiseControlScaler(ctrlMock)
+
+		staleDiskOp := newRetryOp("remove-disks-stale", "disk-task-1", now.Add(-2*time.Minute), readyFinished,
+			v1alpha1.OperationRemoveDisks, map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs2/kafka"})
+		removeBrokerOp := newFirstExecOp("remove-broker-1", now.Add(-time.Minute),
+			v1alpha1.OperationRemoveBroker, map[string]string{"brokerid": "1"})
+
+		r, c := newReconciler(t, mockScaler, newCluster(), staleDiskOp, removeBrokerOp)
+
+		mockScaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{
+			Status: &scale.CruiseControlStatus{AnalyzerReady: true, MonitorReady: true, ExecutorReady: true},
+		}, nil)
+		mockScaler.EXPECT().UserTasks(gomock.Any(), "disk-task-1").Return([]*scale.Result{
+			{TaskID: "disk-task-1", State: v1beta1.CruiseControlTaskCompletedWithError},
+		}, nil)
+		mockScaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{
+			"0": {scale.LogDirStateOffline: {"/kafka-logs2/kafka"}},
+		}, nil)
+		mockScaler.EXPECT().RemoveBrokersWithParams(gomock.Any(), removeBrokerOp.CurrentTaskParameters()).Return(&scale.Result{
+			TaskID:    "remove-broker-task-1",
+			State:     v1beta1.CruiseControlTaskInExecution,
+			StartedAt: startedAt,
+		}, nil)
+
+		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(removeBrokerOp)})
+		require.NoError(t, err)
+		require.Equal(t, ctrl.Result{}, res)
+
+		var updated v1alpha1.CruiseControlOperation
+		require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(removeBrokerOp), &updated))
+		require.Equal(t, "remove-broker-task-1", updated.CurrentTaskID())
+		require.Equal(t, v1beta1.CruiseControlTaskInExecution, updated.CurrentTaskState())
+	})
+
+	t.Run("stale remove_disks retry passes to ready second retry behind it", func(t *testing.T) {
+		ctrlMock := gomock.NewController(t)
+		mockScaler := mocks.NewMockCruiseControlScaler(ctrlMock)
+
+		staleDiskOp := newRetryOp("remove-disks-stale", "disk-task-1", now.Add(-3*time.Minute), readyFinished,
+			v1alpha1.OperationRemoveDisks, map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs2/kafka"})
+		rebalanceRetryOp := newRetryOp("rebalance-retry", "rebalance-task-1", now.Add(-2*time.Minute), readyFinished,
+			v1alpha1.OperationRebalance, map[string]string{"dryrun": "false"})
+		removeBrokerOp := newFirstExecOp("remove-broker-1", now.Add(-time.Minute),
+			v1alpha1.OperationRemoveBroker, map[string]string{"brokerid": "1"})
+
+		r, c := newReconciler(t, mockScaler, newCluster(), staleDiskOp, rebalanceRetryOp, removeBrokerOp)
+
+		mockScaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{
+			Status: &scale.CruiseControlStatus{AnalyzerReady: true, MonitorReady: true, ExecutorReady: true},
+		}, nil)
+		mockScaler.EXPECT().UserTasks(gomock.Any(), gomock.Any(), gomock.Any()).Return([]*scale.Result{
+			{TaskID: "disk-task-1", State: v1beta1.CruiseControlTaskCompletedWithError},
+			{TaskID: "rebalance-task-1", State: v1beta1.CruiseControlTaskCompletedWithError},
+		}, nil)
+		mockScaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{
+			"0": {scale.LogDirStateOffline: {"/kafka-logs2/kafka"}},
+		}, nil)
+		mockScaler.EXPECT().RebalanceWithParams(gomock.Any(), rebalanceRetryOp.CurrentTaskParameters()).Return(&scale.Result{
+			TaskID:    "rebalance-task-2",
+			State:     v1beta1.CruiseControlTaskInExecution,
+			StartedAt: startedAt,
+		}, nil)
+
+		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(staleDiskOp)})
+		require.NoError(t, err)
+		require.Equal(t, ctrl.Result{}, res)
+
+		var updated v1alpha1.CruiseControlOperation
+		require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(rebalanceRetryOp), &updated))
+		require.Equal(t, "rebalance-task-2", updated.CurrentTaskID())
+		require.Equal(t, v1beta1.CruiseControlTaskInExecution, updated.CurrentTaskState())
+	})
+
+	t.Run("stops scanning retry queue at first unready retry after stale remove_disks", func(t *testing.T) {
+		ctrlMock := gomock.NewController(t)
+		mockScaler := mocks.NewMockCruiseControlScaler(ctrlMock)
+
+		staleDiskOp := newRetryOp("remove-disks-stale", "disk-task-1", now.Add(-4*time.Minute), readyFinished,
+			v1alpha1.OperationRemoveDisks, map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs2/kafka"})
+		unreadyDiskOp := newRetryOp("remove-disks-unready", "disk-task-2", now.Add(-3*time.Minute), notReadyFinished,
+			v1alpha1.OperationRemoveDisks, map[string]string{scale.ParamBrokerIDAndLogDirs: "1-/kafka-logs2/kafka"})
+		readyRebalanceOp := newRetryOp("rebalance-ready", "rebalance-task-1", now.Add(-2*time.Minute), readyFinished,
+			v1alpha1.OperationRebalance, map[string]string{"dryrun": "false"})
+		removeBrokerOp := newFirstExecOp("remove-broker-1", now.Add(-time.Minute),
+			v1alpha1.OperationRemoveBroker, map[string]string{"brokerid": "2"})
+
+		r, c := newReconciler(t, mockScaler, newCluster(), staleDiskOp, unreadyDiskOp, readyRebalanceOp, removeBrokerOp)
+
+		mockScaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{
+			Status: &scale.CruiseControlStatus{AnalyzerReady: true, MonitorReady: true, ExecutorReady: true},
+		}, nil)
+		mockScaler.EXPECT().UserTasks(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]*scale.Result{
+			{TaskID: "disk-task-1", State: v1beta1.CruiseControlTaskCompletedWithError},
+			{TaskID: "disk-task-2", State: v1beta1.CruiseControlTaskCompletedWithError},
+			{TaskID: "rebalance-task-1", State: v1beta1.CruiseControlTaskCompletedWithError},
+		}, nil)
+		mockScaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{
+			"0": {scale.LogDirStateOffline: {"/kafka-logs2/kafka"}},
+			"1": {scale.LogDirStateOnline: {"/kafka-logs2/kafka"}},
+		}, nil)
+		// Must not skip over unreadyDiskOp to run readyRebalanceOp; falls through to first-execution remove_broker.
+		mockScaler.EXPECT().RemoveBrokersWithParams(gomock.Any(), removeBrokerOp.CurrentTaskParameters()).Return(&scale.Result{
+			TaskID:    "remove-broker-task-2",
+			State:     v1beta1.CruiseControlTaskInExecution,
+			StartedAt: startedAt,
+		}, nil)
+
+		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(staleDiskOp)})
+		require.NoError(t, err)
+		require.Equal(t, ctrl.Result{}, res)
+
+		var updated v1alpha1.CruiseControlOperation
+		require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(removeBrokerOp), &updated))
+		require.Equal(t, "remove-broker-task-2", updated.CurrentTaskID())
+	})
+
+	t.Run("only stale remove_disks retry requeues without executing", func(t *testing.T) {
+		ctrlMock := gomock.NewController(t)
+		mockScaler := mocks.NewMockCruiseControlScaler(ctrlMock)
+
+		staleDiskOp := newRetryOp("remove-disks-stale", "disk-task-1", now.Add(-2*time.Minute), readyFinished,
+			v1alpha1.OperationRemoveDisks, map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs2/kafka"})
+
+		r, _ := newReconciler(t, mockScaler, newCluster(), staleDiskOp)
+
+		mockScaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{
+			Status: &scale.CruiseControlStatus{AnalyzerReady: true, MonitorReady: true, ExecutorReady: true},
+		}, nil)
+		mockScaler.EXPECT().UserTasks(gomock.Any(), "disk-task-1").Return([]*scale.Result{
+			{TaskID: "disk-task-1", State: v1beta1.CruiseControlTaskCompletedWithError},
+		}, nil)
+		mockScaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{
+			"0": {scale.LogDirStateOffline: {"/kafka-logs2/kafka"}},
+		}, nil)
+
+		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(staleDiskOp)})
+		require.NoError(t, err)
+		require.Equal(t, time.Duration(defaultRequeueIntervalInSeconds)*time.Second, res.RequeueAfter)
+	})
 }

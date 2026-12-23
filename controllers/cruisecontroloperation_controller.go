@@ -24,6 +24,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"emperror.dev/errors"
@@ -214,7 +215,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		return reconciled()
 	}
 
-	ccOperationExecution, err := r.selectOperationForExecution(ccOperationQueueMap)
+	ccOperationExecution, err := r.selectOperationForExecution(ctx, log, ccOperationQueueMap)
 	if err != nil {
 		log.Error(err, "requeue event as selecting operation for execution failed")
 		return requeueAfter(defaultRequeueIntervalInSeconds)
@@ -234,12 +235,6 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 	// Check if CruiseControl is ready as we cannot perform any operation until it is in ready state unless it is a stop execution operation
 	if (status.InExecution() || len(ccOperationQueueMap[ccOperationInProgress]) > 0) && ccOperationExecution.CurrentTaskOperation() != banzaiv1alpha1.OperationStopExecution {
 		// Requeue because we can't do more
-		return requeueAfter(defaultRequeueIntervalInSeconds)
-	}
-
-	// A retried OperationRemoveDisks replays a stale parameter snapshot unchanged; skip resubmission
-	// this cycle if Cruise Control's current state no longer agrees with it. See staleRemoveDisksRetry.
-	if r.staleRemoveDisksRetry(ctx, log, ccOperationExecution) {
 		return requeueAfter(defaultRequeueIntervalInSeconds)
 	}
 
@@ -447,13 +442,17 @@ func (r *CruiseControlOperationReconciler) executeOperation(ctx context.Context,
 // dropped broker/log-dir's disk-removal status be falsely marked succeeded once the trimmed request
 // completes. Skipping costs one retry backoff interval; a later cycle resubmits once Cruise Control's
 // view catches back up.
-func (r *CruiseControlOperationReconciler) staleRemoveDisksRetry(ctx context.Context, log logr.Logger, ccOperationExecution *banzaiv1alpha1.CruiseControlOperation) bool {
+func staleRemoveDisksRetry(
+	log logr.Logger,
+	ccOperationExecution *banzaiv1alpha1.CruiseControlOperation,
+	getLogDirs func() (map[string]map[scale.LogDirState][]string, error),
+) bool {
 	if ccOperationExecution.CurrentTaskOperation() != banzaiv1alpha1.OperationRemoveDisks ||
 		ccOperationExecution.CurrentTaskState() != banzaiv1beta1.CruiseControlTaskCompletedWithError {
 		return false
 	}
 
-	logDirsByBroker, err := r.scaler.LogDirsByBroker(ctx)
+	logDirsByBroker, err := getLogDirs()
 	if err != nil {
 		log.Error(err, "failed to refresh broker log dirs before retrying remove_disks", "name", ccOperationExecution.GetName(), "namespace", ccOperationExecution.GetNamespace())
 		return true
@@ -510,7 +509,7 @@ func sortOperations(ccOperations []*banzaiv1alpha1.CruiseControlOperation) map[s
 }
 
 // selectOperationForExecution selects the next operation to be executed
-func (r *CruiseControlOperationReconciler) selectOperationForExecution(ccOperationQueueMap map[string][]*banzaiv1alpha1.CruiseControlOperation) (*banzaiv1alpha1.CruiseControlOperation, error) {
+func (r *CruiseControlOperationReconciler) selectOperationForExecution(ctx context.Context, log logr.Logger, ccOperationQueueMap map[string][]*banzaiv1alpha1.CruiseControlOperation) (*banzaiv1alpha1.CruiseControlOperation, error) {
 	// First prio: execute the finalize task
 	if op := getFirstOperation(ccOperationQueueMap, ccOperationForStopExecution); op != nil {
 		return op, nil
@@ -522,8 +521,12 @@ func (r *CruiseControlOperationReconciler) selectOperationForExecution(ccOperati
 		return op, nil
 	}
 
+	getLogDirs := sync.OnceValues(func() (map[string]map[scale.LogDirState][]string, error) {
+		return r.scaler.LogDirsByBroker(ctx)
+	})
+
 	// Third prio: execute failed task
-	if op := getFirstOperation(ccOperationQueueMap, ccOperationRetryExecution); op != nil {
+	for _, op := range ccOperationQueueMap[ccOperationRetryExecution] {
 		// If there is a failed remove_disks task and there is a rebalance_disks task in the queue, we execute the rebalance_disks task
 		// This could only happen if the user tried to delete a disk, and later rolled back the change
 		if op.CurrentTaskOperation() == banzaiv1alpha1.OperationRemoveDisks {
@@ -531,7 +534,7 @@ func (r *CruiseControlOperationReconciler) selectOperationForExecution(ccOperati
 				if opFirstExecution.CurrentTaskOperation() == banzaiv1alpha1.OperationRebalance {
 					// Mark the remove disk operation as paused, so it is not retried
 					op.Labels[banzaiv1alpha1.PauseLabel] = True
-					err := r.Update(context.TODO(), op)
+					err := r.Update(ctx, op)
 					if err != nil {
 						return nil, errors.WrapIfWithDetails(err, "failed to update Cruise Control operation", "name", op.Name, "namespace", op.Namespace)
 					}
@@ -542,10 +545,17 @@ func (r *CruiseControlOperationReconciler) selectOperationForExecution(ccOperati
 			}
 		}
 
-		// When the default backoff duration elapsed we retry
-		if op.IsReadyForRetryExecution() {
-			return op, nil
+		// When the default backoff duration has not elapsed yet, stop scanning retries
+		if !op.IsReadyForRetryExecution() {
+			break
 		}
+
+		// Pass over stale remove_disks retries so waiting retries or first-execution operations can proceed
+		if staleRemoveDisksRetry(log, op, getLogDirs) {
+			continue
+		}
+
+		return op, nil
 	}
 
 	// Fourth prio: execute the first element in the FirstExecutionQueue which is ordered by operation type and k8s creation timestamp
