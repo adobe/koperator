@@ -21,17 +21,11 @@ operator:
     tag: "0.34.0"
     # -- Operator container image pull policy
     pullPolicy: IfNotPresent
-  # In constrained environments where operator cannot
-  # be granted cluster level roles, users can configure
-  # the Koperator to watch CRs only in specific set of
-  # configurable Kubernetes namespaces.
-  # In this scenario, users can replace the default
-  # ClusterRole and ClusterRoleBinding to Role and RoleBinding respectively.
-  # When this field is not empty and Cert-manager is used,
-  # the Cert-manager's Custom Resource Namespace must be included in the comma separated list.
-  # When it is empty, all namespaces will be watched.
-  # -- List of namespaces where Operator watches for custom resources.<br><br>**Note** that the operator still requires to read the cluster-scoped `Node` labels to configure `rack awareness`. Make sure the operator ServiceAccount is granted `get` permissions on this `Node` resource when using limited RBACs.
-  namespaces: "kafka, cert-manager"
+  # -- Comma separated list of namespaces that the operator watches. The default is the release namespace.
+  # Empty means all namespaces, which needs cluster-admin to install. Otherwise the operator gets a Role in
+  # each listed namespace, so they must exist before the install.
+  # `certManager.namespace` is added when `certManager.enabled` or `certSigning.enabled` is true.
+  namespaces: "{{ .Release.Namespace }}"
   # -- Enable verbose logging
   verboseLogging: false
   # -- Enable development logging
@@ -53,8 +47,8 @@ operator:
     name: kafka-operator
 
 webhook:
-  # -- Operator will activate the admission webhooks for custom resources
-  enabled: true
+  # -- Operator will activate the admission webhooks for custom resources. Needs cluster-admin to install. Without it, a `KafkaTopic` can take over an existing Kafka topic, and deleting it then deletes the topic.
+  enabled: false
 #  serverPort:
 #  tls:
 #    certDir: ""
@@ -65,7 +59,8 @@ webhook:
     secret: "kafka-operator-serving-cert"
 
 certManager:
-  # -- Operator will integrate with the cert manager
+  # -- Operator will integrate with the cert manager. Required for TLS with the cert-manager PKI backend.
+  # Needs cluster-admin to install.
   enabled: false
   # -- Operator will look for the cert manager in this namespace
   # namespace field specifies the Cert-manager's Cluster Resource Namespace.
@@ -81,8 +76,8 @@ contour:
   enabled: false
 
 certSigning:
-  # -- Enable native certificate signing integration
-  enabled: true
+  # -- Enable native certificate signing integration. Needs cluster-admin to install.
+  enabled: false
 
 alertManager:
   # -- AlertManager can be enabled
@@ -97,8 +92,8 @@ prometheusMetrics:
   # -- If true, use direct access for Prometheus metrics
   enabled: true
   authProxy:
-    # -- If true, use auth proxy for Prometheus metrics
-    enabled: true
+    # -- If true, use auth proxy for Prometheus metrics. Needs cluster-admin to install.
+    enabled: false
     image:
       # -- Auth proxy container image repository
       repository: quay.io/brancz/kube-rbac-proxy
@@ -131,6 +126,14 @@ fullnameOverride: ""
 rbac:
   # -- Create rbac service account and roles
   enabled: true
+  # -- Create the `Role` and `RoleBinding` in watched namespaces other than the release namespace. Set to `false`
+  # when the owners of those namespaces grant the permissions. The operator skips a watched namespace while it has
+  # no access to it.
+  create: true
+  nodeAccess:
+    # -- Allow the operator to read Nodes. Needed for `rackAwareness`, and for NodePort listeners with
+    # `nodePortNodeAddressType`. Needs cluster-admin to install.
+    enabled: false
 
 # -- Operator pod node selector can be set
 nodeSelector: {}

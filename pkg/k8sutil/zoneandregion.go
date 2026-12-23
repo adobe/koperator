@@ -16,17 +16,27 @@ package k8sutil
 
 import (
 	"context"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	runtimeClient "sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// ExplainNodeAccessError names the missing permission and the chart setting when a Node read is forbidden.
+func ExplainNodeAccessError(err error) error {
+	if apierrors.IsForbidden(err) {
+		return fmt.Errorf("the operator needs the 'get' permission on 'nodes', set rbac.nodeAccess.enabled=true in the Helm chart: %w", err)
+	}
+	return err
+}
 
 func getSpecificNodeLabels(nodeName string, client runtimeClient.Reader, filter []string) (map[string]string, error) {
 	node := &corev1.Node{}
 	err := client.Get(context.TODO(), types.NamespacedName{Name: nodeName, Namespace: ""}, node)
 	if err != nil {
-		return nil, err
+		return nil, ExplainNodeAccessError(err)
 	}
 	requestedLabels := map[string]string{}
 

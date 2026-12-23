@@ -1,0 +1,31 @@
+# Copyright 2026 Adobe. All rights reserved.
+#
+# A cluster admin applies this once, with the Koperator CRDs.
+# Aggregation adds these rules to the built-in "admin" ClusterRole, so a user who is
+# "admin" of a namespace can install the chart there with its default values.
+# Kubernetes only lets that user create the operator Role if the user holds every rule in it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: koperator-namespace-admin
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["kafka.banzaicloud.io"]
+    resources: ["*"]
+    verbs: ["*"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates", "issuers"]
+    verbs: ["*"]
+  - apiGroups: ["projectcontour.io"]
+    resources: ["httpproxies"]
+    verbs: ["*"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["*"]

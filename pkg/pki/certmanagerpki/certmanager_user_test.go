@@ -17,6 +17,7 @@ package certmanagerpki
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/util"
 	certutil "github.com/banzaicloud/koperator/pkg/util/cert"
+	pkicommon "github.com/banzaicloud/koperator/pkg/util/pki"
 )
 
 func newMockUser() *v1alpha1.KafkaUser {
@@ -59,6 +61,23 @@ func newMockUserSecret() *corev1.Secret {
 		v1alpha1.CoreCACertKey:    cert,
 	}
 	return secret
+}
+
+func TestGetCA(t *testing.T) {
+	manager, err := newMock(newMockCluster())
+	require.NoError(t, err)
+
+	user := newMockUser()
+	user.Spec.PKIBackendSpec = &v1alpha1.PKIBackendSpec{
+		IssuerRef: &cmmeta.IssuerReference{Name: "mine", Kind: "Issuer", Group: "cert-manager.io"},
+	}
+	name, kind, group := manager.getCA(user)
+	require.Equal(t, []string{"mine", "Issuer", "cert-manager.io"}, []string{name, kind, group})
+
+	// Without the namespaced ClusterIssuer, the legacy name is used.
+	name, kind, _ = manager.getCA(newMockUser())
+	require.Equal(t, fmt.Sprintf(pkicommon.LegacyBrokerClusterIssuerTemplate, "test"), name)
+	require.Equal(t, certv1.ClusterIssuerKind, kind)
 }
 
 func TestFinalizeUserCertificate(t *testing.T) {

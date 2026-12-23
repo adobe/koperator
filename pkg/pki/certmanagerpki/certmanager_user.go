@@ -201,17 +201,14 @@ func (c *certManager) getCA(user *v1alpha1.KafkaUser) (caName, caKind, caGroup s
 		issuerRef = c.cluster.Spec.ListenersConfig.SSLSecrets.IssuerRef
 	}
 	if issuerRef != nil {
-		caName = issuerRef.Name
-		caKind = issuerRef.Kind
-		caGroup = issuerRef.Group
-	} else {
-		caKind = certv1.ClusterIssuerKind
-		caName = fmt.Sprintf(pkicommon.BrokerClusterIssuerTemplate,
-			c.cluster.Namespace, c.cluster.Name)
-		caGroup = certv1.SchemeGroupVersion.Group
+		return issuerRef.Name, issuerRef.Kind, issuerRef.Group
 	}
+	caKind = certv1.ClusterIssuerKind
+	caName = fmt.Sprintf(pkicommon.BrokerClusterIssuerTemplate,
+		c.cluster.Namespace, c.cluster.Name)
+	caGroup = certv1.SchemeGroupVersion.Group
 	//Check if the new cluster issuer with namespaced name exists if not fall back to original one
-	var issuer *certv1.ClusterIssuer
+	issuer := &certv1.ClusterIssuer{}
 	err := c.client.Get(context.Background(), types.NamespacedName{Namespace: metav1.NamespaceAll, Name: caName}, issuer)
 	if err != nil && apierrors.IsNotFound(err) {
 		caName = fmt.Sprintf(pkicommon.LegacyBrokerClusterIssuerTemplate, c.cluster.Name)

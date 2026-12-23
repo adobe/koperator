@@ -27,13 +27,13 @@ import (
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
-func testBrokerRecovery() {
+func testBrokerRecovery(brokerID string) {
 	ginkgo.It("recreates a broker after its Kafka process crashes", func(ctx ginkgo.SpecContext) {
 		options, err := kubectlOptionsForCurrentContext()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		options.Namespace = koperatorLocalHelmDescriptor.Namespace
 		listOptions := metav1.ListOptions{
-			LabelSelector: kafkaLabelSelectorBrokers + "," + kafkaCRLabelKey + "=" + kafkaClusterName + "," + v1beta1.BrokerIdLabelKey + "=0",
+			LabelSelector: kafkaLabelSelectorBrokers + "," + kafkaCRLabelKey + "=" + kafkaClusterName + "," + v1beta1.BrokerIdLabelKey + "=" + brokerID,
 		}
 		pods, err := k8s.ListPodsContextE(ginkgo.GinkgoT(), ctx, &options, listOptions)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())

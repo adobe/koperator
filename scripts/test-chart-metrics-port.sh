@@ -43,8 +43,8 @@ for proxy in true false; do
     if [[ "$proxy" == true ]]; then
       expect "--upstream=http://127.0.0.1:$port/" "$containers | select(.name == \"kube-rbac-proxy\") | .args[] | select(. == \"--upstream=*\")"
     else
-      expect 8080 "$raw_service | .metadata.annotations[\"prometheus.io/port\"]"
-      expect 8080 "$raw_service | .spec.ports[] | select(.targetPort == \"metrics\") | .port"
+      expect "$port" "$raw_service | .metadata.annotations[\"prometheus.io/port\"]"
+      expect "$port" "$raw_service | .spec.ports[] | select(.targetPort == \"metrics\") | .port"
     fi
   done
 done

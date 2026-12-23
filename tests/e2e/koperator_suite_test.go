@@ -42,7 +42,7 @@ var zookeeperScenarios = []e2eScenario{
 		register: func() {
 			testProduceConsumeInternal()
 			testJmxExporter()
-			testBrokerRecovery()
+			testBrokerRecovery("0")
 			testBrokerLabelUpdate()
 		},
 	},
@@ -86,6 +86,13 @@ var kraftScenarios = []e2eScenario{
 
 func TestKoperator(t *testing.T) {
 	name := os.Getenv("E2E_SCENARIO")
+	// This scenario needs a cluster without the suite's dependencies, so it only runs when selected.
+	if name == namespacedScenario {
+		ginkgo.When("Testing e2e "+namespacedScenario, ginkgo.Ordered, func() { testNamespacedInstall() })
+		gomega.RegisterFailHandler(ginkgo.Fail)
+		ginkgo.RunSpecs(t, "Koperator namespaced install test suite")
+		return
+	}
 	zookeeper := selectScenarios(zookeeperScenarios, name)
 	kraft := selectScenarios(kraftScenarios, name)
 	if len(zookeeper)+len(kraft) == 0 {

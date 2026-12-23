@@ -1,12 +1,15 @@
+{{- $metricsPort := (.Values.metricEndpoint).port | default 8080 }}
+{{- $exposeMetrics := and .Values.prometheusMetrics.enabled (not .Values.prometheusMetrics.authProxy.enabled) }}
+{{- if or .Values.webhook.enabled $exposeMetrics }}
 apiVersion: v1
 kind: Service
 metadata:
   name: "{{ include "kafka-operator.fullname" . }}-operator"
   namespace: {{ .Release.Namespace | quote }}
-  {{- if and .Values.prometheusMetrics.enabled (not .Values.prometheusMetrics.authProxy.enabled) }}
+  {{- if $exposeMetrics }}
   annotations:
     prometheus.io/scrape: "true"
-    prometheus.io/port: "8080"
+    prometheus.io/port: "{{ $metricsPort }}"
     prometheus.io/scheme: http
   {{- end }}
   labels:
@@ -26,11 +29,14 @@ spec:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: operator
   ports:
+  {{- if .Values.webhook.enabled }}
   - name: https
     port: 443
     targetPort: webhook-server
-  {{- if and .Values.prometheusMetrics.enabled (not .Values.prometheusMetrics.authProxy.enabled) }}
+  {{- end }}
+  {{- if $exposeMetrics }}
   - name: metrics
-    port: 8080
+    port: {{ $metricsPort }}
     targetPort: metrics
   {{- end }}
+{{- end }}

@@ -2101,7 +2101,7 @@ func (r *Reconciler) getK8sNodeIP(nodeName string, nodeAddressType string) (stri
 	node := &corev1.Node{}
 	clientNamespacedName := types.NamespacedName{Name: nodeName, Namespace: r.KafkaCluster.Namespace}
 	if err := r.Get(context.TODO(), clientNamespacedName, node); err != nil {
-		return "", err
+		return "", k8sutil.ExplainNodeAccessError(err)
 	}
 
 	addressMap := make(map[string]string)

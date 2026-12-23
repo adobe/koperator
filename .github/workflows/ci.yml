@@ -58,6 +58,11 @@ jobs:
           fi
           grep -F 'kubeVersion' <<< "$output"
 
+      - name: Test chart permissions and ports
+        run: |
+          ./scripts/test-chart-rbac.sh
+          ./scripts/test-chart-metrics-port.sh
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:

@@ -37,7 +37,14 @@ Uses multiple Go modules with local replacements:
 
 ## Permissions
 
-Koperator must run in a regular user namespace, without cluster-admin and without cluster-wide permissions. This setup is supported with these chart values: `rbac.enabled=false`, `certSigning.enabled=false`, `webhook.enabled=false`, `prometheusMetrics.authProxy.enabled=false`, and `operator.namespaces` set to the watched namespaces. The user creates a `Role` and a `RoleBinding` in each watched namespace, and in the namespace of the operator for the leader election `Lease`. An admin installs the CRDs once. Without the auth proxy, metrics are served over plain HTTP: set `prometheusMetrics.enabled=false` if nothing collects them. The chart creates a `ClusterRole` by default. A rule in it does not mean that every installation has that permission.
+Koperator must run in a regular user namespace, without cluster-admin and without cluster-wide permissions. A default Helm install does this: it creates only a `Role` and a `RoleBinding` in each watched namespace, and in the namespace of the operator for the leader election `Lease`. Keep it that way. An admin installs the CRDs once. Metrics are served over plain HTTP by default: set `prometheusMetrics.enabled=false` if nothing collects them.
+
+- Namespaced rules: `+kubebuilder:rbac` markers in `controllers/`.
+- Cluster-wide rules: markers in `pkg/rbac/<feature>/`, one package for each optional chart feature.
+- `make manifests` generates `charts/kafka-operator/templates/_rbac-rules.tpl` from these markers. Do not edit it.
+- A new cluster-scoped read needs a chart setting that is off by default, and an entry in the cache `DisableFor`
+  list in `main.go`. Without it, the cached read blocks when the permission is missing.
+- Check with `scripts/test-chart-rbac.sh`.
 
 - Core features (broker reconcile, recovery, rolling upgrade, scaling, disk removal, Cruise Control) use only namespaced resources in the watched namespaces.
 - Do not read or watch cluster-scoped resources such as Nodes, Namespaces, PersistentVolumes or StorageClasses in these paths. Decide from Pods, PVCs, the KafkaCluster status, Kafka or Cruise Control.
