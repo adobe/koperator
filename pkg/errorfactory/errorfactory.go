@@ -116,6 +116,15 @@ type LoadBalancerIPNotReady struct{ error }
 
 func (e LoadBalancerIPNotReady) Unwrap() error { return e.error }
 
+// NodeAccessForbidden states that the operator is not allowed to read Nodes. Rack awareness and
+// NodePort listeners with nodePortNodeAddressType need the Node read permission, which the chart
+// grants with rbac.nodeAccess.enabled=true. The controller requeues these errors on a fixed,
+// bounded schedule instead of the unbounded workqueue backoff, so the cluster recovers by itself
+// once the permission is granted.
+type NodeAccessForbidden struct{ error }
+
+func (e NodeAccessForbidden) Unwrap() error { return e.error }
+
 // BrokerRecoveryBackoff signals that repeated replacement of a failed broker pod is delayed.
 type BrokerRecoveryBackoff struct {
 	Err          error
@@ -173,6 +182,8 @@ func New(t interface{}, err error, msg string, wrapArgs ...interface{}) error {
 		return PerBrokerConfigNotReady{wrapped}
 	case LoadBalancerIPNotReady:
 		return LoadBalancerIPNotReady{wrapped}
+	case NodeAccessForbidden:
+		return NodeAccessForbidden{wrapped}
 	}
 	return wrapped
 }
