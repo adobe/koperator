@@ -21,6 +21,8 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/banzaicloud/koperator/pkg/errorfactory"
 )
 
 func TestExplainNodeAccessError(t *testing.T) {
@@ -34,6 +36,10 @@ func TestExplainNodeAccessError(t *testing.T) {
 	}
 	if !apierrors.IsForbidden(explained) {
 		t.Error("the original error must stay wrapped")
+	}
+	var nodeAccessForbidden errorfactory.NodeAccessForbidden
+	if !errors.As(explained, &nodeAccessForbidden) {
+		t.Error("forbidden node access must be typed as errorfactory.NodeAccessForbidden")
 	}
 
 	other := errors.New("timeout")

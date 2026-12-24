@@ -16,18 +16,20 @@ package k8sutil
 
 import (
 	"context"
-	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	runtimeClient "sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/banzaicloud/koperator/pkg/errorfactory"
 )
 
 // ExplainNodeAccessError names the missing permission and the chart setting when a Node read is forbidden.
 func ExplainNodeAccessError(err error) error {
 	if apierrors.IsForbidden(err) {
-		return fmt.Errorf("the operator needs the 'get' permission on 'nodes', set rbac.nodeAccess.enabled=true in the Helm chart: %w", err)
+		return errorfactory.New(errorfactory.NodeAccessForbidden{}, err,
+			"the operator needs the 'get' permission on 'nodes', set rbac.nodeAccess.enabled=true in the Helm chart")
 	}
 	return err
 }

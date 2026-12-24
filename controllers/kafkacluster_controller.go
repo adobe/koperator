@@ -29,10 +29,13 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
 
@@ -60,6 +63,31 @@ import (
 var clusterFinalizer = "finalizer.kafkaclusters.kafka.banzaicloud.io"
 var clusterTopicsFinalizer = "topics.kafkaclusters.kafka.banzaicloud.io"
 var clusterUsersFinalizer = "users.kafkaclusters.kafka.banzaicloud.io"
+
+// nodeAccessForbiddenRequeue bounds the retry cadence while the operator waits for the Node read
+// permission (rackAwareness, or NodePort listeners with nodePortNodeAddressType). The case returns
+// a fixed RequeueAfter with a nil error, which also resets the workqueue failure counter: once the
+// RBAC grants the permission, the cluster recovers within nodeAccessForbiddenRequeue. Returning
+// the error instead would arm the workqueue backoff (capped at maxRequeueBackoff), log an error on
+// every retry, and grow the failure counter; a fixed RequeueAfter with a nil error avoids all
+// three, and keeps recovery at 30s rather than the 5m error backoff.
+const nodeAccessForbiddenRequeue = 30 * time.Second
+
+// maxRequeueBackoff caps the workqueue backoff for reconcile errors returned to the controller
+// manager. The controller-runtime default caps at 1000s: a persistent error that is fixed
+// externally - RBAC, quota, a restored dependency - produces no watch event, so the cluster could
+// sit unreconciled for up to ~17 minutes. With the 5m cap, the next retry picks the fix up within
+// 5 minutes while keeping the steady-state retry rate for a permanently broken cluster at one
+// reconcile pass per 5 minutes.
+const maxRequeueBackoff = 5 * time.Minute
+
+// newKafkaClusterRateLimiter keeps the controller-runtime default per-item exponential backoff
+// (5ms doubling on every failure) but caps the delay at maxRequeueBackoff instead of the 1000s
+// default. Errors with a known, expected recovery get their own faster, fixed requeue through a
+// typed case in Reconcile; this limiter is the general safety net for everything else.
+func newKafkaClusterRateLimiter() workqueue.TypedRateLimiter[reconcile.Request] {
+	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](5*time.Millisecond, maxRequeueBackoff)
+}
 
 // KafkaClusterReconciler reconciles a KafkaCluster object
 type KafkaClusterReconciler struct {
@@ -210,6 +238,11 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 			case errors.As(err, &errorfactory.LoadBalancerIPNotReady{}):
 				return ctrl.Result{
 					RequeueAfter: time.Duration(30) * time.Second,
+				}, nil
+			case errors.As(err, &errorfactory.NodeAccessForbidden{}):
+				log.Info("operator is not allowed to read Nodes, requeuing until the permission is granted", "error", err.Error())
+				return ctrl.Result{
+					RequeueAfter: nodeAccessForbiddenRequeue,
 				}, nil
 			default:
 				return requeueWithError(log, err.Error(), err)
@@ -421,7 +454,8 @@ func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool) *ctrl.B
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&v1beta1.KafkaCluster{}).
 		WithEventFilter(SkipClusterRegistryOwnedResourcePredicate{}).
-		Named("KafkaCluster")
+		Named("KafkaCluster").
+		WithOptions(controller.Options{RateLimiter: newKafkaClusterRateLimiter()})
 
 	kafkaWatches(builder)
 	envoyWatches(builder)

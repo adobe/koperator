@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -1320,6 +1321,112 @@ func TestKafkaClusterReconcileMissingClusterClearsRecoveryBackoff(t *testing.T) 
 	allowed, wait = backoff.AllowDelete(key, types.UID("pod-2"))
 	require.True(t, allowed)
 	require.Zero(t, wait)
+}
+
+// TestKafkaClusterNodeAccessForbiddenRequeuesBounded reproduces a chaos-test finding: with
+// rackAwareness enabled and the Node read permission missing, the reconcile failed with a
+// forbidden error that fell into the unbounded workqueue backoff (up to 1000s), so the cluster
+// stayed unreconciled for minutes after the permission was granted. The controller must map the
+// typed forbidden error to a fixed, bounded requeue with a nil error instead, so the cluster
+// recovers by itself within that window.
+func TestKafkaClusterNodeAccessForbiddenRequeuesBounded(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	require.NoError(t, k8sscheme.AddToScheme(scheme))
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+
+	cluster := createTestKafkaCluster("rackaware", "kafka")
+	cluster.Spec.HeadlessServiceEnabled = true
+	cluster.Spec.ListenersConfig.ExternalListeners = nil
+	cluster.Spec.CruiseControlConfig.CruiseControlEndpoint = "http://cc:8090"
+	cluster.Spec.RackAwareness = &v1beta1.RackAwareness{Labels: []string{"topology.kubernetes.io/zone"}}
+	cluster.Spec.Brokers = []v1beta1.Broker{{
+		Id:           0,
+		BrokerConfig: &v1beta1.BrokerConfig{Image: "kafka:3.9.0"},
+	}}
+	cluster.Status = v1beta1.KafkaClusterStatus{
+		State: v1beta1.KafkaClusterReconciling,
+		BrokersState: map[string]v1beta1.BrokerState{
+			"0": {
+				ConfigurationState:          v1beta1.ConfigInSync,
+				PerBrokerConfigurationState: v1beta1.PerBrokerConfigInSync,
+				Version:                     "3.9.0",
+				Image:                       "kafka:3.9.0",
+				GracefulActionState: v1beta1.GracefulActionState{
+					CruiseControlState: v1beta1.GracefulUpscaleSucceeded,
+				},
+			},
+		},
+	}
+
+	// The broker pod is scheduled to a node and running; only the Node read is forbidden.
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "rackaware-0",
+			Namespace: cluster.Namespace,
+			Labels: map[string]string{
+				v1beta1.AppLabelKey:      "kafka",
+				v1beta1.KafkaCRLabelKey:  cluster.Name,
+				v1beta1.BrokerIdLabelKey: "0",
+			},
+		},
+		Spec: corev1.PodSpec{NodeName: "node-0"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:  "kafka",
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}},
+			}},
+		},
+	}
+
+	forbiddenNodes := interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Node); ok {
+				return apiErrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, key.Name, errors.New("forbidden by test"))
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(cluster, pod).
+		WithStatusSubresource(cluster).
+		WithInterceptorFuncs(forbiddenNodes).
+		Build()
+
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	require.NoError(t, err)
+	provider := &kafkaclient.MockedProvider{}
+	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+
+	reconciler := &KafkaClusterReconciler{Client: c, DirectClient: c, KafkaClientProvider: provider}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}}
+
+	// A forbidden Node read must produce a bounded requeue with a nil error, so the workqueue
+	// failure counter is not armed and recovery happens once the RBAC grants the permission.
+	res, err := reconciler.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, ctrl.Result{RequeueAfter: 30 * time.Second}, res)
+}
+
+// TestKafkaClusterRateLimiterCapsFailureBackoff pins the bounded workqueue backoff: a persistent
+// reconcile error must cap its requeue delay at 5m instead of the controller-runtime default
+// (1000s), so a problem fixed externally (RBAC, quota, a restored dependency) is picked up with
+// the next retry even when no watch event fires. The RBAC-forbidden case requeues faster through
+// its own typed case; see TestKafkaClusterNodeAccessForbiddenRequeuesBounded.
+func TestKafkaClusterRateLimiterCapsFailureBackoff(t *testing.T) {
+	limiter := newKafkaClusterRateLimiter()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "kafka", Name: "test-cluster"}}
+
+	require.Equal(t, 5*time.Millisecond, limiter.When(req))
+
+	var max time.Duration
+	for i := 0; i < 32; i++ {
+		if d := limiter.When(req); d > max {
+			max = d
+		}
+	}
+	require.Equal(t, 5*time.Minute, max)
 }
 
 func setupDiskRemovalClusterForTest(t *testing.T, withExistingCCDep bool) (client.Client, *KafkaClusterReconciler, ctrl.Request, *kafka.PodRecoveryBackoff, *v1beta1.KafkaCluster) {
