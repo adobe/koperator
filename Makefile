@@ -95,9 +95,12 @@ clean: ## Clean build artifacts and test binaries
 		rm -rf third_party/github.com/banzaicloud/k8s-objectmatcher/bin/; \
 	fi
 
-bin/golangci-lint: bin/golangci-lint-${GOLANGCI_VERSION} ## Symlink golangi-lint-<version> into versionless golangci-lint.
-	@ln -sf golangci-lint-${GOLANGCI_VERSION} bin/golangci-lint
-bin/golangci-lint-${GOLANGCI_VERSION}: ## Download versioned golangci-lint.
+# The linter must be built with a Go version that is not older than the one in go.mod.
+GOLANGCI_BIN := golangci-lint-$(strip $(GOLANGCI_VERSION))-$(shell go env GOVERSION)
+
+bin/golangci-lint: bin/$(GOLANGCI_BIN) ## Symlink golangi-lint-<version> into versionless golangci-lint.
+	@ln -sf $(GOLANGCI_BIN) bin/golangci-lint
+bin/$(GOLANGCI_BIN): ## Download versioned golangci-lint.
 	@mkdir -p bin
 	GOBIN=$(PWD)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_VERSION}
 	@mv bin/golangci-lint $@
