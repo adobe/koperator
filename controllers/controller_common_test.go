@@ -22,6 +22,10 @@ import (
 	"time"
 
 	emperrors "emperror.dev/errors"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	//nolint:staticcheck
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -89,6 +93,35 @@ func TestClusterLabelString(t *testing.T) {
 	cluster.Namespace = testNamespace
 	if label := clusterLabelString(cluster); label != "test-cluster.test-namespace" {
 		t.Error("Expected label value 'test-cluster.test-namespace', got:", label)
+	}
+
+	exact := &v1beta1.KafkaCluster{}
+	exact.Name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	exact.Namespace = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if got := clusterLabelString(exact); got != exact.Name+"."+exact.Namespace || len(got) != validation.LabelValueMaxLength {
+		t.Errorf("Expected 63-char label unchanged, got %q (len %d)", got, len(got))
+	}
+
+	longA := &v1beta1.KafkaCluster{}
+	longA.Name = "very-long-kafka-cluster-name-with-shared-prefix-00001"
+	longA.Namespace = "very-long-namespace-alpha"
+	longB := &v1beta1.KafkaCluster{}
+	longB.Name = "very-long-kafka-cluster-name-with-shared-prefix-00001"
+	longB.Namespace = "very-long-namespace-beta"
+
+	labelA := clusterLabelString(longA)
+	labelB := clusterLabelString(longB)
+	if len(labelA) != validation.LabelValueMaxLength {
+		t.Errorf("Expected 63-char label for longA, got %q (len %d)", labelA, len(labelA))
+	}
+	if errs := validation.IsValidLabelValue(labelA); len(errs) > 0 {
+		t.Errorf("Expected valid label for longA, got %q: %v", labelA, errs)
+	}
+	if errs := validation.IsValidLabelValue(labelB); len(errs) > 0 {
+		t.Errorf("Expected valid label for longB, got %q: %v", labelB, errs)
+	}
+	if labelA == labelB {
+		t.Errorf("Expected distinct labels for distinct long cluster refs, both gave %q", labelA)
 	}
 }
 
@@ -188,7 +221,7 @@ func TestApplyClusterRefLabel(t *testing.T) {
 		t.Error("Expected:", expected, "Got:", newLabels)
 	}
 
-	// existing label but no conflicts
+	// existing label but no conflicts - input map must not be mutated
 	labels = map[string]string{"otherLabel": "otherValue"}
 	expected = map[string]string{
 		clusterRefLabel: "test-kafka.test-namespace",
@@ -198,8 +231,11 @@ func TestApplyClusterRefLabel(t *testing.T) {
 	if !reflect.DeepEqual(newLabels, expected) {
 		t.Error("Expected:", expected, "Got:", newLabels)
 	}
+	if !reflect.DeepEqual(labels, map[string]string{"otherLabel": "otherValue"}) {
+		t.Error("Expected input labels map not to be mutated, got:", labels)
+	}
 
-	// existing label with wrong value
+	// existing label with wrong value - input map must not be mutated
 	labels = map[string]string{
 		clusterRefLabel: "test-kafka.wrong-namespace",
 		"otherLabel":    "otherValue",
@@ -212,6 +248,9 @@ func TestApplyClusterRefLabel(t *testing.T) {
 	if !reflect.DeepEqual(newLabels, expected) {
 		t.Error("Expected:", expected, "Got:", newLabels)
 	}
+	if labels[clusterRefLabel] != "test-kafka.wrong-namespace" {
+		t.Error("Expected input labels map not to be mutated, got:", labels)
+	}
 
 	// existing labels with correct value - should come back untainted
 	labels = map[string]string{
@@ -222,4 +261,12 @@ func TestApplyClusterRefLabel(t *testing.T) {
 	if !reflect.DeepEqual(newLabels, labels) {
 		t.Error("Expected:", labels, "Got:", newLabels)
 	}
+}
+
+func TestListNamespaces(t *testing.T) {
+	all := []string{metav1.NamespaceAll}
+	require.Equal(t, all, listNamespaces(nil))
+	require.Equal(t, all, listNamespaces([]string{""}))
+	require.Equal(t, all, listNamespaces([]string{"kafka", ""}))
+	require.Equal(t, []string{"kafka", "cert-manager"}, listNamespaces([]string{"kafka", "cert-manager"}))
 }

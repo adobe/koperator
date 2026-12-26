@@ -18,7 +18,7 @@ and the task is created again.
 In `ClusterDegraded`, alert actions still add and resize volumes and add brokers, but remove no broker.
 
 The operator records a `Warning` event on the `KafkaCluster` when data is kept, an operation is paused or keeps failing,
-access to `Nodes` is forbidden, or `spec.brokers` is empty.
+access to `Nodes` is forbidden, `spec.brokers` is empty, or a broker does not exit while the cluster is being deleted.
 
 Helm does not upgrade CRDs. Without the new `KafkaCluster` CRD, the fields that say why are dropped. The state still
 works, except for kept data: `retainedData` is dropped, so kept data alone does not show as degraded.
@@ -60,3 +60,56 @@ permission on all topics to see them.
 
 `spec.brokers` must contain at least one broker. An older CRD accepts an empty list: the operator then records an
 `EmptyBrokerList` event and changes nothing. Add the brokers back, or delete the `KafkaCluster` to remove it.
+
+## Deleting a cluster
+
+The operator deletes the `KafkaTopic` and `KafkaUser` objects of the cluster in the namespaces that it watches. Both the
+`kafkaCluster` label and `spec.clusterRef` must name the cluster. What happens in Kafka depends on the mode:
+
+- KRaft-only, which is `kRaft: true` without `zkAddresses`: topics and ACLs in Kafka are not deleted.
+- ZooKeeper, which is also every cluster with a non-empty `zkAddresses`: a managed topic is deleted in Kafka if its
+  `KafkaTopic` has the finalizer of the operator. ACLs are not touched.
+
+Remove `zkAddresses` once a migration to KRaft is finished. Do not change `kRaft` or `zkAddresses` while the cluster is
+being deleted: the remaining topics then follow the new setting, and can be deleted or kept against your intention.
+
+### Order of the shutdown
+
+In a KRaft-only cluster with broker-only and controller-only pods, the operator shuts down the broker-only pods first.
+The controllers, their services and credentials stay until the brokers have exited. This needs the default background
+deletion. Foreground, orphan and namespace deletion give no such order, and neither do pods with both roles.
+
+- The brokers are deleted once no `KafkaTopic` of the cluster is left. Users and certificates follow after the brokers.
+- If a broker has not exited 30 seconds after its deletion deadline, the operator records a
+  `BrokerShutdownWaitExpired` event and goes on without it. It does not force the deletion of the pod. Check the pod,
+  which the operator log names, and its node.
+- A broker pod that disappears from the Kubernetes API also ends the wait. It is then not known whether Kafka stopped
+  normally.
+- If Kubernetes rejects the deletion of a broker pod, for example because of an admission policy, the operator logs the
+  error and tries again. The cluster stays in deletion until the cause is fixed or no controller-only pod is left.
+
+### Orphan deletion
+
+With orphan deletion of a KRaft-only cluster, the pods keep running and the topics and ACLs stay in Kafka. The
+`KafkaTopic` and `KafkaUser` objects are still deleted, and so are the generated certificates and secrets
+(`sslSecrets.create: true`, and those of deleted `KafkaUser` objects): a pod that must mount them again cannot start.
+
+- A topic that is being created at that time can appear in Kafka after its `KafkaTopic` is gone.
+- Deleting a running `CruiseControlOperation` during the deletion does not stop the replica moves in Cruise Control.
+
+### What can be left over
+
+- A `KafkaTopic` that got its label after the last check. Make sure that its `spec.clusterRef` names the deleted
+  cluster, and delete it in its own namespace before you create a cluster with the same name and namespace. Otherwise
+  the new cluster takes it over, and deleting it later deletes the topic there.
+- A topic in Kafka, if its `KafkaTopic` is deleted while the operator does not watch the namespace of the cluster, for
+  example because it lost access to it. The operator cannot reach the cluster then, so it only removes its finalizer.
+- A `KafkaTopic` in a namespace that the operator no longer watches. If it still has the finalizer of the operator,
+  deleting it hangs until the namespace is watched again or you remove the finalizer.
+- A generated `Certificate` or `Secret`, or a `KafkaUser` without the label, if the cleanup was interrupted or TLS was
+  still being set up when the deletion started.
+- With `sslSecrets.create: false` and cert-manager, the copy of your CA secret: `<cluster-name>-ca-certificate` in the
+  namespace of `--cert-manager-namespace`, by default `cert-manager`.
+- With cert-manager and no `sslSecrets.issuerRef`, the `ClusterIssuer` `<namespace>-<cluster-name>-issuer`. With
+  `sslSecrets.create: true`, also the `ClusterIssuer` `<cluster-name>-self-signer`: keep it if a cluster with the same
+  name exists in another namespace, because both use it.

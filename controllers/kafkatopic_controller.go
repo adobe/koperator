@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/go-logr/logr"
@@ -68,11 +69,13 @@ var _ reconcile.Reconciler = &KafkaTopicReconciler{}
 type KafkaTopicReconciler struct {
 	// This client, initialized using mgr.Client() above, is a split client
 	// that reads objects from the cache and writes to the apiserver
-	Client client.Client
-	Scheme *runtime.Scheme
+	Client       client.Client
+	DirectClient client.Reader
+	Scheme       *runtime.Scheme
+	Namespaces   []string
 }
 
-// +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkatopics,verbs=get;list;watch;create;update;patch;delete;deletecollection
+// +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkatopics,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkatopics/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkatopics/finalizers,verbs=create;update;patch;delete
 
@@ -93,21 +96,25 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 		return requeueWithError(reqLogger, err.Error(), err)
 	}
 
-	// Get the referenced kafkacluster
-	clusterNamespace := getClusterRefNamespace(instance.Namespace, instance.Spec.ClusterRef)
-	var cluster *v1beta1.KafkaCluster
-	if cluster, err = k8sutil.LookupKafkaCluster(ctx, r.Client, instance.Spec.ClusterRef.Name, clusterNamespace); err != nil {
-		// This shouldn't trigger anymore, but leaving it here as a safetybelt
-		if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
-			reqLogger.Info("Cluster is already gone, there is nothing we can do")
-			if err = r.removeFinalizer(ctx, instance); err != nil {
-				return requeueWithError(reqLogger, "failed to remove finalizer", err)
-			}
-			return reconciled()
-		}
+	if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
+		return r.checkFinalizers(ctx, instance)
+	}
 
-		// the cluster does not exist - should have been caught pre-flight
+	clusterNamespace := getClusterRefNamespace(instance.Namespace, instance.Spec.ClusterRef)
+	cluster, err := k8sutil.LookupKafkaCluster(ctx, r.Client, instance.Spec.ClusterRef.Name, clusterNamespace)
+	if err != nil {
 		return requeueWithError(reqLogger, "failed to lookup referenced cluster", err)
+	}
+	// For a KRaft-only cluster, label before contacting Kafka so teardown finds the topic also when brokers are down.
+	if isKRaftOnly(cluster) && isTopicManagedByKoperator(instance) {
+		if instance, err = r.ensureClusterLabel(ctx, cluster, instance); err != nil {
+			return requeueWithError(reqLogger, "failed to ensure kafkacluster label on topic", err)
+		}
+	}
+	if isKRaftTeardown(cluster) {
+		// Requeue because the cache can still show a deleting cluster after a replacement
+		// with the same name appears, or the topic can arrive after teardown's last scan.
+		return requeueAfter(15)
 	}
 
 	// Set managed status based on KafkaTopic managedBy annotation
@@ -129,11 +136,6 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 		return checkBrokerConnectionError(reqLogger, err)
 	}
 	defer close()
-
-	// Check if marked for deletion and if so run finalizers
-	if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
-		return r.checkFinalizers(ctx, broker, instance)
-	}
 
 	// No need to do anything when the kafka topic is not managed by Koperator
 	if !isTopicManagedByKoperator(instance) {
@@ -223,22 +225,52 @@ func (r *KafkaTopicReconciler) updateAndFetchLatest(ctx context.Context, topic *
 	return topic, nil
 }
 
-func (r *KafkaTopicReconciler) checkFinalizers(ctx context.Context, broker kafkaclient.KafkaClient, topic *v1alpha1.KafkaTopic) (reconcile.Result, error) {
+func (r *KafkaTopicReconciler) checkFinalizers(ctx context.Context, topic *v1alpha1.KafkaTopic) (reconcile.Result, error) {
 	reqLogger := logr.FromContextOrDiscard(ctx)
 	reqLogger.Info("Kafka topic is marked for deletion")
-	var err error
-	if apiutil.StringSliceContains(topic.GetFinalizers(), topicFinalizer) {
-		// Remove topic from Kafka cluster when it is managed by Koperator
-		if isTopicManagedByKoperator(topic) {
-			if err = r.finalizeKafkaTopic(reqLogger, broker, topic); err != nil {
+	if !apiutil.StringSliceContains(topic.GetFinalizers(), topicFinalizer) {
+		return reconciled()
+	}
+
+	if isTopicManagedByKoperator(topic) {
+		cluster, err := r.clusterForTopicDeletion(ctx, topic)
+		if err != nil {
+			return requeueWithError(reqLogger, "failed to lookup referenced cluster", err)
+		}
+		if cluster == nil {
+			reqLogger.Info("Skipping Kafka topic deletion: the cluster is gone, outside watched namespaces, or is a KRaft cluster in teardown", "topic", topic.Spec.Name)
+		} else {
+			broker, close, err := newKafkaFromCluster(r.Client, cluster)
+			if err != nil {
+				return checkBrokerConnectionError(reqLogger, err)
+			}
+			defer close()
+			if err := r.finalizeKafkaTopic(reqLogger, broker, topic); err != nil {
 				return requeueWithError(reqLogger, "failed to finalize kafkatopic", err)
 			}
 		}
-		if err = r.removeFinalizer(ctx, topic); err != nil {
-			return requeueWithError(reqLogger, "failed to remove finalizer from kafkatopic", err)
-		}
+	}
+	if err := r.removeFinalizer(ctx, topic); err != nil {
+		return requeueWithError(reqLogger, "failed to remove finalizer from kafkatopic", err)
 	}
 	return reconciled()
+}
+
+// clusterForTopicDeletion returns the cluster to delete the topic from, or nil when Kafka needs no topic deletion.
+func (r *KafkaTopicReconciler) clusterForTopicDeletion(ctx context.Context, topic *v1alpha1.KafkaTopic) (*v1beta1.KafkaCluster, error) {
+	clusterNamespace := getClusterRefNamespace(topic.Namespace, topic.Spec.ClusterRef)
+	if watched := listNamespaces(r.Namespaces); !slices.Contains(watched, metav1.NamespaceAll) && !slices.Contains(watched, clusterNamespace) {
+		return nil, nil
+	}
+	// The cache can still show the cluster as live when its topic delete arrives.
+	cluster, err := k8sutil.LookupKafkaCluster(ctx, r.DirectClient, topic.Spec.ClusterRef.Name, clusterNamespace)
+	if err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	if isKRaftTeardown(cluster) {
+		return nil, nil
+	}
+	return cluster, nil
 }
 
 func (r *KafkaTopicReconciler) removeFinalizer(ctx context.Context, topic *v1alpha1.KafkaTopic) error {

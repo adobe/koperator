@@ -40,6 +40,10 @@ const (
 
 	eventNodeAccessForbidden        = "NodeAccessForbidden"
 	eventNodeAccessForbiddenMessage = "the operator is not allowed to read Nodes, see the operator log"
+
+	eventBrokerShutdownExpired        = "BrokerShutdownWaitExpired"
+	eventBrokerShutdownExpiredMessage = "a broker pod did not exit in time, so the deletion of the cluster goes on without " +
+		"it: check the pod and its node, see the operator log"
 )
 
 // problemEvents emits a warning event when a problem of a cluster starts, not on every pass. A nil recorder emits

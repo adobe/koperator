@@ -71,12 +71,12 @@
   - kafka.banzaicloud.io
   resources:
   - cruisecontroloperations
+  - kafkaclusters
   - kafkatopics
   - kafkausers
   verbs:
   - create
   - delete
-  - deletecollection
   - get
   - list
   - patch
@@ -105,18 +105,6 @@
   - get
   - patch
   - update
-- apiGroups:
-  - kafka.banzaicloud.io
-  resources:
-  - kafkaclusters
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - policy
   resources:
@@ -162,17 +150,6 @@
   - list
   - patch
   - update
-  - watch
-{{- end }}
-
-{{- define "kafka-operator.rbac.watchAllNamespaces" }}
-- apiGroups:
-  - ""
-  resources:
-  - namespaces
-  verbs:
-  - get
-  - list
   - watch
 {{- end }}
 

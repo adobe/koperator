@@ -46,8 +46,21 @@ API-server read, without resubmitting the request. A failed refresh or a change
 to the submitted task or its target cluster stops the retry. This does not
 apply to `/state` health probes.
 
-During deletion the operator keeps polling the original task ID. A stop
-acknowledgement does not count as completion of that task. A rejected stop
+When you delete an operation, the operator checks that the original
+KafkaCluster is live when the reconcile pass starts, and again directly before
+it stops a task or submits one. If the cluster is gone, replaced, or a KRaft
+cluster in deletion at the start of the pass, the operator removes the
+operation's finalizer without polling or stopping the task; if KRaft cluster
+deletion starts mid-pass, polling can still finish that pass before the next
+check stops further action. For ZooKeeper clusters (and KRaft clusters with
+`zkAddresses` set), a deleting parent still stops a running task before
+removing the finalizer. The live-cluster check cannot be atomic with the
+request to Cruise Control, so a cluster deletion that starts after the check
+can still race with an in-flight request. Only a `KafkaCluster` controller
+owner reference activates the UID check. Without one, the operation is matched
+by its label and its own namespace.
+
+A stop acknowledgement does not count as completion of a task. A rejected stop
 records a failure without the request URL or raw error text and leaves the
 finalizer in place. If a later poll omits the original task ID, the operator
 treats the missing result as a failure and can finish deletion without confirming

@@ -33,6 +33,7 @@ package tests
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +76,7 @@ var testEnv *envtest.Environment
 
 // stopManager stops the manager and waits for it. The API server waits up to a minute for open watches when it stops.
 var stopManager func()
+var mockKafkaClientsMu sync.Mutex
 var mockKafkaClients map[types.NamespacedName]kafkaclient.KafkaClient
 var cruiseControlOperationReconciler controllers.CruiseControlOperationReconciler
 var kafkaClusterCCReconciler controllers.CruiseControlTaskReconciler
@@ -171,8 +173,9 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	Expect(err).NotTo(HaveOccurred())
 
 	kafkaTopicReconciler := &controllers.KafkaTopicReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:       mgr.GetClient(),
+		DirectClient: mgr.GetAPIReader(),
+		Scheme:       mgr.GetScheme(),
 	}
 
 	err = controllers.SetupKafkaTopicWithManager(mgr, 10).Complete(kafkaTopicReconciler)

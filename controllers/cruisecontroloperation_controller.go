@@ -80,7 +80,7 @@ type CruiseControlOperationReconciler struct {
 	ScaleFactory func(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster) (scale.CruiseControlScaler, error)
 }
 
-// +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=cruisecontroloperations,verbs=get;list;watch;create;update;patch;delete;deletecollection
+// +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=cruisecontroloperations,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=cruisecontroloperations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=cruisecontroloperations/finalizers,verbs=create;update;patch;delete
 
@@ -117,11 +117,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 
 	// When the task is done we can remove the finalizer instantly thus we can return fast here.
 	if isFinalizerNeeded(currentCCOperation) && currentCCOperation.IsDone() {
-		controllerutil.RemoveFinalizer(currentCCOperation, ccOperationFinalizerGroup)
-		if err := r.Update(ctx, currentCCOperation); err != nil {
-			return requeueWithError(log, "error happened when removing finalizer", err)
-		}
-		return reconciled()
+		return r.finishOperationDeletion(ctx, log, currentCCOperation)
 	}
 
 	// CruiseControlOperation has invalid operation type, reconciled
@@ -136,19 +132,16 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 	}
 
 	kafkaCluster := &banzaiv1beta1.KafkaCluster{}
-	err = r.Get(ctx, kafkaClusterRef, kafkaCluster)
-	if err != nil {
-		if apiErrors.IsNotFound(err) {
-			if !currentCCOperation.DeletionTimestamp.IsZero() {
-				log.Info("kafka cluster has been removed, now removing finalizer from CruiseControlOperation")
-				controllerutil.RemoveFinalizer(currentCCOperation, ccOperationFinalizerGroup)
-				if err := r.Update(ctx, currentCCOperation); err != nil {
-					return requeueWithError(log, "failed to remove finalizer from CruiseControlOperation", err)
-				}
-			}
-			return reconciled()
-		}
+	err = r.DirectClient.Get(ctx, kafkaClusterRef, kafkaCluster)
+	if err != nil && !apiErrors.IsNotFound(err) {
 		return requeueWithError(log, "failed to lookup referenced kafka cluster", err)
+	}
+	if err != nil || !operationTargetsCluster(currentCCOperation, kafkaCluster) || isKRaftTeardown(kafkaCluster) {
+		if isFinalizerNeeded(currentCCOperation) {
+			log.Info("referenced KafkaCluster is deleting or gone, removing CruiseControlOperation finalizer")
+			return r.finishOperationDeletion(ctx, log, currentCCOperation)
+		}
+		return reconciled()
 	}
 
 	// Adding finalizer
@@ -163,6 +156,9 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 
 	// Checking Cruise Control health
 	status, err := r.getStatus(ctx, log, kafkaCluster, kafkaClusterRef, ccOperationListClusterWide)
+	if errors.Is(err, errCruiseControlClusterInactive) {
+		return requeueCruiseControlClusterCheck(log, err)
+	}
 	if err != nil {
 		log.Error(err, "could not get Cruise Control status")
 		return requeueAfter(defaultRequeueIntervalInSeconds)
@@ -184,7 +180,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 			// even if the user does not provide a KafkaClusterRef label on the CCOperation then the ref will be an empty object (not nil) and the filter will skip it.
 			log.Info(err.Error())
 		}
-		if ref.Name == kafkaClusterRef.Name && ref.Namespace == kafkaClusterRef.Namespace &&
+		if ref == kafkaClusterRef && operationTargetsCluster(operation, kafkaCluster) &&
 			operation.IsCurrentTaskOperationValid() && !operation.IsDone() {
 			ccOperationsKafkaClusterFiltered = append(ccOperationsKafkaClusterFiltered, operation)
 		}
@@ -199,11 +195,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 
 	// When the task is not in execution we can remove the finalizer
 	if isFinalizerNeeded(currentCCOperation) && !currentCCOperation.IsCurrentTaskRunning() {
-		controllerutil.RemoveFinalizer(currentCCOperation, ccOperationFinalizerGroup)
-		if err := r.Update(ctx, currentCCOperation); err != nil {
-			return requeueWithError(log, err.Error(), err)
-		}
-		return reconciled()
+		return r.finishOperationDeletion(ctx, log, currentCCOperation)
 	}
 
 	// Sorting operations into categories which are sorted by priority
@@ -230,6 +222,9 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		if client.ObjectKeyFromObject(ccOperationExecution) != request.NamespacedName {
 			return requeueAfter(defaultRequeueIntervalInSeconds)
 		}
+		if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
+			return requeueCruiseControlClusterCheck(log, err)
+		}
 		return r.stopRunningTask(ctx, log, ccOperationExecution, kafkaClusterRef)
 	}
 
@@ -239,6 +234,9 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		return requeueAfter(defaultRequeueIntervalInSeconds)
 	}
 
+	if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
+		return requeueCruiseControlClusterCheck(log, err)
+	}
 	log.Info("executing Cruise Control task", "operation", ccOperationExecution.CurrentTaskOperation(), "parameters", ccOperationExecution.CurrentTaskParameters())
 	// Executing operation
 	taskResult, err := r.executeOperation(ctx, ccOperationExecution)
@@ -274,6 +272,29 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		}
 		log.Error(err, "Cruise Control task result was not recorded in the CruiseControlOperation status", details...)
 		return ctrl.Result{}, err
+	}
+	return reconciled()
+}
+
+func operationTargetsCluster(operation *banzaiv1alpha1.CruiseControlOperation, cluster *banzaiv1beta1.KafkaCluster) bool {
+	owner := v1.GetControllerOf(operation)
+	return owner == nil || owner.Kind != "KafkaCluster" || owner.UID == cluster.UID
+}
+
+func requeueCruiseControlClusterCheck(log logr.Logger, err error) (ctrl.Result, error) {
+	if errors.Is(err, errCruiseControlClusterInactive) {
+		// Re-enter reconciliation so a deleting operation can take its cleanup path.
+		return requeueAfter(1)
+	}
+	return requeueWithError(log, "failed to refresh KafkaCluster before Cruise Control submission", err)
+}
+
+func (r *CruiseControlOperationReconciler) finishOperationDeletion(
+	ctx context.Context, log logr.Logger, operation *banzaiv1alpha1.CruiseControlOperation,
+) (ctrl.Result, error) {
+	controllerutil.RemoveFinalizer(operation, ccOperationFinalizerGroup)
+	if err := r.Update(ctx, operation); client.IgnoreNotFound(err) != nil {
+		return requeueWithError(log, "failed to remove CruiseControlOperation finalizer", err)
 	}
 	return reconciled()
 }
@@ -725,7 +746,7 @@ func (r *CruiseControlOperationReconciler) getStatus(
 		// ignoring the error here to continue processing the operations,
 		// even if the user does not provide a KafkaClusterRef label on the CCOperation then the ref will be an empty object (not nil) and the filter will skip it.
 		ref, _ := kafkaClusterReference(ccOperation)
-		if ref.Name == kafkaClusterRef.Name && ref.Namespace == kafkaClusterRef.Namespace && ccOperation.Status.CurrentTask != nil &&
+		if ref == kafkaClusterRef && operationTargetsCluster(ccOperation, kafkaCluster) && ccOperation.Status.CurrentTask != nil &&
 			ccOperation.Status.CurrentTask.Operation == banzaiv1alpha1.OperationStatus && ccOperation.IsCurrentTaskRunning() {
 			statusOperation = ccOperation
 			break
@@ -802,6 +823,9 @@ func (r *CruiseControlOperationReconciler) createCCOperation(
 	}
 
 	if err := controllerutil.SetControllerReference(kafkaCluster, operation, r.Scheme); err != nil {
+		return nil, err
+	}
+	if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
 		return nil, err
 	}
 	if err := r.Create(ctx, operation); err != nil {

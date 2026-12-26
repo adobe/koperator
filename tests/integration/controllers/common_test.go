@@ -171,6 +171,8 @@ func waitForClusterRunningStateWithTimeout(ctx context.Context, kafkaCluster *ba
 }
 
 func getMockedKafkaClientForCluster(kafkaCluster *banzaicloudv1beta1.KafkaCluster) (kafkaclient.KafkaClient, func()) {
+	mockKafkaClientsMu.Lock()
+	defer mockKafkaClientsMu.Unlock()
 	name := types.NamespacedName{
 		Name:      kafkaCluster.Name,
 		Namespace: kafkaCluster.Namespace,

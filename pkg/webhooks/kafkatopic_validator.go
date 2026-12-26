@@ -64,6 +64,9 @@ func (s KafkaTopicValidator) ValidateUpdate(ctx context.Context, oldTopic, kafka
 			oldHasManager != hasManager || oldManager != manager ||
 			// Leaving Cluster Registry ownership hands the topic to local reconciliation.
 			(util.ObjectManagedByClusterRegistry(oldTopic) && !util.ObjectManagedByClusterRegistry(kafkaTopic))
+		if !checkKafka && k8sutil.IsMarkedForDeletion(oldTopic.ObjectMeta) {
+			return nil, nil
+		}
 	}
 	return s.validate(ctx, kafkaTopic, checkKafka)
 }
