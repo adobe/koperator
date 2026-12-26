@@ -1,0 +1,116 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format is based on
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Releases before 1.0.0 can contain breaking changes in
+any version; they are marked **Breaking:**.
+
+For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/koperator/releases).
+
+## [Unreleased]
+
+Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which Helm does not upgrade: see
+[Upgrading the chart](https://github.com/adobe/koperator/blob/main/charts/kafka-operator/README.md#upgrading-the-chart).
+
+### Added
+
+- A namespace admin can install the operator: apply
+  [`namespaced-installer.yaml`](https://github.com/adobe/koperator/blob/main/config/samples/rbac/namespaced-installer.yaml)
+  once. New values `rbac.create` and `rbac.nodeAccess.enabled`, and flag `--leader-election-id` (#430, #431).
+- The `ClusterDegraded` state, and `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData`, which
+  say why. See [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#435).
+- `Warning` events on the `KafkaCluster`: `DataRetained`, `CruiseControlOperationFailing`, `NodeAccessForbidden` and
+  `EmptyBrokerList` (#435).
+- Failed broker pods, and `Pending` ones that never started and are tainted or outdated, are replaced, with a backoff
+  of up to 5 minutes between repeated replacements.
+
+### Changed
+
+- **Breaking:** The chart grants only namespaced permissions by default (#430, #431). An upgrade with default values
+  removes the operator `ClusterRole`, so the operator can no longer read `Nodes`; watches only the release namespace
+  unless `operator.namespaces` is set (empty still means all); removes the validating webhook, so invalid
+  `KafkaCluster` and `KafkaTopic` changes are not rejected; stops support for `KafkaUser` with the `k8s-csr` backend;
+  and serves metrics over HTTP, without the auth proxy. To keep the previous behavior, set these values, and keep only
+  the lines that you need:
+
+  ```yaml
+  operator:
+    namespaces: "kafka,cert-manager" # your previous list, or "" if it was empty
+  certManager:
+    enabled: true                    # TLS with the cert-manager PKI
+  webhook:
+    enabled: true
+  certSigning:
+    enabled: true
+  prometheusMetrics:
+    authProxy:
+      enabled: true
+  rbac:
+    nodeAccess:
+      enabled: true                  # rackAwareness or nodePortNodeAddressType
+  ```
+
+- **Breaking:** Without the webhook, a `KafkaTopic` whose `spec.name` is an existing Kafka topic overwrites its config,
+  and deleting the `KafkaTopic` deletes the topic and its data. Set `webhook.enabled=true` if the people who create
+  `KafkaTopic` resources must not be able to do this by mistake.
+- **Breaking:** The leader election `Lease` is now named `<fullname>-leader-election`. Do not set `operator.image.tag`
+  to an older version, which does not start with this chart. The operator is briefly unavailable during each upgrade,
+  and with the webhook, changes to `KafkaCluster` and `KafkaTopic` can be rejected during that time.
+- **Breaking:** `ClusterRunning` now means healthy. Automation that waits for it now waits for health. In
+  `ClusterDegraded`, alert actions add and resize volumes and add brokers, but remove no broker. The fields that say why
+  need the new CRD; with the old one, kept data alone does not show as degraded (#435).
+- **Breaking:** The operator needs `Describe` permission on all Kafka topics. Without it, it cannot see the replicas of
+  those topics on a broker that is down, when it decides whether data can be deleted (#435).
+- **Breaking:** The operator skips a watched namespace when it cannot list and watch every resource type in its
+  `Role`, also `httpproxies`, `certificates` and `issuers` when those features are off. If you manage the permissions
+  yourself, check this before you upgrade.
+- Upgrading from 0.31.0 or older restarts every broker once, because the start script in the pod changed in 0.32.0, and
+  Envoy once, because its config changed in 0.34.0.
+- A removal whose `CruiseControlOperation` was deleted no longer counts as done: a new one is created. To stop a removal
+  for a while, pause the operation (#435).
+- `errorPolicy: ignore` still stops the retries, but no longer leads to the deletion of data that Kafka still needs.
+  After the finished operation is removed by its time to live, a new drain starts (#435).
+- With `rackAwareness`, the rack is kept in the status instead of being written into `spec.brokers[].readOnlyConfig`.
+  Check that the `rackAwareness.labels` names exist on your nodes: a broker whose rack was recorded as empty restarts
+  once if they do. See [Rack awareness](https://github.com/adobe/koperator/blob/main/docs/operations.md#rack-awareness)
+  (#435).
+- An empty `spec.brokers` is rejected by the CRD and the webhook. With the old CRD, the operator changes nothing for
+  such a cluster. To remove a cluster, delete the `KafkaCluster` (#435).
+- Failed and replaced broker pods no longer wait for `concurrentBrokerRestartCountPerRack`, and PVCs that another owner
+  controls are no longer deleted.
+- Samples with `rackAwareness` use `RackAwareDistributionGoal`. If you add it to a running cluster, replicas move
+  between zones; add it to `self.healing.goals` too if you set that, or Cruise Control does not start (#435).
+- Samples detect uneven replica and disk load (`ReplicaDistributionGoal`, `DiskUsageDistributionGoal`) (#435).
+
+### Fixed
+
+- The data of a removed broker or disk is deleted only after Kafka confirms that it holds no replicas. Before, a failed,
+  ignored or deleted drain could delete the only copy of a partition. See
+  [Removing brokers and disks](https://github.com/adobe/koperator/blob/main/docs/operations.md#removing-brokers-and-disks)
+  (#435).
+- Adding a broker or disk back while it is being removed cancels the removal, and Cruise Control forgets it. Run a
+  rebalance afterwards (#435).
+- Removing a broker while it is being added cancels the add and drains it, instead of waiting for the add to end (#435).
+- A broker that is removed while it is dead, for example because its node is gone, is now drained. If it cannot be
+  drained and may hold data, `status.retainedData` says so (#435).
+- Removing failed or terminating brokers no longer stalls while Cruise Control is unavailable.
+- Removing a broker no longer leaves a disk rebalance or disk removal that it shared with other brokers failing forever.
+  It is cancelled and created again for the brokers that stay, also on a cluster that is already stuck (#435).
+- A scale-up together with a configuration change no longer deadlocks the rolling upgrade (#435).
+- A failed status write no longer leaves a broker running with its old configuration (#435).
+- Applying a manifest without the `broker.rack` lines no longer removes the rack from the brokers (#435).
+- Broker pod crashes and volume claim status changes now trigger a reconcile.
+- A stale `remove_disks` retry no longer blocks other Cruise Control operations.
+- Broker pod label changes no longer need the `patch` permission on pods.
+- A missing permission to read `Nodes` is retried every 30 seconds, instead of leaving the cluster stalled after the
+  permission is granted (#434).
+- Samples use the `topology.kubernetes.io` rack awareness labels, which current nodes have (#435).
+- The count of firing `rollingupgrade` alerts (`status.rollingUpgradeStatus.errorCount`) is no longer lost after a write
+  conflict, which could let a rolling upgrade restart brokers in spite of them (#435).
+- A storage config with neither `pvcSpec` nor `emptyDir` is now reported as an error. Before, the operator stopped
+  updating the cluster without saying why (#435).
+
+### Security
+
+- Broker configuration and `Secret` contents are no longer written to debug and error logs.
+
+[Unreleased]: https://github.com/adobe/koperator/compare/0.34.0...HEAD

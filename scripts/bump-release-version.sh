@@ -13,10 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Bumps every release version reference across the Helm chart and top-level
-# docs to the given tag. Run from the repository root. Used by the release
-# workflow both to package the chart (ephemeral checkout) and to sync the
-# same references back into git for canonical dated releases.
+# Bumps every release version reference across the Helm chart and top-level docs
+# to the given tag, and dates the changelog section of the release. Run from the
+# repository root. Used by the release workflow both to package the chart
+# (ephemeral checkout) and to sync the same references back into git for
+# canonical dated releases.
 
 set -euo pipefail
 
@@ -24,6 +25,12 @@ set -euo pipefail
 TAG="$1"
 
 CHART_DIR="charts/kafka-operator"
+
+# Turn the Unreleased section of the changelog into the section of this release, once.
+if ! grep -qF "## [${TAG}]" CHANGELOG.md; then
+  sed -i "s/^## \[Unreleased\]$/## [Unreleased]\n\n## [${TAG}] - $(date -u +%F)/" CHANGELOG.md
+  sed -i "s#^\[Unreleased\]: \(.*/compare/\)\(.*\)\.\.\.HEAD\$#[Unreleased]: \1${TAG}...HEAD\n[${TAG}]: \1\2...${TAG}#" CHANGELOG.md
+fi
 
 sed -i "s/^version:.*/version: \"${TAG}\"/" "${CHART_DIR}/Chart.yaml"
 sed -i "s/^appVersion:.*/appVersion: \"${TAG}\"/" "${CHART_DIR}/Chart.yaml"

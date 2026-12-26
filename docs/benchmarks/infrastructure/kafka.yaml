@@ -16,8 +16,8 @@ spec:
   rackAwareness:
     # operator will use these labels from the nodes to create the rack for Kafka
     labels:
-      - "failure-domain.beta.kubernetes.io/region"
-      - "failure-domain.beta.kubernetes.io/zone"
+      - "topology.kubernetes.io/region"
+      - "topology.kubernetes.io/zone"
   brokerConfigGroups:
     default:
       config: |
