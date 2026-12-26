@@ -31,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/banzaicloud/koperator/pkg/k8sutil"
 	zookeeperutils "github.com/banzaicloud/koperator/pkg/util/zookeeper"
 
 	corev1 "k8s.io/api/core/v1"
@@ -864,5 +865,38 @@ func getBrokerReadOnlyConfig(broker v1beta1.Broker, kafkaCluster *v1beta1.KafkaC
 		finalBrokerConfig.Merge(parsedReadOnlyBrokerConfig)
 	}
 
+	// The order is: the broker's own config, the recorded rack, the cluster-wide config.
+	ownRack := false
+	if parsedReadOnlyBrokerConfig != nil {
+		_, ownRack = parsedReadOnlyBrokerConfig.Get(k8sutil.BrokerRackProperty)
+	}
+	if !ownRack {
+		if rack, recorded := rackFromStatus(kafkaCluster, broker.Id); recorded {
+			// Setting a string value cannot fail.
+			//nolint:errcheck
+			finalBrokerConfig.Set(k8sutil.BrokerRackProperty, rack)
+		}
+	}
+
 	return finalBrokerConfig
+}
+
+// rackFromStatus returns the rack that was recorded for the broker, if rack awareness is on.
+func rackFromStatus(kafkaCluster *v1beta1.KafkaCluster, brokerID int32) (string, bool) {
+	if kafkaCluster.Spec.RackAwareness == nil {
+		return "", false
+	}
+	state := kafkaCluster.Status.BrokersState[strconv.Itoa(int(brokerID))].RackAwarenessState
+	if !k8sutil.IsRackRecorded(state) {
+		return "", false
+	}
+	recorded, err := properties.NewFromString(string(state))
+	if err != nil {
+		return "", false
+	}
+	rack, found := recorded.Get(k8sutil.BrokerRackProperty)
+	if !found {
+		return "", false
+	}
+	return rack.Value(), true
 }

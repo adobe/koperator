@@ -108,6 +108,22 @@ type cruiseControlScaler struct {
 
 var _ CruiseControlScaler = (*cruiseControlScaler)(nil)
 
+// DropRecentlyRemovedBrokers removes the brokers from Cruise Control's list of recently removed brokers, so that it
+// can move replicas to them again.
+func (cc *cruiseControlScaler) DropRecentlyRemovedBrokers(ctx context.Context, brokerIDs ...string) error {
+	ids := make([]int32, 0, len(brokerIDs))
+	for _, brokerID := range brokerIDs {
+		id, err := strconv.ParseInt(brokerID, 10, 32)
+		if err != nil {
+			return errors.WrapIfWithDetails(err, "invalid broker ID", "brokerID", brokerID)
+		}
+		ids = append(ids, int32(id))
+	}
+	// Not AdminRequestWithDefaults: its values would change the concurrency limits of Cruise Control.
+	_, err := cc.client.Admin(ctx, &api.AdminRequest{DropRecentlyRemovedBrokers: ids})
+	return err
+}
+
 // Status returns a StatusTaskResult describing the internal state of Cruise Control.
 func (cc *cruiseControlScaler) Status(ctx context.Context) (StatusTaskResult, error) {
 	req := api.StateRequestWithDefaults()

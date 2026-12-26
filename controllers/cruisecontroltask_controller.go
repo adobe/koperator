@@ -66,7 +66,6 @@ type CruiseControlTaskReconciler struct {
 
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkaclusters/status,verbs=get;update;patch
 
-//nolint:funlen,gocyclo
 func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
 	log := logr.FromContextOrDiscard(ctx)
 
@@ -84,6 +83,28 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 	}
 
 	log.Info("reconciling Cruise Control tasks")
+
+	result, err := r.reconcileTasks(ctx, request, instance)
+	if err != nil || !instance.DeletionTimestamp.IsZero() {
+		return result, err
+	}
+
+	// This must not fail or block the tasks above.
+	retry, forgetErr := r.forgetRemovedBrokers(ctx, instance)
+	if forgetErr != nil {
+		log.Info("will try again to make Cruise Control forget removed brokers", "error", forgetErr.Error())
+	}
+	if retry && (result.RequeueAfter == 0 || result.RequeueAfter > forgetRemovedBrokersRetry) {
+		result.RequeueAfter = forgetRemovedBrokersRetry
+	}
+	return result, nil
+}
+
+//nolint:funlen,gocyclo
+func (r *CruiseControlTaskReconciler) reconcileTasks(ctx context.Context, request ctrl.Request,
+	instance *banzaiv1beta1.KafkaCluster) (ctrl.Result, error) {
+	log := logr.FromContextOrDiscard(ctx)
+	var err error
 
 	// Get all active tasks reported in status of Kafka Cluster CR
 	tasksAndStates := getActiveTasksFromCluster(instance)
@@ -610,12 +631,13 @@ func SetupCruiseControlWithManager(mgr ctrl.Manager) *ctrl.Builder {
 // collected from the status field of banzaiv1beta1.KafkaCluster instance.
 func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseControlTasksAndStates {
 	tasksAndStates := newCruiseControlTasksAndStates()
-	specBrokerIDs := make(map[string]struct{}, len(instance.Spec.Brokers))
+	specBrokers := make(map[string]banzaiv1beta1.Broker, len(instance.Spec.Brokers))
 	for _, broker := range instance.Spec.Brokers {
-		specBrokerIDs[strconv.Itoa(int(broker.Id))] = struct{}{}
+		specBrokers[strconv.Itoa(int(broker.Id))] = broker
 	}
 
 	for brokerId, brokerStatus := range instance.Status.BrokersState {
+		broker, inSpec := specBrokers[brokerId]
 		if brokerStatus.GracefulActionState.CruiseControlState.IsActive() {
 			state := brokerStatus.GracefulActionState
 			switch {
@@ -627,7 +649,8 @@ func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseCont
 					CruiseControlOperationReference: brokerStatus.GracefulActionState.CruiseControlOperationReference,
 				}
 				tasksAndStates.Add(t)
-			case state.CruiseControlState.IsDownscale():
+			// A broker that is back in the spec is not drained. The KafkaCluster reconciler cancels its removal.
+			case state.CruiseControlState.IsDownscale() && !inSpec:
 				t := &CruiseControlTask{
 					BrokerID:                        brokerId,
 					BrokerState:                     state.CruiseControlState,
@@ -638,10 +661,11 @@ func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseCont
 			}
 		}
 
-		if _, inSpec := specBrokerIDs[brokerId]; !inSpec {
+		if !inSpec {
 			continue
 		}
 
+		keptDisks, disksKnown := disksInSpec(broker, instance.Spec)
 		for mountPath, volumeState := range brokerStatus.GracefulActionState.VolumeStates {
 			switch {
 			case volumeState.CruiseControlVolumeState.IsDiskRebalance():
@@ -654,7 +678,7 @@ func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseCont
 				}
 				tasksAndStates.Add(t)
 
-			case volumeState.CruiseControlVolumeState.IsDiskRemoval():
+			case volumeState.CruiseControlVolumeState.IsDiskRemoval() && disksKnown && !keptDisks[mountPath]:
 				t := &CruiseControlTask{
 					BrokerID:                        brokerId,
 					Volume:                          mountPath,
@@ -667,6 +691,25 @@ func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseCont
 		}
 	}
 	return tasksAndStates
+}
+
+// disksInSpec returns the mount paths of the broker that must not be removed. A disk that changed to an
+// emptyDir still has its PVC removed. The second result is false if the broker config cannot be resolved.
+func disksInSpec(broker banzaiv1beta1.Broker, spec banzaiv1beta1.KafkaClusterSpec) (map[string]bool, bool) {
+	config, err := broker.GetBrokerConfig(spec)
+	if err != nil {
+		return nil, false
+	}
+	if config == nil {
+		return nil, true
+	}
+	mountPaths := make(map[string]bool, len(config.StorageConfigs))
+	for _, storage := range config.StorageConfigs {
+		if storage.PvcSpec != nil || storage.EmptyDir == nil {
+			mountPaths[storage.MountPath] = true
+		}
+	}
+	return mountPaths, true
 }
 
 // updateActiveTasks updates the state of the tasks from the CruiseControlTasksAndStates instance by getting their

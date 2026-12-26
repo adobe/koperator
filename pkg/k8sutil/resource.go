@@ -165,42 +165,53 @@ func Reconcile(log logr.Logger, client runtimeClient.Client, desired runtime.Obj
 				desired = svc
 			}
 
+			// Update the broker status before the ConfigMap. If either write fails, the ConfigMap still differs
+			// from the desired one, so the next reconcile tries both again. In the opposite order, a failed status
+			// write would be lost, and the broker would not be restarted with its new configuration.
+			if configMap, ok := desired.(*corev1.ConfigMap); ok {
+				if err := updateBrokerConfigStatus(log, client, current.(*corev1.ConfigMap), configMap, cr); err != nil {
+					return err
+				}
+			}
+
 			if err := client.Update(context.TODO(), desired.(runtimeClient.Object)); err != nil {
 				return errorfactory.New(errorfactory.APIFailure{}, err, "updating resource failed", "kind", desiredType)
 			}
-			if _, ok := desired.(*corev1.ConfigMap); ok {
-				// Only update status when configmap belongs to broker
-				if id, ok := desired.(*corev1.ConfigMap).Labels[v1beta1.BrokerIdLabelKey]; ok {
-					currentConfigs, err := properties.NewFromString(current.(*corev1.ConfigMap).Data[kafka.ConfigPropertyName])
-					if err != nil {
-						return errors.WrapWithDetails(err, "could not parse the current configuration for broker", v1beta1.BrokerIdLabelKey, id)
-					}
-
-					desiredConfigs, err := properties.NewFromString(desired.(*corev1.ConfigMap).Data[kafka.ConfigPropertyName])
-					if err != nil {
-						return errors.WrapWithDetails(err, "could not parse the current configuration for broker", v1beta1.BrokerIdLabelKey, id)
-					}
-
-					// Check if there is drift in the configuration and return in case there is none
-					if currentConfigs.Equal(desiredConfigs) {
-						return nil
-					}
-
-					var statusErr error
-					// if only per broker configs are changed, do not trigger rolling upgrade by setting ConfigOutOfSync status
-					if kafka.ShouldRefreshOnlyPerBrokerConfigs(currentConfigs, desiredConfigs, log) {
-						log.V(1).Info("setting per broker config status to out of sync")
-						statusErr = UpdateBrokerStatus(client, []string{id}, cr, v1beta1.PerBrokerConfigOutOfSync, log)
-					} else {
-						statusErr = UpdateBrokerStatus(client, []string{id}, cr, v1beta1.ConfigOutOfSync, log)
-					}
-					if statusErr != nil {
-						return errors.WrapIfWithDetails(err, "updating status for resource failed", "kind", desiredType)
-					}
-				}
-			}
 			log.Info("resource updated")
 		}
+	}
+	return nil
+}
+
+// updateBrokerConfigStatus marks the configuration of a broker as out of sync if the desired ConfigMap changes it.
+// It does nothing for a ConfigMap that does not belong to a broker.
+func updateBrokerConfigStatus(log logr.Logger, client runtimeClient.Client, current, desired *corev1.ConfigMap, cr *v1beta1.KafkaCluster) error {
+	id, ok := desired.Labels[v1beta1.BrokerIdLabelKey]
+	if !ok {
+		return nil
+	}
+
+	desiredConfigs, err := properties.NewFromString(desired.Data[kafka.ConfigPropertyName])
+	if err != nil {
+		return errors.WrapWithDetails(err, "could not parse the desired configuration for broker", v1beta1.BrokerIdLabelKey, id)
+	}
+
+	var state any = v1beta1.ConfigOutOfSync
+	currentConfigs, err := properties.NewFromString(current.Data[kafka.ConfigPropertyName])
+	switch {
+	case err != nil:
+		// Do not return the error: it would block the update that repairs the ConfigMap.
+		log.Error(err, "could not parse the current configuration for broker, setting config status to out of sync", v1beta1.BrokerIdLabelKey, id)
+	case currentConfigs.Equal(desiredConfigs):
+		return nil
+	case kafka.ShouldRefreshOnlyPerBrokerConfigs(currentConfigs, desiredConfigs, log):
+		// if only per broker configs are changed, do not trigger rolling upgrade by setting ConfigOutOfSync status
+		log.V(1).Info("setting per broker config status to out of sync")
+		state = v1beta1.PerBrokerConfigOutOfSync
+	}
+
+	if err := UpdateBrokerStatus(client, []string{id}, cr, state, log); err != nil {
+		return errors.WrapIfWithDetails(err, "updating status for resource failed", "kind", reflect.TypeOf(desired))
 	}
 	return nil
 }

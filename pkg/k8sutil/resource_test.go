@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/util/kafka"
 )
 
 func TestGenerateBrokerStatePreservesVolumeStatesOnGracefulActionUpdate(t *testing.T) {
@@ -648,4 +650,96 @@ func TestCheckIfObjectUpdatedDebugLogRedactsConfigMapAndSecret(t *testing.T) {
 		require.Contains(t, (*lines)[0], `"patch"`)
 		require.Contains(t, (*lines)[0], "29093")
 	})
+}
+
+func newBrokerConfigMap(config string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kafka-config-1",
+			Namespace: "kafka",
+			Labels:    map[string]string{v1beta1.BrokerIdLabelKey: "1"},
+		},
+		Data: map[string]string{kafka.ConfigPropertyName: config},
+	}
+}
+
+// A broker must end up ConfigOutOfSync even if one of the two writes (broker status, ConfigMap) fails once.
+// Otherwise the broker keeps running with the old configuration and is never restarted.
+func TestReconcileBrokerConfigMapMarksConfigOutOfSyncAfterFailedWrite(t *testing.T) {
+	t.Parallel()
+
+	errWrite := errors.New("api server unavailable")
+	testCases := []struct {
+		name            string
+		currentConfig   string
+		failStatusWrite bool
+		failConfigWrite bool
+	}{
+		{name: "status write fails once", currentConfig: "log.dirs=/a\n", failStatusWrite: true},
+		{name: "configmap write fails once", currentConfig: "log.dirs=/a\n", failConfigWrite: true},
+		{name: "current configuration cannot be parsed", currentConfig: "=invalid\n"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+
+			scheme := runtime.NewScheme()
+			require.NoError(t, v1beta1.AddToScheme(scheme))
+			require.NoError(t, corev1.AddToScheme(scheme))
+
+			cluster := &v1beta1.KafkaCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+				Status: v1beta1.KafkaClusterStatus{
+					BrokersState: map[string]v1beta1.BrokerState{"1": {ConfigurationState: v1beta1.ConfigInSync}},
+				},
+			}
+
+			failStatusWrite, failConfigWrite := tc.failStatusWrite, tc.failConfigWrite
+			c := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(cluster).
+				WithStatusSubresource(cluster).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+						if failStatusWrite {
+							failStatusWrite = false
+							return errWrite
+						}
+						return c.SubResource(subResource).Update(ctx, obj, opts...)
+					},
+					Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+						if _, ok := obj.(*corev1.ConfigMap); ok && failConfigWrite {
+							failConfigWrite = false
+							return errWrite
+						}
+						return c.Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+
+			reconcile := func(config string) error {
+				// Every reconcile reads the cluster again, like the controller does.
+				fresh := &v1beta1.KafkaCluster{}
+				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), fresh))
+				return Reconcile(logr.Discard(), c, newBrokerConfigMap(config), fresh)
+			}
+
+			const desiredConfig = "log.dirs=/b\n"
+			require.NoError(t, reconcile(tc.currentConfig))
+			if tc.failStatusWrite || tc.failConfigWrite {
+				require.ErrorIs(t, reconcile(desiredConfig), errWrite)
+			}
+			require.NoError(t, reconcile(desiredConfig))
+
+			got := &v1beta1.KafkaCluster{}
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), got))
+			require.Equal(t, v1beta1.ConfigOutOfSync, got.Status.BrokersState["1"].ConfigurationState)
+
+			configMap := &corev1.ConfigMap{}
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(newBrokerConfigMap("")), configMap))
+			require.Equal(t, desiredConfig, configMap.Data[kafka.ConfigPropertyName])
+		})
+	}
 }

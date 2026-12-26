@@ -257,7 +257,7 @@ func TestReconcileKafkaPodDeleteResetsAndPrunesBackoff(t *testing.T) {
 		WithObjects(cluster, downscaledPod).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	r := New(c, c, cluster, &kafkaclient.MockedProvider{}).WithPodRecoveryBackoff(backoff)
+	r := New(c, c, cluster, kafkaclient.NewMockProvider()).WithPodRecoveryBackoff(backoff)
 	r.CruiseControlScalerFactory = func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 		t.Fatal("Cruise Control must not be called for GracefulDownscaleSucceeded broker")
 		return nil, nil

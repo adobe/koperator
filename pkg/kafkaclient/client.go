@@ -71,6 +71,10 @@ type KafkaClient interface {
 
 	// ReplicaHealth returns both sets of broker IDs from the same validated metadata snapshot.
 	ReplicaHealth() (offline, outOfSync []int32, err error)
+	// LiveBrokers, ReplicaAssignments and LogDirs tell whether brokers and disks still hold data.
+	LiveBrokers(ctx context.Context) ([]int32, error)
+	ReplicaAssignments(ctx context.Context, from int32) (ReplicaAssignments, error)
+	LogDirs(brokerID int32) (map[string]LogDir, error)
 
 	AlterPerBrokerConfig(int32, map[string]*string, bool) error
 	DescribePerBrokerConfig(int32, []string) ([]ConfigEntry, error)

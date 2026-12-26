@@ -750,7 +750,8 @@ func TestGenerateCapacityConfigKeepsDiskPendingRemoval(t *testing.T) {
 		{v1beta1.GracefulDiskRemovalScheduled, true},
 		{v1beta1.GracefulDiskRemovalCompletedWithError, true},
 		{v1beta1.GracefulDiskRemovalPaused, true},
-		{v1beta1.GracefulDiskRemovalSucceeded, false},
+		// Kept until the state is deleted together with the PVC.
+		{v1beta1.GracefulDiskRemovalSucceeded, true},
 		{v1beta1.GracefulDiskRebalanceRequired, true},
 		{v1beta1.GracefulDiskRebalanceRunning, true},
 		{v1beta1.GracefulDiskRebalanceScheduled, true},

@@ -124,6 +124,39 @@ helm upgrade kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --version <version> --namespace=kafka
 ```
 
+### Behavior change: rack awareness
+
+With `rackAwareness` set, the operator no longer writes `broker.rack` into `spec.brokers[].readOnlyConfig`. It keeps
+the rack in `status.brokersState[].rackAwarenessState`, so applying your manifest again changes nothing. Lines that
+an earlier release wrote into the spec keep working.
+
+- The rack of a broker is the `broker.rack` of its own `readOnlyConfig`, else the recorded one, else the cluster-wide
+  `readOnlyConfig`.
+- The first recorded rack is kept, also when the broker moves to a node in another zone.
+- A broker without a known rack, because its node has none of the `rackAwareness` labels, starts with an empty one. It
+  restarts once when the labels appear. This can also happen after the upgrade, for a broker with an empty recorded
+  rack whose node has the labels now. Check that the names in `rackAwareness.labels` exist on your nodes.
+
+### Behavior change: removing brokers and disks
+
+The operator now deletes the data of a removed broker or disk only after Kafka confirms that it holds no replicas.
+If Kafka cannot be asked, or does not give a complete answer, the data is kept and checked again.
+
+- The operator needs `Describe` permission on all topics. Without it, Kafka does not list those topics, and the
+  operator cannot see their replicas on a broker that is down.
+- To give up the data of a broker or disk that cannot come back, delete its `PersistentVolumeClaim`. The operator then
+  finishes the removal.
+- A removal whose `CruiseControlOperation` was deleted no longer counts as done: the operator creates a new one. To
+  stop a removal for a while, pause the operation.
+- Adding a broker or disk back while it is being removed cancels the removal and its `CruiseControlOperation`. The
+  broker or disk can hold fewer replicas than before, so run a rebalance. The operator also makes Cruise Control
+  forget that it removed the broker, so that it can move replicas to it again.
+- The operator does the same after you drain a broker that stays in the spec with your own `remove_broker`
+  `CruiseControlOperation`: Cruise Control can then move replicas back to it.
+- `errorPolicy: ignore` on a `CruiseControlOperation` still stops the retries, but no longer leads to the deletion of
+  data that Kafka still needs. This ends when the finished operation is removed after its time to live: the operator
+  then starts a new drain.
+
 ### Breaking change: namespaced permissions by default
 
 This release changes chart defaults. An upgrade with default values:

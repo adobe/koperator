@@ -16,6 +16,10 @@
 package scale
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,5 +71,30 @@ func TestParseBrokerIDsAndLogDirToMap(t *testing.T) {
 				require.Equal(t, tc.want, got)
 			}
 		})
+	}
+}
+
+// Only the list is sent: the request defaults of the client would also change the concurrency limits.
+func TestDropRecentlyRemovedBrokers(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
+		var method, path string
+		var query url.Values
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			method, path, query = r.Method, r.URL.Path, r.URL.Query()
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"errorMessage": "failed", "version": 1}`))
+		}))
+		scaler, err := NewCruiseControlScaler(context.Background(), server.URL+"/kafkacruisecontrol")
+		require.NoError(t, err)
+
+		err = scaler.DropRecentlyRemovedBrokers(context.Background(), "1", "102")
+		require.Equal(t, status != http.StatusOK, err != nil, "status %d: %v", status, err)
+		require.Equal(t, http.MethodPost, method)
+		require.Equal(t, "/kafkacruisecontrol/admin", path)
+		require.Equal(t, "1,102", query.Get("drop_recently_removed_brokers"))
+		query.Del("drop_recently_removed_brokers")
+		query.Del("json")
+		require.Empty(t, query)
+		server.Close()
 	}
 }

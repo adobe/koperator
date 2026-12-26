@@ -129,6 +129,25 @@ func (mr *MockCruiseControlScalerMockRecorder) BrokersWithState(ctx any, states 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BrokersWithState", reflect.TypeOf((*MockCruiseControlScaler)(nil).BrokersWithState), varargs...)
 }
 
+// DropRecentlyRemovedBrokers mocks base method.
+func (m *MockCruiseControlScaler) DropRecentlyRemovedBrokers(ctx context.Context, brokerIDs ...string) error {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx}
+	for _, a := range brokerIDs {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "DropRecentlyRemovedBrokers", varargs...)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DropRecentlyRemovedBrokers indicates an expected call of DropRecentlyRemovedBrokers.
+func (mr *MockCruiseControlScalerMockRecorder) DropRecentlyRemovedBrokers(ctx any, brokerIDs ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx}, brokerIDs...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DropRecentlyRemovedBrokers", reflect.TypeOf((*MockCruiseControlScaler)(nil).DropRecentlyRemovedBrokers), varargs...)
+}
+
 // IsReady mocks base method.
 func (m *MockCruiseControlScaler) IsReady(ctx context.Context) bool {
 	m.ctrl.T.Helper()

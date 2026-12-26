@@ -118,7 +118,7 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 			WithObjects(objs...).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 			return nil, errors.New("cruise control unreachable")
 		}
@@ -461,7 +461,7 @@ func TestFailedRemovedBrokerDeletedDirectly(t *testing.T) {
 			ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
 			ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0"}, nil).AnyTimes()
 
-			r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+			r := New(c, c, cluster, kafkaclient.NewMockProvider())
 			r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
 
 			require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
@@ -506,7 +506,7 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 			WithObjects(cluster, foreignPod).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 			t.Fatal("must not call Cruise Control when only foreign-controlled pods match")
 			return nil, nil
@@ -538,7 +538,7 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 			WithObjects(cluster, ownerlessPod).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ownerlessPod), &corev1.Pod{})),
 			"ownerless pod of drained broker must be deleted")
@@ -581,7 +581,7 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 			}).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 			t.Fatal("Cruise Control must not be called for GracefulDownscaleSucceeded broker")
 			return nil, nil
@@ -640,7 +640,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			WithObjects(cluster, pod).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
@@ -717,7 +717,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			}).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
@@ -762,7 +762,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			WithObjects(cluster, pod).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
@@ -826,7 +826,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			}).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		// Pass 1: PVC delete fails; Pod, PVC, and broker status must still exist for retry.
@@ -908,7 +908,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			}).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		// Pass 1: ConfigMap, Service, and PVC (marked Terminating) are cleaned up, then Pod delete fails; drained status stays.
@@ -985,7 +985,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			}).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		// Pass 1: Pod is deleted before status deletion fails; status stays for podless cleanup.
@@ -1040,7 +1040,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 			}).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
 		// Pass 1: status delete fails before Pod delete; both Pod and status stay so the next pass can retry.
@@ -1417,7 +1417,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
 				ccCalls := 0
-				r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+				r := New(c, c, cluster, kafkaclient.NewMockProvider())
 				if tc.brokersStateErr {
 					ctrl := gomock.NewController(t)
 					ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
@@ -1496,7 +1496,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 			WithObjects(cluster, ctrlPod, drainedPod).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 			t.Fatal("Cruise Control must not be called when only controller-only and drained brokers are removed")
 			return nil, nil
@@ -1576,7 +1576,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
 				ccCalls := 0
-				r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+				r := New(c, c, cluster, kafkaclient.NewMockProvider())
 				if tc.ccAvailable {
 					ctrl := gomock.NewController(t)
 					ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
@@ -1752,7 +1752,7 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
 		ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1", "2"}, nil).Times(1)
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
@@ -1777,7 +1777,7 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 		require.NoError(t, c.Delete(ctx, terminatingPod1))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 			t.Fatal("Cruise Control must not be called for terminating pod without status entry")
 			return nil, nil
@@ -2422,7 +2422,7 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 		WithObjects(cluster, cm1, svc1, pvc1, cm2, svc2, pvc2).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+	r := New(c, c, cluster, kafkaclient.NewMockProvider())
 	r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 		t.Fatal("Cruise Control must not be called when cleaning a podless GracefulDownscaleSucceeded broker")
 		return nil, nil
@@ -2461,7 +2461,7 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 			WithObjects(cluster, cm1, svc1, pvc1).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &corev1.ConfigMap{}), "in-spec broker ConfigMap must be kept")
@@ -2504,7 +2504,7 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 		require.NoError(t, c.Delete(ctx, pod1))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &corev1.ConfigMap{}), "ConfigMap must be kept while drained broker Pod is terminating")
@@ -2660,7 +2660,7 @@ func TestCruiseControlOutageMarksTerminatingPodAndRestoresNextPass(t *testing.T)
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 	require.NoError(t, c.Delete(ctx, terminatingPod1))
 
-	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+	r := New(c, c, cluster, kafkaclient.NewMockProvider())
 	r.CruiseControlScalerFactory = func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 		return nil, errors.New("cruise control unreachable")
 	}
@@ -2845,7 +2845,7 @@ func TestLeavingBrokerPodRecreationPreservesExternalListenerConfigNames(t *testi
 		WithObjects(append(baseObjs, cm1)...).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+	r := New(c, c, cluster, kafkaclient.NewMockProvider())
 	prepared1, err := r.prepareLeavingBrokerPod(ctx, removedBroker1, logr.Discard())
 	require.NoError(t, err)
 	require.NoError(t, r.reconcileKafkaPod(logr.Discard(), prepared1.pod, prepared1.brokerConfig, false))
@@ -2878,7 +2878,7 @@ func TestDeleteBrokerPodPVCsListsFromDirectClient(t *testing.T) {
 			},
 		}).Build()
 
-	r := New(cachedClient, directClient, cluster, &kafkaclient.MockedProvider{})
+	r := New(cachedClient, directClient, cluster, kafkaclient.NewMockProvider())
 	require.NoError(t, r.deleteBrokerPodPVCs(ctx, "1", logr.Discard()))
 
 	require.True(t, apierrors.IsNotFound(directClient.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{})),
@@ -3434,7 +3434,7 @@ func TestLeavingBrokerDynamicKRaftQuorumFormatEnv(t *testing.T) {
 				WithObjects(objs...).Build()
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-			r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+			r := New(c, c, cluster, kafkaclient.NewMockProvider())
 			prepared, err := r.prepareLeavingBrokerPod(ctx, removedBroker1, logr.Discard())
 			require.NoError(t, err)
 

@@ -124,8 +124,10 @@ func (t *CruiseControlTask) FromResult(operation *koperatorv1alpha1.CruiseContro
 		}
 	case koperatorv1alpha1.OperationRemoveBroker:
 		switch {
+		// A missing operation does not tell that the broker is empty, so drain it again.
 		case operation == nil:
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleSucceeded
+			t.BrokerState = koperatorv1beta1.GracefulDownscaleRequired
+			t.CruiseControlOperationReference = nil
 		case operation.IsErrorPolicyIgnore() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
 			t.BrokerState = koperatorv1beta1.GracefulDownscaleSucceeded
 		case operation.IsPaused() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
@@ -142,8 +144,10 @@ func (t *CruiseControlTask) FromResult(operation *koperatorv1alpha1.CruiseContro
 
 	case koperatorv1alpha1.OperationRemoveDisks:
 		switch {
+		// A missing operation does not tell that the disk is empty, so remove it again.
 		case operation == nil:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalSucceeded
+			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalRequired
+			t.CruiseControlOperationReference = nil
 		case operation.IsErrorPolicyIgnore() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
 			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalSucceeded
 		case operation.IsPaused() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:

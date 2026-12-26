@@ -54,7 +54,7 @@ func TestGetCreatedPvcForBroker(t *testing.T) {
 		expectedPvcNames []string
 	}{
 		{
-			name:           "removed disk whose removal succeeded is excluded",
+			name:           "removed disk whose removal succeeded is kept until its PVC is deleted",
 			storageConfigs: []v1beta1.StorageConfig{{MountPath: "/kafka-logs1", PvcSpec: withPvc}},
 			existingPvcs: []*corev1.PersistentVolumeClaim{
 				createPvc("kafka-0-storage-0", "0", "/kafka-logs1"),
@@ -63,7 +63,7 @@ func TestGetCreatedPvcForBroker(t *testing.T) {
 			volumeStates: map[string]v1beta1.VolumeState{
 				"/kafka-logs3": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalSucceeded},
 			},
-			expectedPvcNames: []string{"kafka-0-storage-0"},
+			expectedPvcNames: []string{"kafka-0-storage-0", "kafka-0-storage-2"},
 		},
 		{
 			name:           "removed disk still draining is kept mounted",
