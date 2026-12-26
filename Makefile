@@ -95,9 +95,12 @@ clean: ## Clean build artifacts and test binaries
 		rm -rf third_party/github.com/banzaicloud/k8s-objectmatcher/bin/; \
 	fi
 
-bin/golangci-lint: bin/golangci-lint-${GOLANGCI_VERSION} ## Symlink golangi-lint-<version> into versionless golangci-lint.
-	@ln -sf golangci-lint-${GOLANGCI_VERSION} bin/golangci-lint
-bin/golangci-lint-${GOLANGCI_VERSION}: ## Download versioned golangci-lint.
+# The linter must be built with a Go version that is not older than the one in go.mod.
+GOLANGCI_BIN := golangci-lint-$(strip $(GOLANGCI_VERSION))-$(shell go env GOVERSION)
+
+bin/golangci-lint: bin/$(GOLANGCI_BIN) ## Symlink golangi-lint-<version> into versionless golangci-lint.
+	@ln -sf $(GOLANGCI_BIN) bin/golangci-lint
+bin/$(GOLANGCI_BIN): ## Download versioned golangci-lint.
 	@mkdir -p bin
 	GOBIN=$(PWD)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_VERSION}
 	@mv bin/golangci-lint $@
@@ -203,12 +206,13 @@ test-unit: ## Run unit tests across all modules without a Kubernetes control pla
 test-integration: envtest-binaries ## Run the integration suites with envtest.
 	KUBEBUILDER_ASSETS=$$("$(BIN_DIR)/setup-envtest" --print path --bin-dir "$(BIN_DIR)" use "$(ENVTEST_K8S_VERSION)") && \
 	export KUBEBUILDER_ASSETS && \
-	go test -v -failfast -timeout 1h ./tests/integration/... && \
-	go -C third_party/github.com/banzaicloud/operator-tools test -v -failfast ./pkg/reconciler
+	go test -count=1 -v -failfast -timeout 1h ./tests/integration/... && \
+	go -C third_party/github.com/banzaicloud/operator-tools test -count=1 -v -failfast ./pkg/reconciler
 
 # Run e2e tests. Set IMG_E2E to use a custom operator image; otherwise the chart default is used.
 test-e2e:
 	cd tests/e2e && IMG_E2E=${IMG_E2E} go test . \
+		-count=1 \
 		-v \
 		-timeout 45m \
 		-tags e2e \

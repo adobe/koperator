@@ -95,18 +95,44 @@ jobs:
             exit 1
           fi
 
+  lint:
+    name: Lint
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # A different key from the other jobs, so that this cache has the build of the linter.
+          cache-dependency-path: '**/go.sum'
+
+      - name: Cache lint results
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ hashFiles('**/*.go', '.golangci.yml') }}
+          restore-keys: golangci-lint-
+
+      - name: Lint
+        run: make lint
+
   build:
     name: Build
     runs-on: ubuntu-26.04
-    needs: [test-unit, test-integration]
+    needs: [lint, test-unit, test-integration]
     if: ${{ always() }}
 
     steps:
-      - name: Require successful unit and integration tests
+      - name: Require successful lint, unit and integration tests
         env:
+          LINT_RESULT: ${{ needs.lint.result }}
           UNIT_RESULT: ${{ needs.test-unit.result }}
           INTEGRATION_RESULT: ${{ needs.test-integration.result }}
-        run: test "$UNIT_RESULT" = success && test "$INTEGRATION_RESULT" = success
+        run: test "$LINT_RESULT" = success && test "$UNIT_RESULT" = success && test "$INTEGRATION_RESULT" = success
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -115,17 +141,6 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-
-      - name: Clean Go module and build cache
-        run: |
-          # Clean any existing Go module and build cache to avoid conflicts
-          sudo rm -rf ~/go/pkg/mod || true
-          sudo rm -rf ~/.cache/go-build || true
-          mkdir -p ~/go/pkg/mod
-          mkdir -p ~/.cache/go-build
-          # Ensure proper permissions
-          chmod -R 755 ~/go/pkg/mod
-          chmod -R 755 ~/.cache/go-build
 
       - name: License cache
         uses: actions/cache/restore@v6
@@ -166,10 +181,6 @@ jobs:
       - name: Build
         run: |
           make generate
-
-      - name: Lint
-        run: |
-          make lint
 
       - name: Save license cache
         uses: actions/cache/save@v6
