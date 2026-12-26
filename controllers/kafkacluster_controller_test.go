@@ -292,6 +292,7 @@ func checkKafkaClusterStartupRetry(t *testing.T, rejection error) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, k8sscheme.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 	cluster := createTestKafkaCluster("starting", "test-namespace")
 	cluster.Spec.ListenersConfig.ExternalListeners = nil
@@ -330,6 +331,7 @@ func checkKafkaClusterStartupRetry(t *testing.T, rejection error) {
 func TestRollingUpgradeStatePreservation(t *testing.T) {
 	testScheme := runtime.NewScheme()
 	_ = k8sscheme.AddToScheme(testScheme)
+	_ = v1alpha1.AddToScheme(testScheme)
 	_ = v1beta1.AddToScheme(testScheme)
 
 	cluster := createTestKafkaCluster("test-cluster", "test-namespace")
@@ -408,6 +410,7 @@ func TestRollingUpgradeStatePreservation(t *testing.T) {
 func TestNormalReconcileTransitionsToRunning(t *testing.T) {
 	testScheme := runtime.NewScheme()
 	_ = k8sscheme.AddToScheme(testScheme)
+	_ = v1alpha1.AddToScheme(testScheme)
 	_ = v1beta1.AddToScheme(testScheme)
 
 	cluster := createTestKafkaCluster("test-cluster-2", "test-namespace")
@@ -841,6 +844,7 @@ func TestReconcileWithDeletionTimestamp(t *testing.T) {
 func TestRollingUpgradeTimestampUpdate(t *testing.T) {
 	testScheme := runtime.NewScheme()
 	_ = k8sscheme.AddToScheme(testScheme)
+	_ = v1alpha1.AddToScheme(testScheme)
 	_ = v1beta1.AddToScheme(testScheme)
 
 	cluster := createTestKafkaCluster("test-cluster-timestamp", "test-namespace")
@@ -920,6 +924,7 @@ func TestKafkaClusterReconcilePodRecoveryBackoff(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	require.NoError(t, k8sscheme.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -1333,6 +1338,7 @@ func TestKafkaClusterNodeAccessForbiddenRequeuesBounded(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	require.NoError(t, k8sscheme.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 
 	cluster := createTestKafkaCluster("rackaware", "kafka")

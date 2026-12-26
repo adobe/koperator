@@ -30,7 +30,6 @@ import (
 	gomega "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -42,13 +41,12 @@ const (
 )
 
 // testBatchedBrokerRemoval removes two brokers from a running five-broker cluster.
-// It verifies the completed operation, the remaining brokers, and the deleted volume claims.
+// It verifies the removal operations, the remaining brokers, and the deleted volume claims.
 func testBatchedBrokerRemoval() bool {
-	return ginkgo.When("Batched broker removal: remove two brokers and assert single CC operation", func() {
+	return ginkgo.When("Batched broker removal: remove two brokers and assert one CC operation at a time", func() {
 		var kubectlOptions k8s.KubectlOptions
 		var cluster v1beta1.KafkaCluster
 		var claimNames []string
-		var operationUID types.UID
 
 		ginkgo.It("Acquiring K8s config and context", func() {
 			var err error
@@ -121,31 +119,27 @@ func testBatchedBrokerRemoval() bool {
 				g.Expect(ops).To(gomega.HaveLen(1))
 				op := &ops[0]
 				g.Expect(strings.Split(op.CurrentTaskParameters()["brokerid"], ",")).To(gomega.ConsistOf("3", "4"))
-				g.Expect(op.UID).NotTo(gomega.BeEmpty())
-				operationUID = op.UID
 			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.Succeed())
 		})
 
-		ginkgo.It("Waiting for the same Cruise Control operation to complete", func(ctx ginkgo.SpecContext) {
+		ginkgo.It("Waiting for the drain to complete and the removed brokers' volume claims to be deleted", func(ctx ginkgo.SpecContext) {
+			args := append([]string{getAction, "pvc", "--ignore-not-found", "-o", "name"}, claimNames...)
+			// Kafka can still assign replicas to a removed broker after a completed drain, for example of the sample topics
+			// of Cruise Control. The operator then keeps the data, drains the brokers that still hold some once more, and
+			// deletes the finished operation.
 			gomega.Eventually(ctx, func(g gomega.Gomega) {
 				ops, err := brokerRemovalOperations(kubectlOptions, &cluster)
 				g.Expect(err).NotTo(gomega.HaveOccurred())
-				g.Expect(ops).To(gomega.HaveLen(1))
-				op := &ops[0]
-				g.Expect(op.UID).To(gomega.Equal(operationUID))
-				g.Expect(op.CurrentTaskState()).To(gomega.Equal(v1beta1.CruiseControlTaskCompleted),
-					"Cruise Control task: %+v", op.CurrentTask())
-				g.Expect(op.CurrentTaskID()).NotTo(gomega.BeEmpty())
-				g.Expect(op.CurrentTaskFinished()).NotTo(gomega.BeNil())
+				expectOneDrainAtATime(ops, "3", "4")
+
+				claims, err := runKubectlSilent(kubectlOptions, args...)
+				g.Expect(err).NotTo(gomega.HaveOccurred())
+				g.Expect(claims).To(gomega.BeEmpty())
+				expectCompletedRemoval(g, ops)
 			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.Succeed())
 		})
 
-		ginkgo.It("Verifying cluster recovery and deletion of the removed brokers' volume claims", func(ctx ginkgo.SpecContext) {
-			args := append([]string{getAction, "pvc", "--ignore-not-found", "-o", "name"}, claimNames...)
-			gomega.Eventually(ctx, func() (string, error) {
-				return runKubectlSilent(kubectlOptions, args...)
-			}, batchedBrokerRemovalTimeout, batchedBrokerRemovalPollInterval).Should(gomega.BeEmpty())
-
+		ginkgo.It("Verifying cluster recovery after the removal", func(ctx ginkgo.SpecContext) {
 			// Check recovery after PVC protection releases the removed brokers' claims.
 			err := waitForKafkaClusterWithPodStatusCheck(kubectlOptions, cluster.Name, kafkaClusterResourceReadinessTimeout)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -155,10 +149,41 @@ func testBatchedBrokerRemoval() bool {
 
 			ops, err := brokerRemovalOperations(kubectlOptions, &cluster)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(ops).To(gomega.HaveLen(1), "broker removal created duplicate operations")
-			gomega.Expect(ops[0].UID).To(gomega.Equal(operationUID))
+			expectCompletedRemoval(gomega.Default, ops)
 		})
 	})
+}
+
+// expectOneDrainAtATime stops the test if two removals can run, or if one names another broker than the removed ones. A
+// finished operation can be seen next to the one that replaces it, until the operator has deleted it.
+func expectOneDrainAtATime(ops []v1alpha1.CruiseControlOperation, removed ...string) {
+	unfinished := 0
+	for i := range ops {
+		if !ops[i].IsFinished() {
+			unfinished++
+		}
+		// The controller creates the object before it writes the task.
+		if ops[i].CurrentTask() == nil {
+			continue
+		}
+		for _, id := range strings.Split(ops[i].CurrentTaskParameters()["brokerid"], ",") {
+			if !slices.Contains(removed, id) {
+				gomega.StopTrying(fmt.Sprintf("operation %s removes broker %q", ops[i].Name, id)).Now()
+			}
+		}
+	}
+	if unfinished > 1 {
+		gomega.StopTrying(fmt.Sprintf("%d broker removals can run at the same time", unfinished)).Now()
+	}
+}
+
+// expectCompletedRemoval checks that one removal operation is left, and that it completed.
+func expectCompletedRemoval(g gomega.Gomega, ops []v1alpha1.CruiseControlOperation) {
+	g.Expect(ops).To(gomega.HaveLen(1), "broker removal left more than one operation")
+	op := &ops[0]
+	g.Expect(op.CurrentTaskState()).To(gomega.Equal(v1beta1.CruiseControlTaskCompleted), "Cruise Control task: %+v", op.CurrentTask())
+	g.Expect(op.CurrentTaskID()).NotTo(gomega.BeEmpty())
+	g.Expect(op.CurrentTaskFinished()).NotTo(gomega.BeNil())
 }
 
 func brokerRemovalOperations(kubectlOptions k8s.KubectlOptions, cluster *v1beta1.KafkaCluster) ([]v1alpha1.CruiseControlOperation, error) {

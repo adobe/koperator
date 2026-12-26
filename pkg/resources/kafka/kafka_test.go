@@ -152,6 +152,7 @@ func TestReconcileClearsKRaftBootstrapStatus(t *testing.T) {
 			ctx := context.Background()
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, v1alpha1.AddToScheme(scheme))
 			require.NoError(t, v1beta1.AddToScheme(scheme))
 			cluster := &v1beta1.KafkaCluster{
 				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "kafka"},

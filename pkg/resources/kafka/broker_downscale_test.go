@@ -2422,10 +2422,12 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 		WithObjects(cluster, cm1, svc1, pvc1, cm2, svc2, pvc2).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	r := New(c, c, cluster, kafkaclient.NewMockProvider())
-	r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-		t.Fatal("Cruise Control must not be called when cleaning a podless GracefulDownscaleSucceeded broker")
-		return nil, nil
+	// Broker 2 holds data and Cruise Control does not list it, so it stays and is not drained.
+	r := New(c, c, cluster, &dataKafka{assignments: kafkaclient.ReplicaAssignments{Live: []int32{0}, Assigned: map[int32]bool{2: true}}})
+	scaler := controllerMocks.NewMockCruiseControlScaler(gomock.NewController(t))
+	scaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0"}, nil).AnyTimes()
+	r.CruiseControlScalerFactory = func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+		return scaler, nil
 	}
 
 	require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))

@@ -176,7 +176,6 @@ func UpdateCr(cr *v1beta1.KafkaCluster, client runtimeClient.Client) error {
 
 // UpdateCrWithRollingUpgrade modifies CR status
 func UpdateCrWithRollingUpgrade(errorCount int, cr *v1beta1.KafkaCluster, client runtimeClient.Client, logger logr.Logger) error {
-	cr.Status.RollingUpgrade.ErrorCount = errorCount
-
-	return UpdateCRStatus(client, cr, nil, logger)
+	// Passed as the state, so that it is set again after a conflict.
+	return UpdateCRStatus(client, cr, rollingUpgradeErrorCount(errorCount), logger)
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/banzaicloud/k8s-objectmatcher/patch"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
+	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
@@ -204,6 +205,7 @@ func TestReconcileKafkaPodDeleteResetsAndPrunesBackoff(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -448,6 +450,7 @@ func TestReconcileMultiBrokerRecoveryBackoffContinuesAndReturnsShortestRequeue(t
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 
 	cluster := &v1beta1.KafkaCluster{

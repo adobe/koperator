@@ -36,13 +36,18 @@ type KafkaClusterValidator struct {
 	Log logr.Logger
 }
 
-func (s KafkaClusterValidator) ValidateUpdate(ctx context.Context, _, kafkaClusterNew *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
+func (s KafkaClusterValidator) ValidateUpdate(ctx context.Context, kafkaClusterOld, kafkaClusterNew *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
 	var allErrs field.ErrorList
 	log := s.Log.WithValues("name", kafkaClusterNew.GetName(), "namespace", kafkaClusterNew.GetNamespace())
 
 	listenerErrs := checkInternalAndExternalListeners(&kafkaClusterNew.Spec)
 	if listenerErrs != nil {
 		allErrs = append(allErrs, listenerErrs...)
+	}
+	// Only reject the removal of the last broker. A cluster that already has none, or is being deleted, must still
+	// accept updates, because the operator removes its finalizers with one.
+	if len(kafkaClusterOld.Spec.Brokers) > 0 && kafkaClusterNew.DeletionTimestamp == nil {
+		allErrs = append(allErrs, checkBrokersNotEmpty(&kafkaClusterNew.Spec)...)
 	}
 
 	if len(allErrs) == 0 {
@@ -63,6 +68,7 @@ func (s KafkaClusterValidator) ValidateCreate(ctx context.Context, kafkaCluster 
 	if listenerErrs != nil {
 		allErrs = append(allErrs, listenerErrs...)
 	}
+	allErrs = append(allErrs, checkBrokersNotEmpty(&kafkaCluster.Spec)...)
 
 	if len(allErrs) == 0 {
 		return nil, nil
@@ -76,6 +82,15 @@ func (s KafkaClusterValidator) ValidateCreate(ctx context.Context, kafkaCluster 
 
 func (s KafkaClusterValidator) ValidateDelete(_ context.Context, _ *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
 	return nil, nil
+}
+
+// checkBrokersNotEmpty rejects an empty broker list. The CRD has the same rule, but Helm does not upgrade CRDs.
+func checkBrokersNotEmpty(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
+	if len(kafkaClusterSpec.Brokers) > 0 {
+		return nil
+	}
+	return field.ErrorList{field.Required(field.NewPath("spec").Child("brokers"),
+		"at least one broker is required; to remove all brokers, delete the KafkaCluster")}
 }
 
 // checkListeners validates the spec.listenersConfig object

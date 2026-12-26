@@ -47,6 +47,9 @@ import (
 const (
 	// drainRetryBackoff separates a finished drain that left replicas behind from the next one.
 	drainRetryBackoff = 30 * time.Second
+	// drainRepeatBackoff is the wait while another drain is unlikely to do better: for a broker that is not serving,
+	// and for a disk.
+	drainRepeatBackoff = 5 * time.Minute
 	// retainedDataRequeue is how soon a kept broker or disk is checked again.
 	retainedDataRequeue = 20 * time.Second
 	// kafkaCheckBudget limits the time that one reconcile spends on asking Kafka about removed brokers. It is shared,
@@ -422,24 +425,46 @@ func (r *Reconciler) deleteUnfinished(ctx context.Context, operation *v1alpha1.C
 // that no status refers to because the status write after their creation failed.
 func (r *Reconciler) stopRemovalsOf(ctx context.Context, operationType v1alpha1.CruiseControlTaskOperation,
 	parameter string, targets []string) error {
-	operations := &v1alpha1.CruiseControlOperationList{}
-	if err := r.DirectClient.List(ctx, operations, client.InNamespace(r.KafkaCluster.Namespace),
-		client.MatchingLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name))); err != nil {
-		return errors.WrapIf(err, "could not list CruiseControlOperations")
+	operations, err := r.unfinishedOperations(ctx, operationType, parameter, targets)
+	if err != nil {
+		return err
 	}
-	for i := range operations.Items {
-		operation := &operations.Items[i]
-		if !metav1.IsControlledBy(operation, r.KafkaCluster) || operation.CurrentTaskOperation() != operationType {
-			continue
-		}
-		targeted := strings.Split(operation.CurrentTaskParameters()[parameter], ",")
-		if slices.ContainsFunc(targets, func(target string) bool { return slices.Contains(targeted, target) }) {
-			if err := r.deleteUnfinished(ctx, operation); err != nil {
-				return err
-			}
+	for _, operation := range operations {
+		if err := r.deleteUnfinished(ctx, operation); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// unfinishedOperations returns the operations of this cluster that can still run and target one of the given brokers
+// or log dirs.
+func (r *Reconciler) unfinishedOperations(ctx context.Context, operationType v1alpha1.CruiseControlTaskOperation,
+	parameter string, targets []string) ([]*v1alpha1.CruiseControlOperation, error) {
+	return r.unfinishedOperationsWhere(ctx, operationType, parameter,
+		func(target string) bool { return slices.Contains(targets, target) })
+}
+
+// unfinishedOperationsWhere is unfinishedOperations with a test for the targets.
+func (r *Reconciler) unfinishedOperationsWhere(ctx context.Context, operationType v1alpha1.CruiseControlTaskOperation,
+	parameter string, match func(string) bool) ([]*v1alpha1.CruiseControlOperation, error) {
+	operations := &v1alpha1.CruiseControlOperationList{}
+	if err := r.DirectClient.List(ctx, operations, client.InNamespace(r.KafkaCluster.Namespace),
+		client.MatchingLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name))); err != nil {
+		return nil, errors.WrapIf(err, "could not list CruiseControlOperations")
+	}
+	var found []*v1alpha1.CruiseControlOperation
+	for i := range operations.Items {
+		operation := &operations.Items[i]
+		if !metav1.IsControlledBy(operation, r.KafkaCluster) || operation.CurrentTaskOperation() != operationType ||
+			operation.IsFinished() {
+			continue
+		}
+		if slices.ContainsFunc(strings.Split(operation.CurrentTaskParameters()[parameter], ","), match) {
+			found = append(found, operation)
+		}
+	}
+	return found, nil
 }
 
 // stopDiskRemoval stops the removal of a disk that is back in the spec.
@@ -482,7 +507,7 @@ func (r *Reconciler) cancelRemovalOfReturnedBrokers(ctx context.Context, log log
 }
 
 // mayStartNewDrain reports whether a new Cruise Control task may replace the referenced one, which left data behind.
-func (r *Reconciler) mayStartNewDrain(ctx context.Context, ref *corev1.LocalObjectReference) (bool, error) {
+func (r *Reconciler) mayStartNewDrain(ctx context.Context, ref *corev1.LocalObjectReference, backoff time.Duration) (bool, error) {
 	operation, err := r.removalOperation(ctx, ref)
 	if err != nil || operation == nil {
 		return err == nil, err
@@ -492,12 +517,14 @@ func (r *Reconciler) mayStartNewDrain(ctx context.Context, ref *corev1.LocalObje
 		return false, nil
 	}
 	finished := operation.CurrentTaskFinished()
-	return finished == nil || r.now().Sub(finished.Time) >= drainRetryBackoff, nil
+	return finished == nil || r.now().Sub(finished.Time) >= backoff, nil
 }
 
 // removeBrokerIfSafe deletes a broker that left the spec if its data is gone, or if stateAllows its removal and
-// Kafka confirms that it holds no replicas. pod is nil if the broker has no pod.
-func (r *Reconciler) removeBrokerIfSafe(ctx context.Context, brokerID string, pod *corev1.Pod, stateAllows func() bool, log logr.Logger) error {
+// Kafka confirms that it holds no replicas. pod is nil if the broker has no pod. ccAvailable reports that Cruise
+// Control was asked which brokers can be drained.
+func (r *Reconciler) removeBrokerIfSafe(ctx context.Context, brokerID string, pod *corev1.Pod, stateAllows func() bool,
+	ccAvailable bool, log logr.Logger) error {
 	if pod != nil && pod.DeletionTimestamp != nil {
 		log.Info("broker is already terminating", banzaiv1beta1.BrokerIdLabelKey, brokerID)
 		return nil
@@ -515,6 +542,18 @@ func (r *Reconciler) removeBrokerIfSafe(ctx context.Context, brokerID string, po
 		return r.deleteRemovedBroker(ctx, brokerID, pod, log)
 	}
 	if !stateAllows() {
+		if r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlState.IsDownscale() {
+			r.stillRetained(brokerID, "")
+		}
+		if !ccAvailable || !r.cannotBeDrained(brokerID, pod) {
+			return nil
+		}
+		// Nothing else would ever look at this broker again, so either it is empty or the status says why it stays.
+		state, reason := r.brokerData(brokerID)
+		if state == dataEmpty {
+			return r.deleteRemovedBroker(ctx, brokerID, pod, log)
+		}
+		r.retain(log, brokerID, "", reason+"; no drain started, because Cruise Control does not list the broker")
 		return nil
 	}
 
@@ -531,6 +570,14 @@ func (r *Reconciler) removeBrokerIfSafe(ctx context.Context, brokerID string, po
 	return nil
 }
 
+// cannotBeDrained reports whether a removed broker waits for a drain that nothing will start: it is not serving,
+// and it was not marked for a drain although Cruise Control answered.
+func (r *Reconciler) cannotBeDrained(brokerID string, pod *corev1.Pod) bool {
+	state := r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlState
+	return !isPodServing(pod) &&
+		(state == banzaiv1beta1.GracefulUpscaleSucceeded || state == banzaiv1beta1.GracefulUpscaleRequired)
+}
+
 // requireDrain asks for a new drain of a removed broker that still holds replicas.
 func (r *Reconciler) requireDrain(ctx context.Context, brokerID string, pod *corev1.Pod) error {
 	// Cruise Control cannot drain a controller-only node.
@@ -541,7 +588,11 @@ func (r *Reconciler) requireDrain(ctx context.Context, brokerID string, pod *cor
 	if state.CruiseControlState == banzaiv1beta1.GracefulDownscaleRequired && state.CruiseControlOperationReference == nil {
 		return nil
 	}
-	mayStart, err := r.mayStartNewDrain(ctx, state.CruiseControlOperationReference)
+	backoff := drainRepeatBackoff
+	if isPodServing(pod) {
+		backoff = drainRetryBackoff
+	}
+	mayStart, err := r.mayStartNewDrain(ctx, state.CruiseControlOperationReference, backoff)
 	if err != nil || !mayStart {
 		return err
 	}
@@ -550,7 +601,7 @@ func (r *Reconciler) requireDrain(ctx context.Context, brokerID string, pod *cor
 }
 
 // markDrainRequired records the new drains in one update, so that the brokers share one CruiseControlOperation.
-func (r *Reconciler) markDrainRequired(log logr.Logger) error {
+func (r *Reconciler) markDrainRequired(ctx context.Context, log logr.Logger) error {
 	if len(r.drainRequired) == 0 {
 		return nil
 	}
@@ -558,7 +609,55 @@ func (r *Reconciler) markDrainRequired(log logr.Logger) error {
 		banzaiv1beta1.GracefulActionState{CruiseControlState: banzaiv1beta1.GracefulDownscaleRequired}, log); err != nil {
 		return errors.WrapIfWithDetails(err, "could not update status for brokers", "ids", r.drainRequired)
 	}
+	return r.deleteReplacedDrains(ctx, v1alpha1.OperationRemoveBroker, scale.ParamBrokerID, r.drainRequired)
+}
+
+// deleteReplacedDrains deletes the finished operations of earlier drains of the targets. A broker that stays away
+// gets drain after drain, and without a TTL nothing else would delete them. An operation that a status still refers
+// to is kept: it tells when that drain finished.
+func (r *Reconciler) deleteReplacedDrains(ctx context.Context, operationType v1alpha1.CruiseControlTaskOperation,
+	parameter string, targets []string) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	operations := &v1alpha1.CruiseControlOperationList{}
+	if err := r.DirectClient.List(ctx, operations, client.InNamespace(r.KafkaCluster.Namespace),
+		client.MatchingLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name))); err != nil {
+		return errors.WrapIf(err, "could not list CruiseControlOperations")
+	}
+	referenced := map[string]bool{}
+	for _, broker := range r.KafkaCluster.Status.BrokersState {
+		if ref := broker.GracefulActionState.CruiseControlOperationReference; ref != nil {
+			referenced[ref.Name] = true
+		}
+		for _, volume := range broker.GracefulActionState.VolumeStates {
+			if ref := volume.CruiseControlOperationReference; ref != nil {
+				referenced[ref.Name] = true
+			}
+		}
+	}
+	for i := range operations.Items {
+		operation := &operations.Items[i]
+		if referenced[operation.Name] || !metav1.IsControlledBy(operation, r.KafkaCluster) ||
+			operation.CurrentTaskOperation() != operationType || !operation.IsFinished() ||
+			!slices.ContainsFunc(strings.Split(operation.CurrentTaskParameters()[parameter], ","),
+				func(target string) bool { return slices.Contains(targets, target) }) {
+			continue
+		}
+		if err := r.Delete(ctx, operation); client.IgnoreNotFound(err) != nil {
+			return errors.WrapIfWithDetails(err, "could not delete CruiseControlOperation", "name", operation.Name)
+		}
+	}
 	return nil
+}
+
+// stillRetained keeps the record of kept data while another drain of it runs, when it is not checked.
+func (r *Reconciler) stillRetained(brokerID, mountPath string) {
+	for _, data := range r.KafkaCluster.Status.RetainedData {
+		if data.BrokerID == brokerID && data.MountPath == mountPath {
+			r.retained = append(r.retained, retainedData{brokerID: brokerID, mountPath: mountPath, reason: data.Reason})
+		}
+	}
 }
 
 func isDiskRemovalState(state banzaiv1beta1.CruiseControlVolumeState) bool {

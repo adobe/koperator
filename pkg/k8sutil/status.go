@@ -65,7 +65,7 @@ func UpdateBrokerConfigurationBackup(c client.Client, cluster *banzaicloudv1beta
 			return nil
 		}
 		if apierrors.IsConflict(err) {
-			if errGet := c.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: cluster.Name}, cluster); err != nil {
+			if errGet := c.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: cluster.Name}, cluster); errGet != nil {
 				return errors.WrapIf(errGet, "could not get config for updating status")
 			}
 		}
@@ -281,6 +281,9 @@ func DeleteVolumeStatus(c client.Client, brokerID string, mountPath string, clus
 	return nil
 }
 
+// rollingUpgradeErrorCount is the state that UpdateCRStatus writes for the error count of the rolling upgrade.
+type rollingUpgradeErrorCount int
+
 // UpdateCRStatus updates the cluster state
 func UpdateCRStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, state interface{}, logger logr.Logger) error {
 	typeMeta := cluster.TypeMeta
@@ -290,6 +293,8 @@ func UpdateCRStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, s
 		cluster.Status.State = s
 	case banzaicloudv1beta1.CruiseControlTopicStatus:
 		cluster.Status.CruiseControlTopicStatus = s
+	case rollingUpgradeErrorCount:
+		cluster.Status.RollingUpgrade.ErrorCount = int(s)
 	}
 
 	err := c.Status().Update(context.Background(), cluster)
@@ -312,6 +317,8 @@ func UpdateCRStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, s
 			cluster.Status.State = s
 		case banzaicloudv1beta1.CruiseControlTopicStatus:
 			cluster.Status.CruiseControlTopicStatus = s
+		case rollingUpgradeErrorCount:
+			cluster.Status.RollingUpgrade.ErrorCount = int(s)
 		}
 
 		err = c.Status().Update(context.Background(), cluster)

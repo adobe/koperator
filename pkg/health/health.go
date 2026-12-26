@@ -143,6 +143,11 @@ func (c *Checker) Evaluate(ctx context.Context, cluster *v1beta1.KafkaCluster) (
 		return report, err
 	}
 	report.Retry, report.Stuck = retry, stuck
+	// There is no broker to ask, and the reconcile stops for such a cluster.
+	if len(cluster.Spec.Brokers) == 0 {
+		report.Degraded = &v1beta1.DegradedState{KafkaError: "spec.brokers is empty"}
+		return report, nil
+	}
 
 	nodes, err := c.nodes(ctx, cluster)
 	if err != nil {

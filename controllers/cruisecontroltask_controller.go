@@ -631,6 +631,10 @@ func SetupCruiseControlWithManager(mgr ctrl.Manager) *ctrl.Builder {
 // collected from the status field of banzaiv1beta1.KafkaCluster instance.
 func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseControlTasksAndStates {
 	tasksAndStates := newCruiseControlTasksAndStates()
+	// Removing all brokers is not possible, so an empty list starts no task.
+	if len(instance.Spec.Brokers) == 0 {
+		return tasksAndStates
+	}
 	specBrokers := make(map[string]banzaiv1beta1.Broker, len(instance.Spec.Brokers))
 	for _, broker := range instance.Spec.Brokers {
 		specBrokers[strconv.Itoa(int(broker.Id))] = broker
@@ -641,7 +645,8 @@ func getActiveTasksFromCluster(instance *banzaiv1beta1.KafkaCluster) *CruiseCont
 		if brokerStatus.GracefulActionState.CruiseControlState.IsActive() {
 			state := brokerStatus.GracefulActionState
 			switch {
-			case state.CruiseControlState.IsUpscale():
+			// A broker that left the spec is not added. The KafkaCluster reconciler cancels its addition.
+			case state.CruiseControlState.IsUpscale() && inSpec:
 				t := &CruiseControlTask{
 					BrokerID:                        brokerId,
 					BrokerState:                     state.CruiseControlState,

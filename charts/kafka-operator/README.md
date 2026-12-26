@@ -124,6 +124,11 @@ helm upgrade kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --version <version> --namespace=kafka
 ```
 
+### Behavior change: empty broker list
+
+The new CRD rejects an empty `spec.brokers`. With the old CRD, the operator does not reconcile such a cluster: it
+records an `EmptyBrokerList` event and changes nothing. Add the brokers back, or delete the `KafkaCluster` to remove it.
+
 ### Behavior change: the `ClusterDegraded` state
 
 `status.state: ClusterRunning` now means healthy. A `KafkaCluster` is `ClusterDegraded` when a partition has no leader,
@@ -167,6 +172,8 @@ If Kafka cannot be asked, or does not give a complete answer, the data is kept a
 - Adding a broker or disk back while it is being removed cancels the removal and its `CruiseControlOperation`. The
   broker or disk can hold fewer replicas than before, so run a rebalance. The operator also makes Cruise Control
   forget that it removed the broker, so that it can move replicas to it again.
+- Removing a broker while it is being added cancels the add and drains the broker. Brokers that are added by the same
+  operation get a new one.
 - The operator does the same after you drain a broker that stays in the spec with your own `remove_broker`
   `CruiseControlOperation`: Cruise Control can then move replicas back to it.
 - `errorPolicy: ignore` on a `CruiseControlOperation` still stops the retries, but no longer leads to the deletion of
