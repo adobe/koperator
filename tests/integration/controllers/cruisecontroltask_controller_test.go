@@ -17,6 +17,8 @@ package tests
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -24,7 +26,6 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	mocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 
@@ -413,22 +414,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	When("a broker is removed", Serial, func() {
 		JustBeforeEach(func(ctx SpecContext) {
 			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask1())
-			err := util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      kafkaCluster.Name,
-					Namespace: kafkaCluster.Namespace,
-				}, kafkaCluster); err != nil {
-					return err
-				}
-
-				brokerState := kafkaCluster.Status.BrokersState["2"]
-				brokerState.GracefulActionState.CruiseControlState = v1beta1.GracefulDownscaleRequired
-				kafkaCluster.Status.BrokersState["2"] = brokerState
-				err := k8sClient.Status().Update(ctx, kafkaCluster)
-				return err
-			})
-			Expect(err).NotTo(HaveOccurred())
-
+			removeBrokersFromSpec(ctx, kafkaCluster, 2)
 		})
 		It("should create one remove_broker CruiseControlOperation", func(ctx SpecContext) {
 			Eventually(ctx, func() bool {
@@ -460,22 +446,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	When("multiple brokers are removed", Serial, func() {
 		JustBeforeEach(func(ctx SpecContext) {
 			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask1())
-			err := util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      kafkaCluster.Name,
-					Namespace: kafkaCluster.Namespace,
-				}, kafkaCluster); err != nil {
-					return err
-				}
-
-				for _, id := range []string{"1", "2"} {
-					brokerState := kafkaCluster.Status.BrokersState[id]
-					brokerState.GracefulActionState.CruiseControlState = v1beta1.GracefulDownscaleRequired
-					kafkaCluster.Status.BrokersState[id] = brokerState
-				}
-				return k8sClient.Status().Update(ctx, kafkaCluster)
-			})
-			Expect(err).NotTo(HaveOccurred())
+			removeBrokersFromSpec(ctx, kafkaCluster, 1, 2)
 		})
 		It("should create exactly one remove_broker CruiseControlOperation for all brokers", func(ctx SpecContext) {
 			Eventually(ctx, func() bool {
@@ -517,41 +488,16 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 		JustBeforeEach(func(ctx SpecContext) {
 			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask1())
 
-			// Pre-create a CC operation for broker "1" simulating a previous batch that is
-			// already scheduled. The owner reference must be set so updateActiveTasks includes
-			// it in ccOperationMap; without it, FromResult receives nil and marks the broker
-			// GracefulDownscaleSucceeded, clobbering the pre-existing state.
-			existingOp := generateCruiseControlOperation(
-				fmt.Sprintf("pre-existing-op-%v", count),
-				namespace,
-				kafkaClusterCRName,
-			)
-			err := controllerutil.SetControllerReference(kafkaCluster, &existingOp, kafkaClusterCCReconciler.Scheme)
-			Expect(err).NotTo(HaveOccurred())
-			err = k8sClient.Create(ctx, &existingOp)
-			Expect(err).NotTo(HaveOccurred())
-			existingOpName = existingOp.Name
+			removeBrokersFromSpec(ctx, kafkaCluster, 1)
+			Eventually(ctx, func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(kafkaCluster), kafkaCluster)).To(Succeed())
+				state := kafkaCluster.Status.BrokersState["1"].GracefulActionState
+				g.Expect(state.CruiseControlState).To(Equal(v1beta1.GracefulDownscaleScheduled))
+				g.Expect(state.CruiseControlOperationReference).NotTo(BeNil())
+				existingOpName = state.CruiseControlOperationReference.Name
+			}, taskExtendedTimeoutDuration, reconcilePollingPeriod).Should(Succeed())
 
-			err = util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      kafkaCluster.Name,
-					Namespace: kafkaCluster.Namespace,
-				}, kafkaCluster); err != nil {
-					return err
-				}
-
-				broker1State := kafkaCluster.Status.BrokersState["1"]
-				broker1State.GracefulActionState.CruiseControlState = v1beta1.GracefulDownscaleScheduled
-				broker1State.GracefulActionState.CruiseControlOperationReference = &corev1.LocalObjectReference{Name: existingOpName}
-				kafkaCluster.Status.BrokersState["1"] = broker1State
-
-				broker2State := kafkaCluster.Status.BrokersState["2"]
-				broker2State.GracefulActionState.CruiseControlState = v1beta1.GracefulDownscaleRequired
-				kafkaCluster.Status.BrokersState["2"] = broker2State
-
-				return k8sClient.Status().Update(ctx, kafkaCluster)
-			})
-			Expect(err).NotTo(HaveOccurred())
+			removeBrokersFromSpec(ctx, kafkaCluster, 2)
 		})
 
 		It("should create a new remove_broker operation for the required broker only, leaving the scheduled broker untouched", func(ctx SpecContext) {
@@ -590,9 +536,39 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	})
 })
 
+// removeBrokersFromSpec removes the brokers from the spec and marks them for downscale. The operator does the
+// marking when Cruise Control knows the brokers, which the KafkaCluster reconciler cannot find out here.
+func removeBrokersFromSpec(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, ids ...int32) {
+	err := util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(kafkaCluster), kafkaCluster); err != nil {
+			return err
+		}
+		kafkaCluster.Spec.Brokers = slices.DeleteFunc(kafkaCluster.Spec.Brokers, func(broker v1beta1.Broker) bool {
+			return slices.Contains(ids, broker.Id)
+		})
+		return k8sClient.Update(ctx, kafkaCluster)
+	})
+	Expect(err).NotTo(HaveOccurred())
+
+	err = util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(kafkaCluster), kafkaCluster); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			brokerID := strconv.Itoa(int(id))
+			brokerState := kafkaCluster.Status.BrokersState[brokerID]
+			brokerState.GracefulActionState.CruiseControlState = v1beta1.GracefulDownscaleRequired
+			kafkaCluster.Status.BrokersState[brokerID] = brokerState
+		}
+		return k8sClient.Status().Update(ctx, kafkaCluster)
+	})
+	Expect(err).NotTo(HaveOccurred())
+}
+
 func getScaleMockCCTask1() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
+	scaleMock.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
 	availableBrokers := []string{"1", "2", "3"}
 	scaleMock.EXPECT().BrokersWithState(gomock.Any(), gomock.All()).Return(availableBrokers, nil).AnyTimes()
 	return scaleMock
@@ -601,6 +577,7 @@ func getScaleMockCCTask1() *mocks.MockCruiseControlScaler {
 func getScaleMockCCTask2(onlineLogDirs []string) *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
+	scaleMock.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
 	availableBrokers := []string{"1", "2", "3"}
 	scaleMock.EXPECT().BrokersWithState(gomock.Any(), gomock.All()).Return(availableBrokers, nil).AnyTimes()
 

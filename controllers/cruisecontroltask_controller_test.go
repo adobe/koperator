@@ -17,6 +17,7 @@ package controllers
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -475,6 +476,7 @@ func TestReconcileDiskRemovalMatchesExactLogDir(t *testing.T) {
 			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
 				WithStatusSubresource(cluster, &banzaiv1alpha1.CruiseControlOperation{}).Build()
 			scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+			scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
 			scaler.EXPECT().LogDirsByBroker(ctx).Return(map[string]map[scale.LogDirState][]string{
 				brokerID: {scale.LogDirStateOnline: tc.onlineDirs},
 				"2":      {scale.LogDirStateOnline: {"/kafka-logs1/kafka"}},
@@ -591,6 +593,7 @@ func TestCreateRemoveBrokerOperationWithRemovedBrokerConfigGroup(t *testing.T) {
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
 		WithStatusSubresource(cluster, &banzaiv1alpha1.CruiseControlOperation{}).Build()
 	scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+	scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
 	r := &CruiseControlTaskReconciler{
 		Client:       kube,
 		DirectClient: kube,
@@ -607,4 +610,121 @@ func TestCreateRemoveBrokerOperationWithRemovedBrokerConfigGroup(t *testing.T) {
 	require.NotNil(t, operations.Items[0].Status.CurrentTask)
 	require.Equal(t, banzaiv1alpha1.OperationRemoveBroker, operations.Items[0].Status.CurrentTask.Operation)
 	require.Equal(t, "1", operations.Items[0].Status.CurrentTask.Parameters[scale.ParamBrokerID])
+}
+
+// A deleted CruiseControlOperation says nothing about the data, so the removal starts again.
+func TestReconcileRestartsRemovalWhoseOperationIsMissing(t *testing.T) {
+	missing := &corev1.LocalObjectReference{Name: "deleted-operation"}
+	drain := func(state v1beta1.CruiseControlState) v1beta1.BrokerState {
+		return v1beta1.BrokerState{GracefulActionState: v1beta1.GracefulActionState{
+			CruiseControlState: state, CruiseControlOperationReference: missing,
+		}}
+	}
+
+	reconcile := func(t *testing.T, brokers map[string]v1beta1.BrokerState) (map[string]v1beta1.BrokerState, []banzaiv1alpha1.CruiseControlOperation) {
+		ctx := context.Background()
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1beta1.AddToScheme(scheme))
+		require.NoError(t, banzaiv1alpha1.AddToScheme(scheme))
+		cluster := &v1beta1.KafkaCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+			Spec:       v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0}}},
+			Status:     v1beta1.KafkaClusterStatus{BrokersState: brokers},
+		}
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
+			WithStatusSubresource(cluster, &banzaiv1alpha1.CruiseControlOperation{}).Build()
+		scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+		scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
+		scaler.EXPECT().LogDirsByBroker(ctx).Return(map[string]map[scale.LogDirState][]string{
+			"0": {scale.LogDirStateOnline: {"/kafka-logs1/kafka"}},
+		}, nil).AnyTimes()
+		r := &CruiseControlTaskReconciler{
+			Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+		}
+		key := client.ObjectKeyFromObject(cluster)
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		require.NoError(t, err)
+		require.NoError(t, kube.Get(ctx, key, cluster))
+		operations := &banzaiv1alpha1.CruiseControlOperationList{}
+		require.NoError(t, kube.List(ctx, operations, client.InNamespace(cluster.Namespace)))
+		return cluster.Status.BrokersState, operations.Items
+	}
+
+	t.Run("brokers share one new operation", func(t *testing.T) {
+		brokers, operations := reconcile(t, map[string]v1beta1.BrokerState{
+			"1": drain(v1beta1.GracefulDownscaleScheduled),
+			"2": drain(v1beta1.GracefulDownscaleRunning),
+		})
+		require.Len(t, operations, 1)
+		assert.ElementsMatch(t, []string{"1", "2"}, strings.Split(operations[0].CurrentTaskParameters()[scale.ParamBrokerID], ","))
+		for _, id := range []string{"1", "2"} {
+			state := brokers[id].GracefulActionState
+			assert.Equal(t, v1beta1.GracefulDownscaleScheduled, state.CruiseControlState, id)
+			require.NotNil(t, state.CruiseControlOperationReference, id)
+			assert.Equal(t, operations[0].Name, state.CruiseControlOperationReference.Name, id)
+		}
+	})
+
+	t.Run("no removal for a broker that is in the spec", func(t *testing.T) {
+		brokers, operations := reconcile(t, map[string]v1beta1.BrokerState{"0": drain(v1beta1.GracefulDownscaleRunning)})
+		assert.Empty(t, operations)
+		// The KafkaCluster reconciler cancels the removal. The task controller leaves it alone.
+		assert.Equal(t, drain(v1beta1.GracefulDownscaleRunning), brokers["0"])
+	})
+
+	t.Run("disk removal", func(t *testing.T) {
+		brokers, operations := reconcile(t, map[string]v1beta1.BrokerState{"0": {GracefulActionState: v1beta1.GracefulActionState{
+			VolumeStates: map[string]v1beta1.VolumeState{"/kafka-logs1": {
+				CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning, CruiseControlOperationReference: missing,
+			}},
+		}}})
+		require.Len(t, operations, 1)
+		state := brokers["0"].GracefulActionState.VolumeStates["/kafka-logs1"]
+		assert.Equal(t, v1beta1.GracefulDiskRemovalScheduled, state.CruiseControlVolumeState)
+		require.NotNil(t, state.CruiseControlOperationReference)
+		assert.Equal(t, operations[0].Name, state.CruiseControlOperationReference.Name)
+	})
+}
+
+// Nothing that is in the spec is removed, whatever its recorded state.
+func TestGetActiveTasksFromClusterSkipsRemovalOfWhatIsInSpec(t *testing.T) {
+	t.Parallel()
+	volumes := map[string]v1beta1.VolumeState{}
+	for _, mountPath := range []string{"/kept", "/now-emptydir", "/removed"} {
+		volumes[mountPath] = v1beta1.VolumeState{CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning}
+	}
+	cluster := &v1beta1.KafkaCluster{
+		Spec: v1beta1.KafkaClusterSpec{
+			BrokerConfigGroups: map[string]v1beta1.BrokerConfig{"default": {StorageConfigs: []v1beta1.StorageConfig{
+				{MountPath: "/kept", PvcSpec: &corev1.PersistentVolumeClaimSpec{}},
+				{MountPath: "/now-emptydir", EmptyDir: &corev1.EmptyDirVolumeSource{}},
+			}}},
+			Brokers: []v1beta1.Broker{{Id: 0, BrokerConfigGroup: "default"}},
+		},
+		Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{"0": {
+			GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleRequired, VolumeStates: volumes},
+		}}},
+	}
+
+	tasks := getActiveTasksFromCluster(cluster)
+	assert.Empty(t, tasks.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker))
+	var removed []string
+	for _, task := range tasks.tasksByOp[banzaiv1alpha1.OperationRemoveDisks] {
+		removed = append(removed, task.Volume)
+	}
+	assert.ElementsMatch(t, []string{"/now-emptydir", "/removed"}, removed)
+}
+
+// Without a broker config it is unknown which disks are in the spec, so none is removed.
+func TestGetActiveTasksFromClusterRemovesNoDiskOfAnUnknownConfig(t *testing.T) {
+	t.Parallel()
+	cluster := &v1beta1.KafkaCluster{
+		Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0, BrokerConfigGroup: "missing"}}},
+		Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{"0": {
+			GracefulActionState: v1beta1.GracefulActionState{VolumeStates: map[string]v1beta1.VolumeState{
+				"/kafka-logs": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
+			}},
+		}}},
+	}
+	assert.Zero(t, getActiveTasksFromCluster(cluster).NumActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks))
 }

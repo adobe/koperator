@@ -1805,9 +1805,17 @@ func execPvcTest(t *testing.T, testCases []PvcTestCase) {
 		mockClient := mocks.NewMockClient(mockCtrl)
 		mockSubResourceClient := mocks.NewMockSubResourceClient(mockCtrl)
 		t.Run(test.testName, func(t *testing.T) {
+			// Kafka reports every log dir of the existing PVCs as empty.
+			logDirs := make(map[string]kafkaclient.LogDir, len(test.existingPvcs))
+			for _, pvc := range test.existingPvcs {
+				logDirs[util.StorageConfigKafkaMountPath(pvc.Annotations["mountPath"])] = kafkaclient.LogDir{}
+			}
 			r := Reconciler{
+				kafkaClientProvider: &dataKafka{logDirs: logDirs},
+				now:                 time.Now,
 				Reconciler: resources.Reconciler{
-					Client: mockClient,
+					Client:       mockClient,
+					DirectClient: mockClient,
 					KafkaCluster: &v1beta1.KafkaCluster{
 						ObjectMeta: metav1.ObjectMeta{
 							Name:      "kafka",
@@ -1838,6 +1846,10 @@ func execPvcTest(t *testing.T, testCases []PvcTestCase) {
 
 				list.Items = pvcItems
 			}).Return(nil).AnyTimes()
+
+			// No CruiseControlOperation exists.
+			mockClient.EXPECT().List(context.TODO(), gomock.AssignableToTypeOf(&v1alpha1.CruiseControlOperationList{}),
+				gomock.Any()).Return(nil).AnyTimes()
 
 			// Mock the client.Delete call
 			if test.expectedDeletePvc {
@@ -3557,7 +3569,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 			WithObjects(cluster, owned, ownerlessRemoved).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		r := New(c, c, cluster, &dataKafka{logDirs: map[string]kafkaclient.LogDir{"/kafka-logs-1/kafka": {}}})
 		desired, err := r.pvc(0, 0, cluster.Spec.Brokers[0].BrokerConfig.StorageConfigs[0], cluster.Spec.Brokers[0].BrokerConfig, false)
 		require.NoError(t, err)
 		wait, err := r.reconcileKafkaPvc(ctx, logr.Discard(), map[string][]*corev1.PersistentVolumeClaim{"0": {desired}})

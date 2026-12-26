@@ -16,8 +16,10 @@
 package kafkaclient
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 
@@ -160,6 +162,17 @@ func (m *mockKafkaClient) DeleteUserACLs(_ string, _ v1alpha1.KafkaPatternType) 
 }
 
 func (m *mockKafkaClient) ReplicaHealth() ([]int32, []int32, error) { return nil, nil, nil }
+
+// LiveBrokers, ReplicaAssignments and LogDirs of the mock report that no broker holds data. The only live broker
+// has an ID that no test uses.
+func (m *mockKafkaClient) LiveBrokers(context.Context) ([]int32, error) {
+	return []int32{math.MaxInt32}, nil
+}
+
+func (m *mockKafkaClient) ReplicaAssignments(context.Context, int32) (ReplicaAssignments, error) {
+	return ReplicaAssignments{}, nil
+}
+func (m *mockKafkaClient) LogDirs(_ int32) (map[string]LogDir, error) { return nil, nil }
 
 func (m *mockKafkaClient) AlterPerBrokerConfig(_ int32, _ map[string]*string, _ bool) error {
 	return nil

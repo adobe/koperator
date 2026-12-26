@@ -62,17 +62,19 @@ func FilterClusterDataPVCs(pvcs []corev1.PersistentVolumeClaim, cluster metav1.O
 // removal/rebalance has not been confirmed succeeded yet. It is the single source of truth shared by
 // the broker ConfigMap (log.dirs), the broker Pod (mounted PVCs), and Cruise Control's capacity config
 // so all three never disagree: keep the volume while removal is in progress (data still there, Cruise
-// Control draining it), drop it only once removal is confirmed succeeded or its state has been
-// cleared. On error/paused (unconfirmed success) the volume is kept to avoid data loss and allow
-// retry.
+// Control draining it) and drop it only once its state has been cleared, which for a removal happens
+// together with the deletion of the PVC. On error/paused (unconfirmed success) the volume is kept to
+// avoid data loss and allow retry.
 func KeepRemovedVolume(volumeStates map[string]v1beta1.VolumeState, mountPath string) bool {
 	volumeState, found := volumeStates[mountPath]
 	if !found {
 		return false
 	}
 	s := volumeState.CruiseControlVolumeState
-	if s.IsDiskRemovalSucceeded() || s.IsDiskRebalanceSucceeded() {
+	if s.IsDiskRebalanceSucceeded() {
 		return false
 	}
-	return s.IsDiskRemoval() || s.IsDiskRebalance()
+	// A succeeded removal keeps the volume until its state is deleted together with the PVC: the PVC is only
+	// deleted after the broker confirms that the log dir is empty, so the broker must keep reporting it.
+	return s.IsDiskRemoval() || s.IsDiskRebalance() || s.IsDiskRemovalSucceeded()
 }

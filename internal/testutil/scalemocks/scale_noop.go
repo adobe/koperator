@@ -72,6 +72,10 @@ func (n *noopCruiseControlScaler) StopExecution(ctx context.Context) (*scale.Res
 	return &scale.Result{State: v1beta1.CruiseControlTaskCompleted}, nil
 }
 
+func (n *noopCruiseControlScaler) DropRecentlyRemovedBrokers(ctx context.Context, brokerIDs ...string) error {
+	return nil
+}
+
 func (n *noopCruiseControlScaler) RemoveBrokers(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
 	return &scale.Result{State: v1beta1.CruiseControlTaskActive}, nil
 }

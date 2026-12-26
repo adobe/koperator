@@ -144,7 +144,7 @@ func TestGetEffectiveLogDirsMountPaths(t *testing.T) {
 			expectedEffective: []string{"/kafka-logs/kafka"},
 		},
 		{
-			testName:      "removed path with IsDiskRemovalSucceeded - path not in effective",
+			testName:      "removed path with IsDiskRemovalSucceeded - kept in effective until the PVC is deleted",
 			mountPathsOld: []string{"/kafka-logs/kafka", "/kafka-logs2/kafka"},
 			mountPathsNew: []string{"/kafka-logs/kafka"},
 			brokerID:      "0",
@@ -161,7 +161,7 @@ func TestGetEffectiveLogDirsMountPaths(t *testing.T) {
 					},
 				},
 			},
-			expectedEffective: []string{"/kafka-logs/kafka"},
+			expectedEffective: []string{"/kafka-logs/kafka", "/kafka-logs2/kafka"},
 		},
 		{
 			testName:      "removed path with IsDiskRebalance - path kept in effective",
