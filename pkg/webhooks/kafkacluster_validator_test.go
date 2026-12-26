@@ -16,8 +16,13 @@
 package webhooks
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -382,6 +387,48 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 		t.Run(testCase.testName, func(t *testing.T) {
 			got := checkTargetPortsCollisionForEnvoy(&testCase.kafkaClusterSpec)
 			require.Equal(t, testCase.expected, got)
+		})
+	}
+}
+
+func TestValidateRejectsRemovingAllBrokers(t *testing.T) {
+	t.Parallel()
+
+	cluster := func(brokers int, deleting bool) *v1beta1.KafkaCluster {
+		c := &v1beta1.KafkaCluster{}
+		c.Spec.Brokers = make([]v1beta1.Broker, brokers)
+		if deleting {
+			c.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		}
+		return c
+	}
+	validator := KafkaClusterValidator{Log: logr.Discard()}
+
+	_, err := validator.ValidateCreate(context.Background(), cluster(0, false))
+	require.ErrorContains(t, err, "spec.brokers")
+	_, err = validator.ValidateCreate(context.Background(), cluster(1, false))
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name     string
+		old, new *v1beta1.KafkaCluster
+		rejected bool
+	}{
+		{name: "removing all brokers", old: cluster(3, false), new: cluster(0, false), rejected: true},
+		{name: "adding a broker to an empty cluster", old: cluster(0, false), new: cluster(1, false)},
+		// The operator removes its finalizers with a normal update, so these must pass to allow deletion.
+		{name: "update of an empty cluster", old: cluster(0, false), new: cluster(0, false)},
+		{name: "update of a cluster that is being deleted", old: cluster(3, true), new: cluster(0, true)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := validator.ValidateUpdate(context.Background(), tc.old, tc.new)
+			if tc.rejected {
+				require.ErrorContains(t, err, "spec.brokers")
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

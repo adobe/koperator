@@ -39,7 +39,8 @@ import (
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 )
 
-// healthFixture is a cluster without brokers, so its health depends only on the operations and the kept data.
+// healthFixture is a cluster with one ready controller node, which Kafka need not list, so its health depends only on
+// the operations and the kept data.
 func healthFixture(t *testing.T, state v1beta1.ClusterState, funcs interceptor.Funcs, objects ...client.Object) (client.Client, *v1beta1.KafkaCluster) {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -48,8 +49,17 @@ func healthFixture(t *testing.T, state v1beta1.ClusterState, funcs interceptor.F
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 	cluster := &v1beta1.KafkaCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "ns"},
-		Status:     v1beta1.KafkaClusterStatus{State: state},
+		Spec: v1beta1.KafkaClusterSpec{KRaftMode: true, Brokers: []v1beta1.Broker{
+			{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{Roles: []string{"controller"}}},
+		}},
+		Status: v1beta1.KafkaClusterStatus{State: state},
 	}
+	labels := apiutil.LabelsForKafka("kafka")
+	labels[v1beta1.BrokerIdLabelKey] = "0"
+	objects = append(objects, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka-0", Namespace: "ns", Labels: labels},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	})
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).
 		WithObjects(append(objects, cluster)...).WithInterceptorFuncs(funcs).Build()
 	require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster))

@@ -7375,6 +7375,9 @@ spec:
                   type: object
                 type: object
               brokers:
+                description: |-
+                  Brokers is the list of the brokers in the cluster. It must contain at least one broker.
+                  To remove all brokers, delete the KafkaCluster.
                 items:
                   description: Broker defines the broker basic configuration
                   properties:
@@ -14687,6 +14690,7 @@ spec:
                   required:
                   - id
                   type: object
+                minItems: 1
                 type: array
               clientSSLCertSecret:
                 description: |-

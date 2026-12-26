@@ -163,6 +163,15 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		return requeueWithError(log, "failed to ensure finalizers on kafkacluster instance", err)
 	}
 
+	// The CRD rejects an empty list, but an older CRD does not and the webhook is off by default. Reconciling it
+	// would remove every broker. The health check reports the cluster as degraded.
+	if len(instance.Spec.Brokers) == 0 {
+		log.Info(eventEmptyBrokerListMessage)
+		r.events.set(r.Recorder, instance, eventEmptyBrokerList, eventEmptyBrokerListMessage, "spec.brokers")
+		return reconciled()
+	}
+	r.events.set(r.Recorder, instance, eventEmptyBrokerList, eventEmptyBrokerListMessage, "")
+
 	retained := slices.Clone(instance.Status.RetainedData)
 	defer func() {
 		if keptMoreData(retained, instance.Status.RetainedData) && r.Recorder != nil {

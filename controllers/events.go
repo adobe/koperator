@@ -28,6 +28,10 @@ import (
 // Events are only for failures that need a person. Each reason has one fixed message, so that Kubernetes counts a
 // repeated event instead of adding one.
 const (
+	eventEmptyBrokerList        = "EmptyBrokerList"
+	eventEmptyBrokerListMessage = "spec.brokers is empty, so the cluster is not reconciled: add the brokers back, " +
+		"or delete the KafkaCluster to remove it"
+
 	eventDataRetained        = "DataRetained"
 	eventDataRetainedMessage = "a broker or disk was not deleted because it could not be proven empty, see status.retainedData"
 

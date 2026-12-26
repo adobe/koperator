@@ -46,6 +46,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
+	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	controllerMocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
@@ -71,6 +72,7 @@ func newKafkaTestScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	require.NoError(t, v1beta1.AddToScheme(scheme))
 	return scheme
 }

@@ -291,6 +291,17 @@ func TestEvaluateSkipsAnOperationWithoutATask(t *testing.T) {
 	require.Nil(t, report.Retry)
 }
 
+func TestEvaluateDoesNotAskKafkaForAnEmptyBrokerList(t *testing.T) {
+	t.Parallel()
+	cluster := testCluster()
+	cluster.Spec.Brokers = nil
+	kafka := &scriptedKafka{answers: []answer{allListed}}
+	report, err := checker(t, kafka).Evaluate(context.Background(), cluster)
+	require.NoError(t, err)
+	require.Equal(t, &v1beta1.DegradedState{KafkaError: "spec.brokers is empty"}, report.Degraded)
+	require.Zero(t, kafka.asked)
+}
+
 // A broker that has just restarted can answer with brokers missing, so a ready broker is down only if a second
 // answer does not list it either.
 func TestEvaluateChecksAMissingReadyBrokerAgain(t *testing.T) {

@@ -185,9 +185,12 @@ type KafkaClusterSpec struct {
 	ReadOnlyConfig              string                  `json:"readOnlyConfig,omitempty"`
 	ClusterWideConfig           string                  `json:"clusterWideConfig,omitempty"`
 	BrokerConfigGroups          map[string]BrokerConfig `json:"brokerConfigGroups,omitempty"`
-	Brokers                     []Broker                `json:"brokers"`
-	DisruptionBudget            DisruptionBudget        `json:"disruptionBudget,omitempty"`
-	RollingUpgradeConfig        RollingUpgradeConfig    `json:"rollingUpgradeConfig"`
+	// Brokers is the list of the brokers in the cluster. It must contain at least one broker.
+	// To remove all brokers, delete the KafkaCluster.
+	// +kubebuilder:validation:MinItems=1
+	Brokers              []Broker             `json:"brokers"`
+	DisruptionBudget     DisruptionBudget     `json:"disruptionBudget,omitempty"`
+	RollingUpgradeConfig RollingUpgradeConfig `json:"rollingUpgradeConfig"`
 	// Selector for broker pods that need to be recycled/reconciled
 	TaintedBrokersSelector *metav1.LabelSelector `json:"taintedBrokersSelector,omitempty"`
 	// +kubebuilder:validation:Enum=envoy;contour

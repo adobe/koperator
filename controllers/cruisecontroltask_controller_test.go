@@ -728,3 +728,16 @@ func TestGetActiveTasksFromClusterRemovesNoDiskOfAnUnknownConfig(t *testing.T) {
 	}
 	assert.Zero(t, getActiveTasksFromCluster(cluster).NumActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks))
 }
+
+// A broker that left the spec is not added.
+func TestGetActiveTasksFromClusterAddsNoBrokerOutsideSpec(t *testing.T) {
+	t.Parallel()
+	required := v1beta1.BrokerState{GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulUpscaleRequired}}
+	cluster := &v1beta1.KafkaCluster{
+		Spec:   v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0}}},
+		Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{"0": required, "1": required}},
+	}
+	tasks := getActiveTasksFromCluster(cluster).GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker)
+	require.Len(t, tasks, 1)
+	require.Equal(t, "0", tasks[0].BrokerID)
+}
