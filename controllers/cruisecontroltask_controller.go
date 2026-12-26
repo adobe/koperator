@@ -54,6 +54,22 @@ const (
 	True                         = "true"
 )
 
+var errCruiseControlClusterInactive = errors.New("KafkaCluster is missing, replaced, or deleting")
+
+func checkCruiseControlClusterActive(ctx context.Context, reader client.Reader, cluster *banzaiv1beta1.KafkaCluster) error {
+	var fresh banzaiv1beta1.KafkaCluster
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(cluster), &fresh); err != nil {
+		if apiErrors.IsNotFound(err) {
+			return errCruiseControlClusterInactive
+		}
+		return err
+	}
+	if fresh.UID != cluster.UID || isKRaftTeardown(&fresh) {
+		return errCruiseControlClusterInactive
+	}
+	return nil
+}
+
 // CruiseControlTaskReconciler reconciles a kafka cluster object
 type CruiseControlTaskReconciler struct {
 	client.Client
@@ -82,9 +98,15 @@ func (r *CruiseControlTaskReconciler) Reconcile(ctx context.Context, request ctr
 		return requeueWithError(log, err.Error(), err)
 	}
 
+	if isKRaftTeardown(instance) {
+		return reconciled()
+	}
 	log.Info("reconciling Cruise Control tasks")
 
 	result, err := r.reconcileTasks(ctx, request, instance)
+	if errors.Is(err, errCruiseControlClusterInactive) {
+		return reconciled()
+	}
 	if err != nil || !instance.DeletionTimestamp.IsZero() {
 		return result, err
 	}
@@ -444,6 +466,9 @@ func (r *CruiseControlTaskReconciler) createCCOperation(
 	}
 
 	if err := controllerutil.SetControllerReference(kafkaCluster, operation, r.Scheme); err != nil {
+		return corev1.LocalObjectReference{}, err
+	}
+	if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
 		return corev1.LocalObjectReference{}, err
 	}
 	if err := r.Create(ctx, operation); err != nil {

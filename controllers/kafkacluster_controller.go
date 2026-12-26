@@ -29,7 +29,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -361,83 +362,49 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		return reconciled()
 	}
 
+	fresh := &v1beta1.KafkaCluster{}
+	if err := r.DirectClient.Get(ctx, client.ObjectKeyFromObject(cluster), fresh); err != nil {
+		if apiErrors.IsNotFound(err) {
+			return reconciled()
+		}
+		return requeueWithError(log, "failed to refresh deleting kafkacluster", err)
+	}
+	if fresh.UID != cluster.UID || !apiutil.StringSliceContains(fresh.Finalizers, clusterFinalizer) {
+		return reconciled()
+	}
+	cluster = fresh
+
 	var err error
 
-	var namespaces []string
-	if r.Namespaces == nil {
-		// Fetch a list of all namespaces for DeleteAllOf requests
-		namespaces = make([]string, 0)
-		var namespaceList corev1.NamespaceList
-		if err := r.List(ctx, &namespaceList); err != nil {
-			return requeueWithError(log, "failed to get namespace list", err)
-		}
-		for _, ns := range namespaceList.Items {
-			namespaces = append(namespaces, ns.Name)
-		}
-	} else {
-		// use configured namespaces
-		namespaces = r.Namespaces
+	// Delete matching KafkaTopics and wait until none remain before shutting down brokers or
+	// deleting KafkaUsers; deleting users first can remove the controller certificate that topic cleanup needs.
+	if topic, err := r.deleteClusterChildren(ctx, cluster, &v1alpha1.KafkaTopicList{}, topicClusterRef); err != nil {
+		return requeueWithError(log, "failed to delete children kafkatopics", err)
+	} else if topic != "" {
+		log.Info("Still waiting for KafkaTopic deletion", "topic", topic)
+		return requeueAfter(3)
 	}
-
-	// If we haven't deleted all kafkatopics yet, iterate namespaces and delete all kafkatopics
-	// with the matching label.
 	if apiutil.StringSliceContains(cluster.GetFinalizers(), clusterTopicsFinalizer) {
-		log.Info(fmt.Sprintf("Sending delete kafkatopics request to all namespaces for cluster %s/%s", cluster.Namespace, cluster.Name))
-		for _, ns := range namespaces {
-			if err := r.DeleteAllOf(
-				ctx,
-				&v1alpha1.KafkaTopic{},
-				client.InNamespace(ns),
-				client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)},
-			); err != nil {
-				if client.IgnoreNotFound(err) != nil {
-					return requeueWithError(log, "failed to send delete request for children kafkatopics", err)
-				}
-				log.Info(fmt.Sprintf("No matching kafkatopics in namespace: %s", ns))
-			}
-		}
 		if cluster, err = r.removeFinalizer(ctx, cluster, clusterTopicsFinalizer); err != nil {
 			return requeueWithError(log, "failed to remove topics finalizer from kafkacluster", err)
 		}
 	}
 
-	// If any of the topics still exist, it means their finalizer is still running.
-	// Wait to make sure we have fully cleaned up zookeeper. Also if we delete
-	// our kafkausers before all topics are finished cleaning up, we will lose
-	// our controller certificate.
-	log.Info("Ensuring all topics have finished cleaning up")
-	var childTopics v1alpha1.KafkaTopicList
-	if err = r.List(
-		ctx,
-		&childTopics,
-		client.InNamespace(metav1.NamespaceAll),
-		client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)},
-	); err != nil {
-		return requeueWithError(log, "failed to list kafkatopics", err)
-	}
-	if len(childTopics.Items) > 0 {
-		log.Info(fmt.Sprintf("Still waiting for the following topics to be deleted: %v", topicListToStrSlice(childTopics)))
-		return ctrl.Result{
-			RequeueAfter: time.Duration(3) * time.Second,
-		}, nil
+	if isKRaftTeardown(cluster) {
+		wait, err := r.reconcileBrokerFirstTeardown(ctx, cluster)
+		if err != nil {
+			return requeueWithError(log, "failed to finalize KRaft brokers", err)
+		}
+		if wait > 0 {
+			return ctrl.Result{RequeueAfter: wait}, nil
+		}
 	}
 
-	// If we haven't deleted all kafkausers yet, iterate namespaces and delete all kafkausers
-	// with the matching label.
+	// Delete matching KafkaUsers without waiting for their finalizers.
 	if apiutil.StringSliceContains(cluster.GetFinalizers(), clusterUsersFinalizer) {
 		log.Info(fmt.Sprintf("Sending delete kafkausers request to all namespaces for cluster %s/%s", cluster.Namespace, cluster.Name))
-		for _, ns := range namespaces {
-			if err := r.DeleteAllOf(
-				ctx,
-				&v1alpha1.KafkaUser{},
-				client.InNamespace(ns),
-				client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)},
-			); err != nil {
-				if client.IgnoreNotFound(err) != nil {
-					return requeueWithError(log, "failed to send delete request for children kafkausers", err)
-				}
-				log.Info(fmt.Sprintf("No matching kafkausers in namespace: %s", ns))
-			}
+		if _, err := r.deleteClusterChildren(ctx, cluster, &v1alpha1.KafkaUserList{}, userClusterRef); err != nil {
+			return requeueWithError(log, "failed to delete children kafkausers", err)
 		}
 		if cluster, err = r.removeFinalizer(ctx, cluster, clusterUsersFinalizer); err != nil {
 			return requeueWithError(log, "failed to remove users finalizer from kafkacluster", err)
@@ -472,12 +439,42 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 	return ctrl.Result{}, nil
 }
 
-func topicListToStrSlice(list v1alpha1.KafkaTopicList) []string {
-	names := make([]string, 0)
-	for _, topic := range list.Items {
-		names = append(names, fmt.Sprintf("%s/%s", topic.Namespace, topic.Name))
+// deleteClusterChildren requests deletion of the cluster's objects of the given list type and returns the first one that still exists.
+func (r *KafkaClusterReconciler) deleteClusterChildren(ctx context.Context, cluster *v1beta1.KafkaCluster,
+	listType client.ObjectList, clusterRef func(client.Object) v1alpha1.ClusterReference,
+) (string, error) {
+	var firstRemaining string
+	for _, ns := range listNamespaces(r.Namespaces) {
+		list := listType.DeepCopyObject().(client.ObjectList)
+		if err := r.DirectClient.List(ctx, list, client.InNamespace(ns), client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)}); err != nil {
+			return "", err
+		}
+		if err := meta.EachListItem(list, func(item runtime.Object) error {
+			child := item.(client.Object)
+			if !referencesCluster(child.GetNamespace(), clusterRef(child), cluster) {
+				return nil
+			}
+			if firstRemaining == "" {
+				firstRemaining = client.ObjectKeyFromObject(child).String()
+			}
+			if !child.GetDeletionTimestamp().IsZero() {
+				return nil
+			}
+			uid, rv := child.GetUID(), child.GetResourceVersion()
+			return client.IgnoreNotFound(r.Delete(ctx, child, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
+		}); err != nil {
+			return "", err
+		}
 	}
-	return names
+	return firstRemaining, nil
+}
+
+func topicClusterRef(obj client.Object) v1alpha1.ClusterReference {
+	return obj.(*v1alpha1.KafkaTopic).Spec.ClusterRef
+}
+
+func userClusterRef(obj client.Object) v1alpha1.ClusterReference {
+	return obj.(*v1alpha1.KafkaUser).Spec.ClusterRef
 }
 
 func (r *KafkaClusterReconciler) ensureFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster) (updated *v1beta1.KafkaCluster, err error) {

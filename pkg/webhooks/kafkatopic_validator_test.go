@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	//nolint:staticcheck
 
@@ -212,6 +213,91 @@ func TestKafkaTopicValidateUpdateRetainsKubernetesValidation(t *testing.T) {
 			status := err.(apierrors.APIStatus).Status()
 			require.Len(t, status.Details.Causes, 1)
 			require.Equal(t, tc.invalidField, status.Details.Causes[0].Field)
+		})
+	}
+}
+
+func TestKafkaTopicValidateUpdateTerminatingTopicClusterLookupError(t *testing.T) {
+	ctx := t.Context()
+	unwatchedErr := errors.New("unable to get: unwatched/test-cluster because of unknown namespace for the cache")
+	cluster := newMockCluster()
+	baseClient, _, _ := newMockClients(cluster)
+	failingClient := interceptor.NewClient(baseClient, interceptor.Funcs{
+		Get: func(ctx context.Context, c runtimeClient.WithWatch, key runtimeClient.ObjectKey, obj runtimeClient.Object, opts ...runtimeClient.GetOption) error {
+			if _, ok := obj.(*v1beta1.KafkaCluster); ok {
+				return unwatchedErr
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	validator := KafkaTopicValidator{
+		Client: failingClient,
+		Log:    logr.Discard(),
+		NewKafkaFromCluster: func(runtimeClient.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+			t.Fatal("unexpected Kafka connection")
+			return nil, nil, nil
+		},
+	}
+
+	for _, tc := range []struct {
+		name      string
+		change    func(oldTopic, newTopic *v1alpha1.KafkaTopic)
+		wantError bool
+	}{
+		{
+			name: "finalizer removal on terminating topic skips cluster lookup",
+			change: func(oldTopic, _ *v1alpha1.KafkaTopic) {
+				oldTopic.Finalizers = []string{"finalizer.kafkatopics.kafka.banzaicloud.io"}
+			},
+		},
+		{
+			name:      "spec change on terminating topic still validates",
+			wantError: true,
+			change: func(_, newTopic *v1alpha1.KafkaTopic) {
+				newTopic.Spec.Partitions++
+			},
+		},
+		{
+			name:      "managedBy annotation change on terminating topic still validates",
+			wantError: true,
+			change: func(oldTopic, newTopic *v1alpha1.KafkaTopic) {
+				oldTopic.Annotations = map[string]string{TopicManagedByAnnotationKey: "external"}
+				newTopic.Annotations = map[string]string{TopicManagedByAnnotationKey: TopicManagedByKoperatorAnnotationValue}
+			},
+		},
+		{
+			name:      "Cluster Registry handoff on terminating topic still validates",
+			wantError: true,
+			change: func(oldTopic, _ *v1alpha1.KafkaTopic) {
+				oldTopic.Annotations = map[string]string{clusterregv1alpha1.OwnershipAnnotation: "remote"}
+			},
+		},
+		{
+			name:      "finalizer removal on non-terminating topic still validates",
+			wantError: true,
+			change: func(oldTopic, newTopic *v1alpha1.KafkaTopic) {
+				oldTopic.DeletionTimestamp, newTopic.DeletionTimestamp = nil, nil
+				oldTopic.Finalizers = []string{"finalizer.kafkatopics.kafka.banzaicloud.io"}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deletedAt := metav1.Now()
+			oldTopic := newMockTopic()
+			oldTopic.DeletionTimestamp = &deletedAt
+			oldTopic.Spec.Partitions = 2
+			oldTopic.Spec.ReplicationFactor = 1
+			oldTopic.Spec.ClusterRef.Namespace = "unwatched"
+			newTopic := oldTopic.DeepCopy()
+			tc.change(oldTopic, newTopic)
+
+			_, err := validator.ValidateUpdate(ctx, oldTopic, newTopic)
+			if tc.wantError {
+				require.True(t, apierrors.IsInternalError(err), "expected InternalError, got %v", err)
+				require.ErrorContains(t, err, unwatchedErr.Error())
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }

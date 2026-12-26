@@ -15,22 +15,26 @@
 package controllers
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"slices"
 	"time"
-
-	"sigs.k8s.io/controller-runtime/pkg/event"
-
-	"github.com/banzaicloud/koperator/pkg/util"
 
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
+	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
+	"github.com/banzaicloud/koperator/pkg/k8sutil"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
+	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 // clusterRefLabel is the label key used for referencing KafkaUsers/KafkaTopics
@@ -73,9 +77,26 @@ func getClusterRefNamespace(ns string, ref v1alpha1.ClusterReference) string {
 	return clusterNamespace
 }
 
-// clusterLabelString returns the label value for a cluster reference
+// clusterLabelString returns a valid label value for a cluster reference.
 func clusterLabelString(cluster *v1beta1.KafkaCluster) string {
-	return fmt.Sprintf("%s.%s", cluster.Name, cluster.Namespace)
+	label := fmt.Sprintf("%s.%s", cluster.Name, cluster.Namespace)
+	if len(label) <= validation.LabelValueMaxLength {
+		return label
+	}
+	sum := sha256.Sum256([]byte(label))
+	suffix := fmt.Sprintf("-%x", sum[:8])
+	return label[:validation.LabelValueMaxLength-len(suffix)] + suffix
+}
+
+// isKRaftOnly reports whether cluster runs solely in KRaft mode.
+// A cluster that still sets zkAddresses can run brokers with ZooKeeper during a migration, so it keeps the ZooKeeper rules.
+func isKRaftOnly(cluster *v1beta1.KafkaCluster) bool {
+	return cluster.Spec.KRaftMode && len(cluster.Spec.ZKAddresses) == 0
+}
+
+// isKRaftTeardown reports whether cluster is deleting in KRaft-only mode.
+func isKRaftTeardown(cluster *v1beta1.KafkaCluster) bool {
+	return k8sutil.IsMarkedForDeletion(cluster.ObjectMeta) && isKRaftOnly(cluster)
 }
 
 // checkBrokerConnectionError is a convenience wrapper for returning from common
@@ -100,20 +121,22 @@ func checkBrokerConnectionError(logger logr.Logger, err error) (ctrl.Result, err
 	}
 }
 
-// applyClusterRefLabel ensures a map of labels contains a reference to a parent kafka cluster
+// referencesCluster reports whether ref (declared in objNamespace) resolves to cluster.
+func referencesCluster(objNamespace string, ref v1alpha1.ClusterReference, cluster *v1beta1.KafkaCluster) bool {
+	return ref.Name == cluster.Name && getClusterRefNamespace(objNamespace, ref) == cluster.Namespace
+}
+
+// listNamespaces returns the namespaces to list. No watched namespace, or a blank one, means all of them.
+func listNamespaces(namespaces []string) []string {
+	if len(namespaces) == 0 || slices.Contains(namespaces, metav1.NamespaceAll) {
+		return []string{metav1.NamespaceAll}
+	}
+	return namespaces
+}
+
+// applyClusterRefLabel returns a copy of labels with the cluster reference label set.
 func applyClusterRefLabel(cluster *v1beta1.KafkaCluster, labels map[string]string) map[string]string {
-	labelValue := clusterLabelString(cluster)
-	if labels == nil {
-		labels = make(map[string]string)
-	}
-	if label, ok := labels[clusterRefLabel]; ok {
-		if label != labelValue {
-			labels[clusterRefLabel] = labelValue
-		}
-	} else {
-		labels[clusterRefLabel] = labelValue
-	}
-	return labels
+	return apiutil.MergeLabels(labels, map[string]string{clusterRefLabel: clusterLabelString(cluster)})
 }
 
 func SetNewKafkaFromCluster(f func(k8sclient client.Client, cluster *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)) {

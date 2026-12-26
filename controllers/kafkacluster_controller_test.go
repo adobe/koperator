@@ -737,7 +737,7 @@ func TestKafkaClusterFinalizersProtectInterruptedProvisioning(t *testing.T) {
 			return provisioningError
 		},
 	}).Build()
-	reconciler := &KafkaClusterReconciler{Client: kube, Namespaces: []string{cluster.Namespace}}
+	reconciler := &KafkaClusterReconciler{Client: kube, DirectClient: kube, Namespaces: []string{cluster.Namespace}}
 	request := ctrl.Request{NamespacedName: key}
 
 	_, err := reconciler.Reconcile(ctx, request)

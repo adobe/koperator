@@ -19,7 +19,7 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - The `ClusterDegraded` state, and `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData`, which
   say why. See [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#435).
 - `Warning` events on the `KafkaCluster`: `DataRetained`, `CruiseControlOperationFailing`, `NodeAccessForbidden` and
-  `EmptyBrokerList` (#435).
+  `EmptyBrokerList` (#435), and `BrokerShutdownWaitExpired` (#415).
 - Failed broker pods, and `Pending` ones that never started and are tainted or outdated, are replaced, with a backoff
   of up to 5 minutes between repeated replacements.
 
@@ -63,6 +63,14 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - **Breaking:** The operator skips a watched namespace when it cannot list and watch every resource type in its
   `Role`, also `httpproxies`, `certificates` and `issuers` when those features are off. If you manage the permissions
   yourself, check this before you upgrade.
+- **Breaking:** The operator no longer uses `deletecollection`. If you manage the permissions yourself, it needs `delete`
+  on `kafkatopics` and `kafkausers` in each watched namespace. Before you go back to an older version, let running
+  cluster deletions finish and restore `deletecollection` (#415).
+- **Breaking:** Deleting a KRaft cluster without `zkAddresses` no longer deletes its topics in Kafka. Do not use orphan
+  deletion for such a cluster before the upgrade: an older operator can delete the topics. See
+  [Deleting a cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md#deleting-a-cluster) (#415).
+- An empty `operator.namespaces` still watches all namespaces, but the chart no longer grants read access to the
+  `Namespace` objects, which the operator does not need (#415).
 - Upgrading from 0.31.0 or older restarts every broker once, because the start script in the pod changed in 0.32.0, and
   Envoy once, because its config changed in 0.34.0.
 - A removal whose `CruiseControlOperation` was deleted no longer counts as done: a new one is created. To stop a removal
@@ -92,6 +100,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - Removing a broker while it is being added cancels the add and drains it, instead of waiting for the add to end (#435).
 - A broker that is removed while it is dead, for example because its node is gone, is now drained. If it cannot be
   drained and may hold data, `status.retainedData` says so (#435).
+- Deleting a KRaft cluster with separate broker and controller pods shuts down the brokers before the controllers (#415).
+- Deleting a cluster no longer fails when its name and namespace together are longer than 62 characters (#415).
+- With the webhook, a `KafkaTopic` that is being deleted no longer hangs when its cluster cannot be looked up (#415).
 - Removing failed or terminating brokers no longer stalls while Cruise Control is unavailable.
 - Removing a broker no longer leaves a disk rebalance or disk removal that it shared with other brokers failing forever.
   It is cancelled and created again for the brokers that stay, also on a cluster that is already stuck (#435).

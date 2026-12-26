@@ -70,12 +70,12 @@ rules:
   - kafka.banzaicloud.io
   resources:
   - cruisecontroloperations
+  - kafkaclusters
   - kafkatopics
   - kafkausers
   verbs:
   - create
   - delete
-  - deletecollection
   - get
   - list
   - patch
@@ -104,18 +104,6 @@ rules:
   - get
   - patch
   - update
-- apiGroups:
-  - kafka.banzaicloud.io
-  resources:
-  - kafkaclusters
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - policy
   resources:

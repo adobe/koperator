@@ -80,7 +80,7 @@ render operator.namespaces=
 expect "$rbac_objects" "$cluster_scoped"
 expect "team-a" "$role_namespaces"
 expect "" "$watched"
-expect "namespaces pods" "$cluster_resources | select(. == \"pods\" or . == \"namespaces\")"
+expect "pods" "$cluster_resources | select(. == \"pods\" or . == \"namespaces\")"
 
 # Blank is the same as empty, and no cert-manager namespace is added to the watched list.
 render 'operator.namespaces= \, ' certManager.enabled=true

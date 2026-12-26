@@ -171,7 +171,9 @@ type KafkaClusterSpec struct {
 	// ZKAddresses specifies the ZooKeeper connection string
 	// in the form hostname:port where host and port are the host and port of a ZooKeeper server.
 	// Under ZooKeeper mode, this is a must-have configuration.
-	// And if set under KRaft mode, Koperator ignores this configuration.
+	// Under KRaft mode, a non-empty list is used during ZooKeeper-to-KRaft migration and selects
+	// ZooKeeper rules for the whole deletion, including no broker-first shutdown.
+	// An empty list is the same as no list. Remove it once migration is finished.
 	// +optional
 	ZKAddresses []string `json:"zkAddresses,omitempty"`
 	// ZKPath specifies the ZooKeeper chroot path as part
