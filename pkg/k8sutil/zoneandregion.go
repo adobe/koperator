@@ -15,12 +15,7 @@
 package k8sutil
 
 import (
-	"context"
-
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
-	runtimeClient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 )
@@ -32,20 +27,4 @@ func ExplainNodeAccessError(err error) error {
 			"the operator needs the 'get' permission on 'nodes', set rbac.nodeAccess.enabled=true in the Helm chart")
 	}
 	return err
-}
-
-func getSpecificNodeLabels(nodeName string, client runtimeClient.Reader, filter []string) (map[string]string, error) {
-	node := &corev1.Node{}
-	err := client.Get(context.TODO(), types.NamespacedName{Name: nodeName, Namespace: ""}, node)
-	if err != nil {
-		return nil, ExplainNodeAccessError(err)
-	}
-	requestedLabels := map[string]string{}
-
-	for _, label := range filter {
-		if val, ok := node.Labels[label]; ok {
-			requestedLabels[label] = val
-		}
-	}
-	return requestedLabels, nil
 }

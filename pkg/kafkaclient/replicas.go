@@ -82,6 +82,7 @@ func (k *kafkaClient) ReplicaAssignments(ctx context.Context, from int32) (Repli
 	if err != nil {
 		return ReplicaAssignments{}, err
 	}
+	// Only to fail on an incomplete answer: the offline and out-of-sync brokers are not used here.
 	if _, _, err := replicaHealthFromMetadata(metadata); err != nil {
 		return ReplicaAssignments{}, fmt.Errorf("metadata of broker %d: %w", from, err)
 	}

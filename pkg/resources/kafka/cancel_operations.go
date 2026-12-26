@@ -16,9 +16,9 @@ package kafka
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
-	"strings"
 
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
@@ -28,6 +28,7 @@ import (
 	banzaiv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
 	"github.com/banzaicloud/koperator/pkg/scale"
+	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 // isBeingAdded reports whether an add_broker operation was created for the broker and has not finished.
@@ -71,7 +72,7 @@ func (r *Reconciler) cancelAdditionOfRemovedBrokers(ctx context.Context, removed
 			waiting[brokerID] = true
 		}
 		for _, operation := range operations {
-			for _, brokerID := range strings.Split(operation.CurrentTaskParameters()[scale.ParamBrokerID], ",") {
+			for _, brokerID := range targetsOf(operation, scale.ParamBrokerID) {
 				waiting[brokerID] = true
 			}
 		}
@@ -92,8 +93,7 @@ func (r *Reconciler) cancelAdditionOfRemovedBrokers(ctx context.Context, removed
 	}
 	for _, broker := range r.KafkaCluster.Spec.Brokers {
 		brokerID := strconv.Itoa(int(broker.Id))
-		ref := r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlOperationReference
-		if ref != nil && slices.ContainsFunc(operations, func(o *v1alpha1.CruiseControlOperation) bool { return o.Name == ref.Name }) {
+		if refersTo(r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlOperationReference, operations) {
 			refill = append(refill, brokerID)
 		}
 	}
@@ -107,7 +107,7 @@ func (r *Reconciler) cancelAdditionOfRemovedBrokers(ctx context.Context, removed
 		}
 		log.Info("cancelling the addition of brokers that left the spec", "brokers", brokerIDs, "state", state)
 		if err := k8sutil.UpdateBrokerStatus(r.Client, brokerIDs, r.KafkaCluster,
-			banzaiv1beta1.GracefulActionState{CruiseControlState: state}, log); err != nil {
+			k8sutil.SetGracefulActionState(banzaiv1beta1.GracefulActionState{CruiseControlState: state}), log); err != nil {
 			return nil, errors.WrapIfWithDetails(err, "could not update status for brokers", "ids", brokerIDs)
 		}
 	}
@@ -119,6 +119,11 @@ func (r *Reconciler) cancelAdditionOfRemovedBrokers(ctx context.Context, removed
 	return nil, nil
 }
 
+// refersTo reports whether the reference names one of the operations.
+func refersTo(ref *corev1.LocalObjectReference, operations []*v1alpha1.CruiseControlOperation) bool {
+	return ref != nil && slices.ContainsFunc(operations, func(o *v1alpha1.CruiseControlOperation) bool { return o.Name == ref.Name })
+}
+
 // cancelDiskOperationsOfRemovedBrokers cancels the disk rebalances and disk removals that name a broker which is
 // not in the spec: Cruise Control cannot finish them once the broker is gone. The volumes of the brokers that stay
 // ask for a new one. Only operations that the operator created are cancelled. The names in the operation decide, so
@@ -126,13 +131,10 @@ func (r *Reconciler) cancelAdditionOfRemovedBrokers(ctx context.Context, removed
 //
 // As for an add, the states are written before the operations are deleted, so that a failed delete is repeated.
 func (r *Reconciler) cancelDiskOperationsOfRemovedBrokers(ctx context.Context, log logr.Logger) error {
-	inSpec := make(map[string]bool, len(r.KafkaCluster.Spec.Brokers))
-	for _, broker := range r.KafkaCluster.Spec.Brokers {
-		inSpec[strconv.Itoa(int(broker.Id))] = true
-	}
-	// A target is a broker ID, followed by "-" and a log dir for a disk removal.
+	inSpec := util.SpecBrokerIDs(r.KafkaCluster.Spec.Brokers)
+	// The parameter holds broker IDs for a rebalance, and disk targets for a disk removal.
 	removed := func(target string) bool {
-		brokerID, _, _ := strings.Cut(target, "-")
+		brokerID, _, _ := scale.CutDiskTarget(target)
 		return brokerID != "" && !inSpec[brokerID]
 	}
 
@@ -151,25 +153,23 @@ func (r *Reconciler) cancelDiskOperationsOfRemovedBrokers(ctx context.Context, l
 		if len(operations) == 0 {
 			continue
 		}
-		var brokerIDs []string
 		volumes := map[string]map[string]banzaiv1beta1.VolumeState{}
 		for brokerID := range inSpec {
 			for mountPath, state := range r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.VolumeStates {
-				ref := state.CruiseControlOperationReference
-				if ref == nil || !slices.ContainsFunc(operations, func(o *v1alpha1.CruiseControlOperation) bool { return o.Name == ref.Name }) {
+				if !refersTo(state.CruiseControlOperationReference, operations) {
 					continue
 				}
 				if volumes[brokerID] == nil {
 					volumes[brokerID] = map[string]banzaiv1beta1.VolumeState{}
-					brokerIDs = append(brokerIDs, brokerID)
 				}
 				volumes[brokerID][mountPath] = banzaiv1beta1.VolumeState{CruiseControlVolumeState: disk.required}
 			}
 		}
+		brokerIDs := slices.Sorted(maps.Keys(volumes))
 		log.Info("cancelling disk operations that name a removed broker", "operation", disk.operation,
 			"brokersThatGetANewOne", brokerIDs)
 		if len(brokerIDs) > 0 {
-			if err := k8sutil.UpdateBrokerStatus(r.Client, brokerIDs, r.KafkaCluster, volumes, log); err != nil {
+			if err := k8sutil.UpdateBrokerStatus(r.Client, brokerIDs, r.KafkaCluster, k8sutil.SetVolumeStates(volumes), log); err != nil {
 				return errors.WrapIfWithDetails(err, "could not update status for brokers", "ids", brokerIDs)
 			}
 		}

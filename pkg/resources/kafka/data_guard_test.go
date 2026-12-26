@@ -16,7 +16,6 @@ package kafka
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -66,6 +65,11 @@ func (k *dataKafka) ReplicaAssignments(context.Context, int32) (kafkaclient.Repl
 
 func (k *dataKafka) LogDirs(int32) (map[string]kafkaclient.LogDir, error) { return k.logDirs, k.err }
 
+// oneLogDir is the log dirs of a broker with one disk that holds the replicas.
+func oneLogDir(replicas int) map[string]kafkaclient.LogDir {
+	return map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {Replicas: replicas}}
+}
+
 func assigned(live ...int32) kafkaclient.ReplicaAssignments {
 	return kafkaclient.ReplicaAssignments{Live: live, Assigned: map[int32]bool{1: true}}
 }
@@ -113,7 +117,7 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 		},
 		{
 			name:      "replicas left: keep and drain again",
-			kafka:     dataKafka{assignments: assigned(0, 1), logDirs: map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {Replicas: 2}}},
+			kafka:     dataKafka{assignments: assigned(0, 1), logDirs: oneLogDir(2)},
 			state:     v1beta1.GracefulDownscaleSucceeded,
 			wantState: v1beta1.GracefulDownscaleRequired,
 		},
@@ -127,7 +131,7 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 			name: "log dirs disagree with metadata: keep",
 			kafka: dataKafka{
 				assignments: kafkaclient.ReplicaAssignments{Live: []int32{0, 1}},
-				logDirs:     map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {Replicas: 2}},
+				logDirs:     oneLogDir(2),
 			},
 			state:     v1beta1.GracefulDownscaleSucceeded,
 			wantState: v1beta1.GracefulDownscaleSucceeded,
@@ -200,7 +204,7 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 		},
 		{
 			name:      "emptyDir data is protected too",
-			kafka:     dataKafka{assignments: assigned(0, 1), logDirs: map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {Replicas: 2}}},
+			kafka:     dataKafka{assignments: assigned(0, 1), logDirs: oneLogDir(2)},
 			state:     v1beta1.GracefulDownscaleSucceeded,
 			emptyDir:  true,
 			wantState: v1beta1.GracefulDownscaleRequired,
@@ -723,16 +727,16 @@ func TestRecordRetainedData(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).Build()
 	r := &Reconciler{}
 	r.Client, r.KafkaCluster = c, cluster
-	record := func(incomplete bool, kept ...retainedData) []v1beta1.RetainedData {
+	record := func(incomplete bool, kept ...v1beta1.RetainedData) []v1beta1.RetainedData {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-		r.retained = kept
+		r.pass.retained = kept
 		require.NoError(t, r.recordRetainedData(ctx, incomplete))
 		latest := &v1beta1.KafkaCluster{}
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
 		return latest.Status.RetainedData
 	}
-	disk := retainedData{brokerID: "0", mountPath: "/data", reason: "has replicas"}
-	broker := retainedData{brokerID: "1", reason: "has replicas"}
+	disk := v1beta1.RetainedData{BrokerID: "0", MountPath: "/data", Reason: "has replicas"}
+	broker := v1beta1.RetainedData{BrokerID: "1", Reason: "has replicas"}
 	want := []v1beta1.RetainedData{{BrokerID: "0", MountPath: "/data", Reason: "has replicas"}, {BrokerID: "1", Reason: "has replicas"}}
 
 	require.Equal(t, want, record(false, broker, disk, disk))
@@ -740,186 +744,44 @@ func TestRecordRetainedData(t *testing.T) {
 	require.Empty(t, record(false))
 }
 
-// scriptedKafka answers each broker with its own topic list and counts the requests.
-type scriptedKafka struct {
-	kafkaclient.KafkaClient
-	live     []int32
-	topics   map[int32]kafkaclient.ReplicaAssignments // by the broker that is asked
-	failing  map[int32]error
-	replicas int
-	dirs     map[string]kafkaclient.LogDir // instead of one dir with replicas
-	dirsErr  error
-	asked    []int32
-	connects int
-}
-
-func (k *scriptedKafka) NewFromCluster(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
-	k.connects++
-	return k, func() {}, nil
-}
-
-func (k *scriptedKafka) LiveBrokers(context.Context) ([]int32, error) {
-	return slices.Clone(k.live), nil
-}
-
-func (k *scriptedKafka) ReplicaAssignments(_ context.Context, from int32) (kafkaclient.ReplicaAssignments, error) {
-	k.asked = append(k.asked, from)
-	return k.topics[from], k.failing[from]
-}
-
-func (k *scriptedKafka) LogDirs(int32) (map[string]kafkaclient.LogDir, error) {
-	if k.dirs != nil || k.dirsErr != nil {
-		return k.dirs, k.dirsErr
-	}
-	return map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {Replicas: k.replicas}}, nil
-}
-
-// TestBrokerDataAsksForFewTopicLists checks broker 1 and counts the full topic lists, which are expensive.
-func TestBrokerDataAsksForFewTopicLists(t *testing.T) {
+// The operator writes a disk target without the trailing slash of the mount path. Both places that rebuild a target
+// must do the same, or they silently match nothing.
+func TestDiskTargetOfAMountPathWithTrailingSlash(t *testing.T) {
 	t.Parallel()
+	const mount, target = "/kafka-logs/", "0-/kafka-logs/kafka"
+	ctx := context.Background()
 
-	none := func(live ...int32) kafkaclient.ReplicaAssignments {
-		return kafkaclient.ReplicaAssignments{Live: live, Assigned: map[int32]bool{0: true}}
-	}
-	all := func(answer kafkaclient.ReplicaAssignments) map[int32]kafkaclient.ReplicaAssignments {
-		return map[int32]kafkaclient.ReplicaAssignments{0: answer, 1: answer, 2: answer, 3: answer}
-	}
-
-	testCases := []struct {
-		name      string
-		kafka     scriptedKafka
-		wantState dataState
-		wantAsked []int32
-	}{
-		{
-			name:      "live broker with data that Kafka assigns",
-			kafka:     scriptedKafka{live: []int32{0, 1, 2}, topics: all(assigned(0, 1, 2)), replicas: 3},
-			wantState: dataPresent, wantAsked: []int32{0},
-		},
-		{
-			name:      "live broker with replicas that Kafka does not assign",
-			kafka:     scriptedKafka{live: []int32{0, 1, 2}, topics: all(none(0, 1, 2)), replicas: 3},
-			wantState: dataUnknown, wantAsked: []int32{0},
-		},
-		{
-			name:      "empty live broker",
-			kafka:     scriptedKafka{live: []int32{0, 1, 2}, topics: all(none(0, 1, 2))},
-			wantState: dataEmpty, wantAsked: []int32{0},
-		},
-		{
-			name:      "empty live broker that Kafka still assigns replicas to",
-			kafka:     scriptedKafka{live: []int32{1, 2}, topics: all(assigned(1, 2))},
-			wantState: dataPresent, wantAsked: []int32{2},
-		},
-		{
-			name:      "dead broker with data: stop at the first answer that assigns it",
-			kafka:     scriptedKafka{live: []int32{0, 2, 3}, topics: all(assigned(0, 2, 3))},
-			wantState: dataPresent, wantAsked: []int32{0},
-		},
-		{
-			name:      "dead empty broker: every live broker answers",
-			kafka:     scriptedKafka{live: []int32{0, 2, 3}, topics: all(none(0, 2, 3))},
-			wantState: dataEmpty, wantAsked: []int32{0, 2, 3},
-		},
-		{
-			name: "dead broker: a broker that only a topic list names is asked too",
-			kafka: scriptedKafka{live: []int32{0}, topics: map[int32]kafkaclient.ReplicaAssignments{
-				0: none(0, 2), 2: assigned(0, 2),
+	t.Run("a disk that is drained again", func(t *testing.T) {
+		cluster := newRecoveryTestCluster(0)
+		cluster.Status.BrokersState = map[string]v1beta1.BrokerState{"0": {GracefulActionState: v1beta1.GracefulActionState{
+			VolumeStates: map[string]v1beta1.VolumeState{mount: {
+				CruiseControlVolumeState: v1beta1.GracefulDiskRemovalSucceeded,
 			}},
-			wantState: dataPresent, wantAsked: []int32{0, 2},
-		},
-		{
-			name: "dead broker that a topic list names as live again",
-			kafka: scriptedKafka{live: []int32{0, 2}, topics: map[int32]kafkaclient.ReplicaAssignments{
-				0: none(0, 1, 2), 2: none(0, 2),
+		}}}
+		pvc := makeBoundTestPVC(t, cluster, "storage-0", "0", mount)
+		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).Build()
+		r := New(c, c, cluster, &dataKafka{logDirs: oneLogDir(2)})
+
+		_, _, err := r.handleDiskRemoval(ctx, []corev1.PersistentVolumeClaim{*pvc}, nil, "0", logr.Discard())
+		require.NoError(t, err)
+		require.Equal(t, []string{target}, r.pass.replacedDiskDrains)
+	})
+
+	t.Run("a removal that is stopped", func(t *testing.T) {
+		cluster := newRecoveryTestCluster(0)
+		operation := &v1alpha1.CruiseControlOperation{
+			ObjectMeta: metav1.ObjectMeta{Name: "remove", Namespace: cluster.Namespace, Labels: apiutil.LabelsForKafka(cluster.Name)},
+			Status: v1alpha1.CruiseControlOperationStatus{CurrentTask: &v1alpha1.CruiseControlTask{
+				Operation:  v1alpha1.OperationRemoveDisks,
+				Parameters: map[string]string{scale.ParamBrokerIDAndLogDirs: target},
 			}},
-			wantState: dataUnknown, wantAsked: []int32{0},
-		},
-		{
-			name: "dead broker: one broker fails or times out",
-			kafka: scriptedKafka{live: []int32{0, 2, 3}, topics: all(none(0, 2, 3)),
-				failing: map[int32]error{2: context.DeadlineExceeded}},
-			wantState: dataUnknown, wantAsked: []int32{0, 2},
-		},
-		{
-			name: "hidden topics",
-			kafka: scriptedKafka{live: []int32{0, 1}, topics: all(none(0, 1)),
-				failing: map[int32]error{0: errors.New("metadata of broker 0 has no topics")}},
-			wantState: dataUnknown, wantAsked: []int32{0},
-		},
-		{
-			name:      "no live broker",
-			kafka:     scriptedKafka{},
-			wantState: dataUnknown,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			kafka := tc.kafka
-			r := New(nil, nil, newRecoveryTestCluster(0), &kafka)
-			state, reason := r.brokerData("1")
-			require.Equal(t, tc.wantState, state, reason)
-			require.Equal(t, tc.wantAsked, kafka.asked)
-		})
-	}
-}
-
-func TestBrokerDataStopsAskingWhenTheTimeIsUsedUp(t *testing.T) {
-	t.Parallel()
-	kafka := &scriptedKafka{live: []int32{0}}
-	r := New(nil, nil, newRecoveryTestCluster(0), kafka)
-	r.kafkaCheckTime = kafkaCheckBudget
-
-	state, _ := r.brokerData("1")
-	require.Equal(t, dataUnknown, state)
-	require.Zero(t, kafka.connects)
-}
-
-// A live broker whose log dirs cannot be read is drained while Kafka assigns replicas to it, and is never empty.
-func TestBrokerDataWithLogDirProblems(t *testing.T) {
-	t.Parallel()
-
-	problems := []struct {
-		name    string
-		dirs    map[string]kafkaclient.LogDir
-		dirsErr error
-		reason  string
-	}{
-		{name: "failed request", dirsErr: errors.New("request failed"), reason: "request failed"},
-		{name: "no log dirs", dirs: map[string]kafkaclient.LogDir{}, reason: "no log dirs"},
-		{name: "one unreadable log dir", reason: "cannot be read", dirs: map[string]kafkaclient.LogDir{
-			"/kafka-logs/kafka": {}, "/kafka-logs2/kafka": {Err: errors.New("offline")},
-		}},
-	}
-	answers := []struct {
-		name      string
-		assigned  int32
-		listErr   error
-		wantState dataState
-	}{
-		{name: "assigned", assigned: 1, wantState: dataPresent},
-		{name: "not assigned", assigned: 0, wantState: dataUnknown},
-		{name: "no topic list", assigned: 1, listErr: errors.New("list failed"), wantState: dataUnknown},
-	}
-
-	for _, problem := range problems {
-		for _, answer := range answers {
-			t.Run(problem.name+", "+answer.name, func(t *testing.T) {
-				kafka := &scriptedKafka{
-					live: []int32{0, 1}, dirs: problem.dirs, dirsErr: problem.dirsErr,
-					topics: map[int32]kafkaclient.ReplicaAssignments{
-						0: {Live: []int32{0, 1}, Assigned: map[int32]bool{answer.assigned: true}},
-					},
-					failing: map[int32]error{0: answer.listErr},
-				}
-				state, reason := New(nil, nil, newRecoveryTestCluster(0), kafka).brokerData("1")
-				require.Equal(t, answer.wantState, state, reason)
-				require.Equal(t, []int32{0}, kafka.asked)
-				if answer.wantState == dataUnknown {
-					require.Contains(t, reason, problem.reason)
-				}
-			})
 		}
-	}
+		setClusterControllerOwnerRef(operation, cluster)
+		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithObjects(operation).Build()
+
+		require.NoError(t, New(c, c, cluster, &dataKafka{}).stopDiskRemoval(ctx, "0", mount, nil))
+		left := &v1alpha1.CruiseControlOperationList{}
+		require.NoError(t, c.List(ctx, left, client.InNamespace(cluster.Namespace)))
+		require.Empty(t, left.Items)
+	})
 }

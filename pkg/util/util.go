@@ -269,6 +269,15 @@ func filterControllerOnlyNodes(brokerIDs []string, spec v1beta1.KafkaClusterSpec
 	return filteredIDs, nil
 }
 
+// SpecBrokerIDs returns the set of the IDs of the brokers, in the form of the status keys and pod labels.
+func SpecBrokerIDs(brokers []v1beta1.Broker) map[string]bool {
+	ids := make(map[string]bool, len(brokers))
+	for _, broker := range brokers {
+		ids[strconv.Itoa(int(broker.Id))] = true
+	}
+	return ids
+}
+
 // IsIngressConfigInUse returns true if the provided ingressConfigName is bound to the given broker
 func IsIngressConfigInUse(iConfigName, defaultConfigName string, cluster *v1beta1.KafkaCluster, log logr.Logger) bool {
 	// Check if the global default is in use

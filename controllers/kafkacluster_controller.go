@@ -512,7 +512,7 @@ func (r *KafkaClusterReconciler) updateAndFetchLatest(ctx context.Context, clust
 }
 
 // SetupKafkaClusterWithManager registers kafka cluster controller to the manager
-func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool, nudge ...<-chan event.GenericEvent) *ctrl.Builder {
+func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool, nudge <-chan event.GenericEvent) *ctrl.Builder {
 	log := mgr.GetLogger()
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&v1beta1.KafkaCluster{}).
@@ -531,8 +531,8 @@ func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool, nudge .
 		contourWatches(builder)
 	}
 	cruiseControlWatches(builder)
-	for _, events := range nudge {
-		builder.WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{}))
+	if nudge != nil {
+		builder.WatchesRawSource(source.Channel(nudge, &handler.EnqueueRequestForObject{}))
 	}
 
 	builder.WithEventFilter(

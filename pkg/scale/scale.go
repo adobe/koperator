@@ -685,19 +685,16 @@ func parseBrokerIDsAndLogDirsToMap(brokerIDsAndLogDirs string) (map[int32][]stri
 		return brokerIDLogDirMap, nil
 	}
 
-	pairs := strings.Split(brokerIDsAndLogDirs, ",")
-	for _, pair := range pairs {
-		components := strings.SplitN(pair, "-", 2)
-		if len(components) != 2 {
+	for _, pair := range SplitTargets(brokerIDsAndLogDirs) {
+		id, logDir, found := CutDiskTarget(pair)
+		if !found {
 			return nil, errors.New("invalid format for brokerIDsAndLogDirs")
 		}
 
-		brokerID, err := strconv.ParseInt(components[0], 10, 32)
+		brokerID, err := strconv.ParseInt(id, 10, 32)
 		if err != nil {
 			return nil, errors.New("invalid broker ID")
 		}
-
-		logDir := components[1]
 
 		// Add logDir to the corresponding brokerID's list
 		brokerIDLogDirMap[int32(brokerID)] = append(brokerIDLogDirMap[int32(brokerID)], logDir)

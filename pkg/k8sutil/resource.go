@@ -196,7 +196,7 @@ func updateBrokerConfigStatus(log logr.Logger, client runtimeClient.Client, curr
 		return errors.WrapWithDetails(err, "could not parse the desired configuration for broker", v1beta1.BrokerIdLabelKey, id)
 	}
 
-	var state any = v1beta1.ConfigOutOfSync
+	state := SetConfigurationState(v1beta1.ConfigOutOfSync)
 	currentConfigs, err := properties.NewFromString(current.Data[kafka.ConfigPropertyName])
 	switch {
 	case err != nil:
@@ -207,7 +207,7 @@ func updateBrokerConfigStatus(log logr.Logger, client runtimeClient.Client, curr
 	case kafka.ShouldRefreshOnlyPerBrokerConfigs(currentConfigs, desiredConfigs, log):
 		// if only per broker configs are changed, do not trigger rolling upgrade by setting ConfigOutOfSync status
 		log.V(1).Info("setting per broker config status to out of sync")
-		state = v1beta1.PerBrokerConfigOutOfSync
+		state = SetPerBrokerConfigurationState(v1beta1.PerBrokerConfigOutOfSync)
 	}
 
 	if err := UpdateBrokerStatus(client, []string{id}, cr, state, log); err != nil {

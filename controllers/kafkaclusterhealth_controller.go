@@ -35,13 +35,12 @@ import (
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/health"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
-	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 )
 
 const (
 	healthCheckInterval = time.Minute
-	// healthMinKafkaInterval limits how often Kafka is asked when operations are updated often.
-	healthMinKafkaInterval = 15 * time.Second
+	// HealthMinKafkaInterval limits how often Kafka is asked when operations are updated often.
+	HealthMinKafkaInterval = 15 * time.Second
 	healthWorkers          = 5
 )
 
@@ -119,10 +118,4 @@ func SetupKafkaClusterHealthWithManager(mgr ctrl.Manager) *ctrl.Builder {
 		For(&v1beta1.KafkaCluster{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}, SkipClusterRegistryOwnedResourcePredicate{})).
 		Watches(&v1alpha1.CruiseControlOperation{}, operationCluster).
 		WithOptions(controller.Options{MaxConcurrentReconciles: healthWorkers})
-}
-
-// NewHealthChecker returns the checker of the health controller.
-func NewHealthChecker(c client.Client, provider kafkaclient.Provider) *health.Checker {
-	return &health.Checker{Client: c, KafkaClientProvider: provider,
-		RecheckDelay: health.DefaultRecheckDelay, MinKafkaInterval: healthMinKafkaInterval}
 }

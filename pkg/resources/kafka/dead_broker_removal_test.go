@@ -133,11 +133,11 @@ func TestBrokerRemovedWhileDead(t *testing.T) {
 			require.Equal(t, tc.wantState, state.GracefulActionState.CruiseControlState)
 			require.Equal(t, !tc.wantDeleted, c.Get(context.Background(), client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{}) == nil)
 			if tc.wantRetained == "" {
-				require.Empty(t, r.retained)
+				require.Empty(t, r.pass.retained)
 				return
 			}
-			require.Len(t, r.retained, 1)
-			require.Contains(t, r.retained[0].reason, tc.wantRetained)
+			require.Len(t, r.pass.retained, 1)
+			require.Contains(t, r.pass.retained[0].Reason, tc.wantRetained)
 		})
 	}
 }

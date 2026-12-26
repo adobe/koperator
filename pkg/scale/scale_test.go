@@ -42,6 +42,11 @@ func TestParseBrokerIDsAndLogDirToMap(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			testName:            "a log dir that contains a dash",
+			brokerIDsAndLogDirs: "1-/kafka-logs-2/kafka",
+			want:                map[int32][]string{1: {"/kafka-logs-2/kafka"}},
+		},
+		{
 			testName:            "empty input",
 			brokerIDsAndLogDirs: "",
 			want:                map[int32][]string{},

@@ -1,0 +1,70 @@
+apiVersion: kafka.banzaicloud.io/v1beta1
+kind: KafkaCluster
+metadata:
+  name: kafka
+  namespace: kafka
+  uid: 00000000-0000-0000-0000-000000000001
+spec:
+  rollingUpgradeConfig:
+    failureThreshold: 1
+    concurrentBrokerRestartCountPerRack: 1
+  zkAddresses: ["zk:2181"]
+  headlessServiceEnabled: false
+  clusterWideConfig: |
+    background.threads=10
+  readOnlyConfig: |
+    auto.create.topics.enable=false
+  cruiseControlConfig:
+    topicConfig:
+      partitions: 3
+      replicationFactor: 3
+    config: |
+      num.metric.fetchers=1
+    clusterConfig: |
+      {"min.insync.replicas": 2}
+  disruptionBudget:
+    create: true
+    budget: "1"
+  listenersConfig:
+    internalListeners:
+      - type: plaintext
+        name: internal
+        containerPort: 29092
+        usedForInnerBrokerCommunication: true
+    externalListeners:
+      - type: plaintext
+        name: external
+        containerPort: 9094
+        externalStartingPort: 32000
+        accessMethod: NodePort
+        hostnameOverride: kafka.example.com
+  brokerConfigGroups:
+    default:
+      storageConfigs:
+        - mountPath: /kafka-logs
+          pvcSpec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 10Gi
+        - mountPath: /kafka-logs2/
+          pvcSpec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 20Gi
+  brokers:
+    - id: 0
+      brokerConfigGroup: default
+    - id: 1
+      brokerConfigGroup: default
+    - id: 2
+      brokerConfigGroup: default
+      readOnlyConfig: |
+        num.io.threads=4
+status:
+  brokersState:
+    "0": {version: "3.9.0", gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded}}
+    "1": {version: "3.9.0", gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded}}
+    "2": {version: "3.9.0", gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded}}
+  cruiseControlTopicStatus: CruiseControlTopicReady

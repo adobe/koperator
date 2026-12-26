@@ -18,7 +18,6 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"emperror.dev/errors"
@@ -79,16 +78,18 @@ func (r *CruiseControlTaskReconciler) forgetRemovedBrokers(ctx context.Context, 
 		client.MatchingLabels(apiutil.LabelsForKafka(kafkaCluster.Name))); err != nil {
 		return true, errors.WrapIf(err, "could not list CruiseControlOperations")
 	}
-	found := len(returned)
+	// Every operation with the labels of the cluster counts, also one of a user: forgetting a removal too late does
+	// no harm.
+	total := len(returned)
 	for i := range operations.Items {
 		operation := &operations.Items[i]
 		if operation.CurrentTaskOperation() != banzaiv1alpha1.OperationRemoveBroker || operation.IsFinished() {
 			continue
 		}
-		targeted := strings.Split(operation.CurrentTaskParameters()[scale.ParamBrokerID], ",")
+		targeted := scale.SplitTargets(operation.CurrentTaskParameters()[scale.ParamBrokerID])
 		returned = slices.DeleteFunc(returned, func(brokerID string) bool { return slices.Contains(targeted, brokerID) })
 	}
-	waiting := downscaling || len(returned) < found
+	waiting := downscaling || len(returned) < total
 	if len(returned) == 0 {
 		return waiting, nil
 	}

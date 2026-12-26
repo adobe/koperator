@@ -264,6 +264,19 @@ func TestDiskOperationsOfRemovedBrokersAreCancelled(t *testing.T) {
 			wantState: v1beta1.GracefulDiskRebalanceSucceeded,
 		},
 		{
+			name: "rebalance with an empty parameter", operation: v1alpha1.OperationRebalance,
+			parameter: scale.ParamDestbrokerIDs, targets: "", state: v1beta1.GracefulDiskRebalanceRunning,
+			spec: []string{"0", "2"}, status: []string{"0", "2"},
+			wantState: v1beta1.GracefulDiskRebalanceRunning,
+		},
+		{
+			name: "disk removal of a removed broker with a dash in the log dir", operation: v1alpha1.OperationRemoveDisks,
+			parameter: scale.ParamBrokerIDAndLogDirs, targets: "1-/kafka-logs-2/kafka,2-/kafka-logs/kafka",
+			state: v1beta1.GracefulDiskRemovalCompletedWithError,
+			spec:  []string{"0", "2"}, status: []string{"0", "2"},
+			wantDeleted: true, wantState: v1beta1.GracefulDiskRemovalRequired,
+		},
+		{
 			name: "disk removal shared with a removed broker", operation: v1alpha1.OperationRemoveDisks,
 			parameter: scale.ParamBrokerIDAndLogDirs, targets: "1-/kafka-logs/kafka,2-/kafka-logs/kafka",
 			state: v1beta1.GracefulDiskRemovalCompletedWithError,

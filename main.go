@@ -216,11 +216,7 @@ func main() {
 		Namespaces:          namespaceList,
 		KafkaClientProvider: kafkaclient.NewDefaultProvider(),
 		Recorder:            eventRecorder(mgr),
-		Health: &health.Checker{
-			Client:              mgr.GetClient(),
-			KafkaClientProvider: kafkaclient.NewDefaultProvider(),
-			RecheckDelay:        health.DefaultRecheckDelay,
-		},
+		Health:              health.NewChecker(mgr.GetClient(), kafkaclient.NewDefaultProvider(), 0),
 	}
 
 	healthNudges := make(chan event.GenericEvent, 100)
@@ -231,7 +227,7 @@ func main() {
 
 	healthReconciler := &controllers.KafkaClusterHealthReconciler{
 		Client:   mgr.GetClient(),
-		Checker:  controllers.NewHealthChecker(mgr.GetClient(), kafkaclient.NewDefaultProvider()),
+		Checker:  health.NewChecker(mgr.GetClient(), kafkaclient.NewDefaultProvider(), controllers.HealthMinKafkaInterval),
 		Nudge:    healthNudges,
 		Recorder: eventRecorder(mgr),
 	}

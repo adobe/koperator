@@ -55,9 +55,9 @@ func TestGenerateBrokerStatePreservesVolumeStatesOnGracefulActionUpdate(t *testi
 		},
 	}
 
-	generateBrokerState([]string{"0"}, cluster, v1beta1.GracefulActionState{
+	generateBrokerState([]string{"0"}, cluster, SetGracefulActionState(v1beta1.GracefulActionState{
 		CruiseControlState: v1beta1.GracefulUpscaleSucceeded,
-	})
+	}))
 
 	state := cluster.Status.BrokersState["0"].GracefulActionState
 	require.Equal(t, v1beta1.GracefulUpscaleSucceeded, state.CruiseControlState)
@@ -66,9 +66,9 @@ func TestGenerateBrokerStatePreservesVolumeStatesOnGracefulActionUpdate(t *testi
 
 	// Entering downscale must keep pending VolumeStates so a leaving broker's draining disk
 	// stays mounted and in log.dirs if its Pod is replaced during downscale.
-	generateBrokerState([]string{"0"}, cluster, v1beta1.GracefulActionState{
+	generateBrokerState([]string{"0"}, cluster, SetGracefulActionState(v1beta1.GracefulActionState{
 		CruiseControlState: v1beta1.GracefulDownscaleRequired,
-	})
+	}))
 	state = cluster.Status.BrokersState["0"].GracefulActionState
 	require.Equal(t, v1beta1.GracefulDownscaleRequired, state.CruiseControlState)
 	require.Contains(t, state.VolumeStates, "/kafka-logs-1")
@@ -128,9 +128,9 @@ func TestUpdateBrokerStatusConflictRetryPreservesNewerVolumeStates(t *testing.T)
 			},
 		}).Build()
 
-	err := UpdateBrokerStatus(c, []string{"0"}, staleCluster, v1beta1.GracefulActionState{
+	err := UpdateBrokerStatus(c, []string{"0"}, staleCluster, SetGracefulActionState(v1beta1.GracefulActionState{
 		CruiseControlState: v1beta1.GracefulUpscaleSucceeded,
-	}, logr.Discard())
+	}), logr.Discard())
 	require.NoError(t, err)
 	require.Equal(t, 2, statusUpdateAttempts)
 

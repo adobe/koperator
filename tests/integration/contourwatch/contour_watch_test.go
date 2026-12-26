@@ -110,7 +110,7 @@ func TestContourDisabledManagerStartsWithoutContourCRD(t *testing.T) {
 	}
 
 	const contourEnabled = false
-	if err := controllers.SetupKafkaClusterWithManager(mgr, contourEnabled).Complete(reconciler); err != nil {
+	if err := controllers.SetupKafkaClusterWithManager(mgr, contourEnabled, nil).Complete(reconciler); err != nil {
 		t.Fatalf("failed to set up KafkaCluster controller: %v", err)
 	}
 

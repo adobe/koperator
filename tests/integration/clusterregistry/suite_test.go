@@ -81,6 +81,9 @@ func TestControllersWithClusterRegistry(t *testing.T) {
 	RunSpecs(t, "Controller Suite with Cluster Registry")
 }
 
+// stopManager stops the manager and waits for it.
+var stopManager func()
+
 var _ = BeforeSuite(func() {
 
 	ctx = context.Background()
@@ -142,7 +145,7 @@ var _ = BeforeSuite(func() {
 	Expect(mgr).ToNot(BeNil())
 
 	kafkaClusterReconciler = NewTestReconciler()
-	err = controllers.SetupKafkaClusterWithManager(mgr, true).Named("KafkaCluster").Complete(kafkaClusterReconciler)
+	err = controllers.SetupKafkaClusterWithManager(mgr, true, nil).Named("KafkaCluster").Complete(kafkaClusterReconciler)
 	Expect(err).NotTo(HaveOccurred())
 
 	kafkaTopicReconciler = NewTestReconciler()
@@ -160,10 +163,17 @@ var _ = BeforeSuite(func() {
 
 	// +kubebuilder:scaffold:builder
 
+	mgrCtx, cancel := context.WithCancel(ctrl.SetupSignalHandler())
+	stopped := make(chan struct{})
+	stopManager = func() {
+		cancel()
+		<-stopped
+	}
 	go func() {
+		defer close(stopped)
 		defer GinkgoRecover()
 		ctrl.Log.Info("starting manager")
-		err = mgr.Start(ctrl.SetupSignalHandler())
+		err = mgr.Start(mgrCtx)
 		Expect(err).ToNot(HaveOccurred())
 	}()
 
@@ -188,6 +198,9 @@ var _ = BeforeSuite(func() {
 
 var _ = AfterSuite(func() {
 	By("tearing down the test environment")
+	if stopManager != nil {
+		stopManager()
+	}
 	err := testEnv.Stop()
 	Expect(err).ToNot(HaveOccurred())
 })

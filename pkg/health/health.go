@@ -120,18 +120,25 @@ type Checker struct {
 	cache map[client.ObjectKey]kafkaAnswer
 }
 
+// NewChecker returns a Checker that uses an answer of Kafka again for minKafkaInterval. Zero asks every time.
+func NewChecker(c client.Client, provider kafkaclient.Provider, minKafkaInterval time.Duration) *Checker {
+	return &Checker{Client: c, KafkaClientProvider: provider,
+		RecheckDelay: DefaultRecheckDelay, MinKafkaInterval: minKafkaInterval}
+}
+
 type kafkaAnswer struct {
 	at         time.Time
 	leaderless int
 	listed     []int32
 	err        error
-	// checked lists the ready brokers that the answer was compared with.
-	checked []int32
+	// known holds the brokers that the answer covers: those that Kafka listed and those that were ready then. The
+	// answer is not used again once another broker is ready, so that this one is not reported as missing.
+	known []int32
 }
 
-// misses reports whether one of the ready brokers is not listed.
-func (a kafkaAnswer) misses(ready []int32) bool {
-	return slices.ContainsFunc(ready, func(id int32) bool { return !slices.Contains(a.listed, id) })
+// anyMissing reports whether one of the ids is not in the list.
+func anyMissing(ids, list []int32) bool {
+	return slices.ContainsFunc(ids, func(id int32) bool { return !slices.Contains(list, id) })
 }
 
 // Evaluate checks the cluster. It changes nothing.
@@ -153,15 +160,6 @@ func (c *Checker) Evaluate(ctx context.Context, cluster *v1beta1.KafkaCluster) (
 	if err != nil {
 		return report, err
 	}
-	// A broker that was down stays down until it has recovered, however new its pod is. A rolling upgrade restarts
-	// healthy brokers, and must not wait for this.
-	if was := cluster.Status.Degraded; was != nil && cluster.Status.State != v1beta1.KafkaClusterRollingUpgrading {
-		for i := range nodes {
-			if slices.Contains(was.BrokersDown, nodes[i].id) {
-				nodes[i].wasDown, nodes[i].starting = true, false
-			}
-		}
-	}
 	var ready []int32
 	for _, node := range nodes {
 		if node.isBroker && node.ready && !node.starting {
@@ -174,27 +172,8 @@ func (c *Checker) Evaluate(ctx context.Context, cluster *v1beta1.KafkaCluster) (
 	}
 
 	degraded := v1beta1.DegradedState{OfflinePartitionCount: answer.leaderless}
-	allNew := true
-	for _, node := range nodes {
-		listed := answer.err != nil || !node.isBroker || slices.Contains(answer.listed, node.id)
-		up := node.ready && listed
-		if up && node.wasDown {
-			// Without an answer of Kafka it is not known that the broker is back.
-			up = answer.err == nil && node.recoversIn <= 0
-			if answer.err == nil {
-				report.RecoversIn = max(report.RecoversIn, node.recoversIn)
-			}
-		}
-		switch {
-		case up:
-		case node.starting:
-			report.Starting = true
-		default:
-			degraded.BrokersDown = append(degraded.BrokersDown, node.id)
-		}
-		allNew = allNew && node.starting
-	}
-	slices.Sort(degraded.BrokersDown)
+	degraded.BrokersDown, report.Starting, report.RecoversIn = judge(nodes, answer)
+	allNew := !slices.ContainsFunc(nodes, func(n node) bool { return !n.starting })
 	switch {
 	case answer.err == nil:
 	case allNew && len(nodes) > 0:
@@ -219,6 +198,31 @@ type node struct {
 	wasDown bool
 	// recoversIn is how much longer a ready pod has to stay ready for the recoveryPeriod.
 	recoversIn time.Duration
+}
+
+// judge returns the nodes that are down, sorted, whether one that is not up is still starting, and how much longer a
+// node that was down has to stay ready until it counts as up.
+func judge(nodes []node, answer kafkaAnswer) (down []int32, starting bool, recoversIn time.Duration) {
+	for _, node := range nodes {
+		listed := answer.err != nil || !node.isBroker || slices.Contains(answer.listed, node.id)
+		up := node.ready && listed
+		if up && node.wasDown {
+			// Without an answer of Kafka it is not known that the broker is back.
+			up = answer.err == nil && node.recoversIn <= 0
+			if answer.err == nil {
+				recoversIn = max(recoversIn, node.recoversIn)
+			}
+		}
+		switch {
+		case up:
+		case node.starting:
+			starting = true
+		default:
+			down = append(down, node.id)
+		}
+	}
+	slices.Sort(down)
+	return down, starting, recoversIn
 }
 
 // nodes returns the nodes that should be running: the ones of the spec, and the ones that left it and still drain.
@@ -278,6 +282,15 @@ func (c *Checker) nodes(ctx context.Context, cluster *v1beta1.KafkaCluster) ([]n
 		}
 		add(int32(id), false)
 	}
+	// A broker that was down stays down until it has recovered, however new its pod is. A rolling upgrade restarts
+	// healthy brokers, and must not wait for this.
+	if was := cluster.Status.Degraded; was != nil && cluster.Status.State != v1beta1.KafkaClusterRollingUpgrading {
+		for i := range nodes {
+			if slices.Contains(was.BrokersDown, nodes[i].id) {
+				nodes[i].wasDown, nodes[i].starting = true, false
+			}
+		}
+	}
 	return nodes, nil
 }
 
@@ -312,15 +325,12 @@ func (c *Checker) askKafka(ctx context.Context, cluster *v1beta1.KafkaCluster, r
 	cached, found := c.cache[key]
 	c.mu.Unlock()
 	// A broker that became ready since the answer gets a new question.
-	unchecked := func(id int32) bool {
-		return !slices.Contains(cached.listed, id) && !slices.Contains(cached.checked, id)
-	}
-	if found && time.Since(cached.at) < c.MinKafkaInterval && (cached.err != nil || !slices.ContainsFunc(ready, unchecked)) {
+	if found && time.Since(cached.at) < c.MinKafkaInterval && (cached.err != nil || !anyMissing(ready, cached.known)) {
 		return cached
 	}
 
 	answer := c.queryKafka(cluster)
-	if answer.err != nil || answer.leaderless > 0 || answer.misses(ready) {
+	if answer.err != nil || answer.leaderless > 0 || anyMissing(ready, answer.listed) {
 		select {
 		case <-ctx.Done():
 			return answer
@@ -345,7 +355,7 @@ func (c *Checker) askKafka(ctx context.Context, cluster *v1beta1.KafkaCluster, r
 		logr.FromContextOrDiscard(ctx).Info("could not read metadata from Kafka", "error", answer.err.Error())
 	}
 
-	answer.at, answer.checked = time.Now(), ready
+	answer.at, answer.known = time.Now(), slices.Concat(answer.listed, ready)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cache == nil {
@@ -368,6 +378,7 @@ func (c *Checker) queryKafka(cluster *v1beta1.KafkaCluster) kafkaAnswer {
 // retryState returns the oldest failed operation of the cluster that is retrying or paused. Operations with the
 // errorPolicy ignore are finished once they fail.
 func (c *Checker) retryState(ctx context.Context, cluster *v1beta1.KafkaCluster) (oldest *v1beta1.CruiseControlRetryState, stuck string, err error) {
+	// Every operation with the label of the cluster counts for its health, whoever created it.
 	var operations v1alpha1.CruiseControlOperationList
 	if err := c.Client.List(ctx, &operations, client.InNamespace(cluster.Namespace),
 		client.MatchingLabels{v1beta1.KafkaCRLabelKey: cluster.Name}); err != nil {

@@ -1,0 +1,67 @@
+apiVersion: kafka.banzaicloud.io/v1beta1
+kind: KafkaCluster
+metadata:
+  name: kafka
+  namespace: kafka
+  uid: 00000000-0000-0000-0000-000000000001
+spec:
+  rollingUpgradeConfig:
+    failureThreshold: 1
+    concurrentBrokerRestartCountPerRack: 1
+  kRaft: true
+  headlessServiceEnabled: true
+  cruiseControlConfig:
+    topicConfig:
+      partitions: 3
+      replicationFactor: 3
+    config: |
+      num.metric.fetchers=1
+    clusterConfig: |
+      {"min.insync.replicas": 2}
+  disruptionBudget:
+    create: true
+    budget: "1"
+  listenersConfig:
+    internalListeners:
+      - type: plaintext
+        name: internal
+        containerPort: 29092
+        usedForInnerBrokerCommunication: true
+      - type: plaintext
+        name: controller
+        containerPort: 29093
+        usedForInnerBrokerCommunication: false
+        usedForControllerCommunication: true
+    externalListeners:
+      - type: plaintext
+        name: external
+        containerPort: 9094
+        externalStartingPort: 32000
+        accessMethod: NodePort
+        hostnameOverride: kafka.example.com
+  brokerConfigGroups:
+    default:
+      storageConfigs:
+        - mountPath: /kafka-logs
+          pvcSpec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 10Gi
+      processRoles: [controller, broker]
+  brokers:
+    - id: 0
+      brokerConfigGroup: default
+    - id: 1
+      brokerConfigGroup: default
+    - id: 2
+      brokerConfigGroup: default
+      readOnlyConfig: |
+        num.io.threads=4
+status:
+  brokersState:
+    "0": {version: "3.9.0", gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded}}
+    "1": {version: "3.9.0", gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded}}
+    "2": {version: "3.9.0", gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded}}
+  cruiseControlTopicStatus: CruiseControlTopicReady
+  clusterID: MkU3OEVBNTcwNTJENDM2Qg

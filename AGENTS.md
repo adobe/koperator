@@ -369,6 +369,7 @@ Expect(client.IgnoreNotFound(err)).NotTo(HaveOccurred())
 
 ### Documentation
 - `docs/operations.md` - Cluster health, rack awareness, removal of brokers and disks
+- `GLOSSARY.md` - The words for broker data and Cruise Control operations
 
 ### Entry Points
 - `main.go` - Operator initialization, registers controllers and webhooks
@@ -517,6 +518,17 @@ explanations go to `docs/`.
 - Leave out tests, CI and refactoring, and fixes of bugs that never were in a release.
 - Do not add a version heading: `scripts/bump-release-version.sh` makes it at release time.
 
+## Generated Objects
+
+A change to a generated pod or broker ConfigMap restarts the brokers at the upgrade. `make compare-generated
+BASE=<commit or tag>` shows how the objects of the working tree differ from those of `BASE`, for the sample clusters in
+`pkg/resources/testdata/sample-clusters`. CI runs it on each pull request and only warns.
+
+- The author of a PR that restarts brokers says so in `CHANGELOG.md`.
+- Run `make compare-generated BASE=<last release>` before you tag a release: the release PR, which has the same
+  comparison, opens only after the release is published.
+- Do not set an image in a sample: a new default image restarts brokers too, and must show up.
+
 ## License Headers
 
 - Brand-new files (no prior Cisco/banzaicloud authorship) get an Adobe-only copyright header:
@@ -551,4 +563,4 @@ explanations go to `docs/`.
 ---
 
 Generated for AI agents working with the Koperator codebase.
-Last updated: 2026-02-03
+Last updated: 2026-12-26
