@@ -43,6 +43,8 @@ In case you want to delete the Koperator from your cluster, note that because of
     kafkacluster.kafka.banzaicloud.io/kafka deleted
     ```
     
+    > Note: Whether the topics in Kafka are deleted too, the order in which the pods stop, and what can be left over depend on the mode of the cluster and the Koperator version. See [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
+
     Wait for the Kafka resources (Pods, PersistentVolumeClaims, Configmaps, etc) to be removed.
 
     ```
@@ -53,7 +55,7 @@ In case you want to delete the Koperator from your cluster, note that because of
 
     ```
     NAME                                       READY   STATUS    RESTARTS   AGE
-    kafka-operator-operator-8458b45587-286f9   2/2     Running   0          62s
+    kafka-operator-operator-8458b45587-286f9   1/1     Running   0          62s
     ```
 
     You would also need to delete other Koperator-managed CRs (if any) following the same fashion

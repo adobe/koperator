@@ -488,10 +488,10 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
 1. Install the CRDs from the same release as the operator. Use server-side apply because the KafkaCluster schema exceeds the size limit for the annotation that client-side apply creates. Installing CRDs separately lets you reinstall the operator without deleting your custom resources.
 
     ```bash
-    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
-    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
-    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
-    kubectl apply --server-side -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+    kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+    kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+    kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+    kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
     ```
 
     Expected output:
@@ -547,6 +547,8 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version {{< param "latest_version" >}} --namespace=kafka --create-namespace --skip-crds
     ```
 
+    > Note: The defaults below apply to chart versions after 0.34.0. The 0.34.0 chart watches the `kafka` and `cert-manager` namespaces, turns on the webhook, `certSigning`, and the metrics auth proxy, and needs a cluster admin.
+
     By default, this install needs no cluster-wide permissions. The chart creates only a `Role` and a `RoleBinding`, and Koperator watches only the release namespace (`kafka` here). Features that need cluster-wide permissions are off by default. Turn them on with these values:
 
     | Value | When to set it |
@@ -558,7 +560,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     | `prometheusMetrics.authProxy.enabled=true` | Metrics served over HTTPS through `kube-rbac-proxy` |
     | `operator.namespaces=""` | Watch all namespaces. To watch specific namespaces instead, set a comma-separated list. |
 
-    A cluster admin must install the chart when you set any of these values, except a list in `operator.namespaces`. A list needs rights only in the listed namespaces, which must exist. An empty value (all namespaces) needs a cluster admin. To install as a namespace admin, or to watch namespaces that you have no rights in, see the [chart README](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/charts/kafka-operator/README.md#permissions).
+    A cluster admin must install the chart when you set any of these values, except a list in `operator.namespaces`. A list needs rights only in the listed namespaces, which must exist. An empty value (all namespaces) needs a cluster admin. To install as a namespace admin, or to watch namespaces that you have no rights in, see the [chart README](https://github.com/adobe/koperator/blob/main/charts/kafka-operator/README.md#permissions).
 
     > Note: Koperator checks its access to each watched namespace only when it starts. It logs and skips a namespace that it cannot use, and it does not start if it can use none. After permissions change, restart it: `kubectl rollout restart deployment --namespace=kafka --selector=app.kubernetes.io/instance=kafka-operator,app.kubernetes.io/component=operator`.
 

@@ -117,6 +117,10 @@ sample contains action alerts, so do not apply it as a notification-only example
 See [Broker autoscaling and alert actions]({{< relref "/docs/autoscale.md" >}})
 for policy limits and receiver configuration.
 
+## Cluster health and events
+
+In releases after 0.34.0, `status.state` of the `KafkaCluster` is `ClusterDegraded` when the cluster is not healthy, and the operator records `Warning` events for problems that need a person. For the conditions, the status fields, and the event reasons, see [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
+
 ## Operator metrics
 
 Koperator {{< param "latest_version" >}} exposes these Kubernetes REST-client
@@ -169,7 +173,10 @@ change to the submitted task or target cluster stops that retry. This behavior
 does not apply to `/state` health probes and does not guarantee exactly-once
 execution. A later reconcile can resubmit work whose result was not recorded.
 
-During deletion, the operator keeps polling the original task ID. A stop
+When you delete an operation while its cluster is live, the operator keeps
+polling the original task ID. In releases after 0.34.0, if the cluster is gone or
+replaced, or is a KRaft-only cluster that is being deleted, the operator removes
+the finalizer of the operation without stopping the task. A stop
 acknowledgement does not establish that the task completed. A rejected stop
 leaves the finalizer in place. If a later poll omits the original task ID,
 deletion can finish without confirmation of the task's outcome.

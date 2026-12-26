@@ -174,6 +174,12 @@ after deletion does not prove that Cruise Control completed the replica drain.
 Before removing brokers or disks, make sure that their replicas moved and the
 original task finished in Cruise Control.
 
+In releases after 0.34.0, a broker or disk removal whose `CruiseControlOperation`
+was deleted does not count as done: Koperator creates a new operation. To stop a
+removal for a while, [pause the operation](#pause-a-task). To cancel it, add the
+broker or disk back to the `KafkaCluster`. See
+[Remove brokers and disks]({{< relref "/docs/operations.md#remove-brokers-and-disks" >}}).
+
 A stop acknowledgement is not task completion, and deletion can finish when
 a later poll omits the original task ID. See the
 [result-persistence guidance]({{< relref "/docs/monitoring/_index.md#cruise-control-result-persistence" >}})
@@ -182,6 +188,10 @@ for operational checks.
 ### Handle failed tasks
 
 `cruiseControlOperation.spec.errorPolicy` defines how the failed Cruise Control task should be handled. When the `errorPolicy` is set to `retry`, Koperator re-executes the failed task every 30 seconds. When it is set to `ignore`, Koperator treats the failed task as completed, thus the `cruiseControlState` or the `cruiseControlVolumeState` transitions to `Graceful*Succeeded`.
+
+{{< warning >}}**Hazard of data loss** In Koperator 0.34.0 and older, setting `errorPolicy: ignore` on a failed broker or disk removal deletes the persistent volume, even if it holds the only copy of a partition. Releases after 0.34.0 keep the data until Kafka confirms that the broker or disk holds no replicas, and list it in `status.retainedData`.{{< /warning >}}
+
+In releases after 0.34.0, a failed operation that is retrying or paused sets the `KafkaCluster` to `ClusterDegraded`. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 
 ### Pause a task
 
@@ -278,7 +288,7 @@ This example shows how to ignore and pause an operation.
 
 1. At this point, you can decide how to handle this problem using one of the three possible options: retry it (which is the default behavior), ignore the error, or use the `pause` label to pause the operation and let Koperator execute the next operation.
 
-    - Ignore use-case: To ignore the error, set the `cruiseControlOperation.spec.errorPolicy` field to `ignore`. The operation will be considered as a successful operation, and the broker pod and the persistent volume will be removed from the Kubernetes cluster and from the `KafkaCluster` status. Koperator will continue to execute the next task: `remove_broker` for  `kafka-removebroker-4plfq`.
+    - Ignore use-case: To ignore the error, set the `cruiseControlOperation.spec.errorPolicy` field to `ignore`. Koperator considers the operation successful and does not retry it. In 0.34.0 and older, it then removes the broker pod and the persistent volume from the Kubernetes cluster and from the `KafkaCluster` status, even if the broker still holds replicas. Later releases remove them only after Kafka confirms that the broker holds no replicas. Koperator will continue to execute the next task: `remove_broker` for  `kafka-removebroker-4plfq`.
 
         ```yaml
         status:
