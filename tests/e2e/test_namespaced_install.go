@@ -141,7 +141,10 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 			gomega.Expect(strings.Fields(restarts)).To(gomega.HaveEach("0"))
 		})
 
-		requireDeleteKafkaCluster(admin, kafkaClusterName)
+		// Deleting a KRaft cluster waits for broker-only Pods to exit before the controllers go
+		// (up to the 120s termination grace period plus the 30s shutdown allowance), and a broker
+		// Pod replaced by testBrokerRecovery seconds earlier can take over a minute to exit.
+		requireDeleteKafkaCluster(admin, kafkaClusterName, splitRoleKRaftClusterDeletionTimeout)
 
 		ginkgo.It("Uninstalling as the namespace admin and removing the cluster admin's objects", func() {
 			gomega.Expect(helm.DeleteContextE(ginkgo.GinkgoT(), context.Background(),
