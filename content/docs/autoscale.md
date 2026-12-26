@@ -156,5 +156,8 @@ Without a `brokerId` label, the receiver selects a desired data broker with the
 fewest reported replicas and excludes controller-only nodes in KRaft mode.
 An explicit `brokerId` selects that broker instead; make sure it is a data
 broker that is safe to remove. Broker actions are skipped while a broker has
-a pending or running Cruise Control task. These checks do not replace the
+a pending or running Cruise Control task. In releases after 0.34.0, `downScale`
+is also skipped while the cluster is
+[`ClusterDegraded`]({{< relref "/docs/operations.md#cluster-health" >}}).
+The other actions still run in that state. These checks do not replace the
 capacity and replication checks in your scaling policy.

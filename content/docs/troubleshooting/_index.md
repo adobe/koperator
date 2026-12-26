@@ -41,6 +41,8 @@ The following tips and commands can help you to troubleshoot your Koperator inst
     kubectl get KafkaCluster kafka -n kafka -o jsonpath="{.status}" |jq
     ```
 
+    In releases after 0.34.0, `state: ClusterDegraded` means that the cluster is not healthy, and other status fields and `Warning` events say why. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
+
 1. Check the status of your cluster coordination system:
 
     **For ZooKeeper-based clusters**: Check the status of your ZooKeeper deployment, and the logs of the zookeeper-operator and zookeeper pods.

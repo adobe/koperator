@@ -289,6 +289,15 @@ Currently, Koperator does not support automatic migration from ZooKeeper to KRaf
 2. **Existing clusters**: Plan for a blue-green deployment strategy
 3. **Data migration**: Use tools like MirrorMaker 2.0 for data migration between clusters
 
+## Delete a KRaft cluster
+
+In releases after 0.34.0, deleting a KRaft cluster without `zkAddresses` works as follows:
+
+- The topics and ACLs in Kafka are not deleted. The `KafkaTopic` and `KafkaUser` resources are.
+- If the cluster has separate broker and controller pods, the operator shuts down the brokers before the controllers.
+
+A cluster with a non-empty `zkAddresses` follows the ZooKeeper rules for the whole deletion, also with `kRaft: true`. Remove `zkAddresses` once a migration is finished. For details, see [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
+
 ## Monitoring KRaft Clusters
 
 KRaft clusters expose additional metrics for monitoring controller health:
