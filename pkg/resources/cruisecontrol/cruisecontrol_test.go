@@ -315,7 +315,7 @@ func TestEnsureMissingResources(t *testing.T) {
 			WithStatusSubresource(cluster).
 			WithObjects(cluster).Build()
 
-		kafkaClient, closeFn, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeFn, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		require.NoError(t, kafkaClient.CreateTopic(&kafkaclient.CreateTopicOptions{
 			Name:              cruiseControlTopicName,
@@ -344,7 +344,7 @@ func TestEnsureMissingResources(t *testing.T) {
 			WithStatusSubresource(cluster).
 			WithObjects(cluster).Build()
 
-		stubClient, closeFn, err := kafkaclient.NewMockFromCluster(c, cluster)
+		stubClient, closeFn, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(stubClient, closeFn, errors.New("brokers unreachable"))
@@ -590,7 +590,7 @@ func TestRemovedBrokerCapacityFromPVCs(t *testing.T) {
 
 	newReconciler := func(t *testing.T, c client.Client, cluster *v1beta1.KafkaCluster) *Reconciler {
 		t.Helper()
-		kafkaClient, closeFn, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeFn, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		require.NoError(t, kafkaClient.CreateTopic(&kafkaclient.CreateTopicOptions{
 			Name:              cruiseControlTopicName,

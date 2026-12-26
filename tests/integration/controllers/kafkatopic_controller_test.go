@@ -116,7 +116,7 @@ var _ = Describe("KafkaTopic", func() {
 			}, 5*time.Second, 100*time.Millisecond).Should(Equal(v1alpha1.TopicStateCreated))
 
 			mockKafkaClient, _ := getMockedKafkaClientForCluster(kafkaCluster)
-			detail, err := mockKafkaClient.GetTopic(topicName)
+			detail, err := mockKafkaClient.GetTopic(ctx, topicName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(detail).To(Equal(&kafkaclient.TopicDetail{
 				NumPartitions:     17,
@@ -194,7 +194,7 @@ var _ = Describe("KafkaTopic", func() {
 			}, 5*time.Second, 100*time.Millisecond).Should(Equal(v1alpha1.TopicStateCreated))
 
 			mockKafkaClient, _ := getMockedKafkaClientForCluster(kafkaCluster)
-			detail, err := mockKafkaClient.GetTopic(topicName)
+			detail, err := mockKafkaClient.GetTopic(ctx, topicName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(detail).To(Equal(&kafkaclient.TopicDetail{
 				NumPartitions:     17,

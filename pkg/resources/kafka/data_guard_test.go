@@ -492,7 +492,7 @@ func TestKeptBrokerDoesNotBlockOtherBrokers(t *testing.T) {
 	).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	mockClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	mockClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	defer closeClient()
 	r := New(c, c, cluster, &dataKafka{KafkaClient: mockClient, assignments: assigned(0)})

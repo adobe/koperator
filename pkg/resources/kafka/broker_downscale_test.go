@@ -207,7 +207,7 @@ func TestFailedPodOfRemovedBrokerRecoveredToContinueDownscale(t *testing.T) {
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -321,7 +321,7 @@ func TestFailedBrokerRemovedFromSpecTransitionsToGracefulDownscaleRequired(t *te
 
 			now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 			backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
-			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 			require.NoError(t, err)
 			provider := &kafkaclient.MockedProvider{}
 			provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1123,7 +1123,7 @@ func TestLeavingBrokerWithDrainingDiskPreservesVolumeAndLogDirsOnRecovery(t *tes
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1231,7 +1231,7 @@ func TestHeadlessRemovedBrokerWithStoppedHelperNotRestored(t *testing.T) {
 		WithObjects(cluster, pvc0, pvc1, healthyPod0, stoppedHelperPod1).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1671,7 +1671,7 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
 		ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1"}, nil).Times(1)
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1865,7 +1865,7 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 		require.NoError(t, c.Delete(ctx, pvc1Terminating))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1948,7 +1948,7 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 			WithObjects(cluster, pvc0, pvc1, failedPod0).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -2021,7 +2021,7 @@ func TestLeavingBrokerWithPVCAndEmptyDirRestoresAndMountsBoth(t *testing.T) {
 		WithObjects(cluster, pvc0, pvc1, cm1, healthyPod0).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -2111,7 +2111,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 			WithObjects(cluster, pvc0, pvc0Unused, pvc1, cm1, healthyPod0).Build()
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -2216,7 +2216,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 				require.NoError(t, c.Delete(ctx, pvc1b))
 			}
 
-			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 			require.NoError(t, err)
 			provider := &kafkaclient.MockedProvider{}
 			provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -2306,7 +2306,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 					}).Build()
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 				require.NoError(t, err)
 				provider := &kafkaclient.MockedProvider{}
 				provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -2373,7 +2373,7 @@ func TestLeavingBrokerWithRemovedConfigGroupDoesNotBlockRecovery(t *testing.T) {
 		WithObjects(cluster, pvc0, pvc1, cm1, failedPod0).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -2584,7 +2584,7 @@ func newLeavingBrokerReconciler(t *testing.T, cluster *v1beta1.KafkaCluster, hea
 	ctrl := gomock.NewController(t)
 	ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
 	ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1"}, nil).AnyTimes()
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -3197,7 +3197,7 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 					}).Build()
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 				require.NoError(t, err)
 				provider := &kafkaclient.MockedProvider{}
 				provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)

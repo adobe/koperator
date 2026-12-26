@@ -493,7 +493,7 @@ func TestReconcileMultiBrokerRecoveryBackoffContinuesAndReturnsShortestRequeue(t
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
 	provider := &kafkaclient.MockedProvider{}
-	baseKafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	baseKafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	recordingClient := &clusterWideConfigRecordingClient{KafkaClient: baseKafkaClient}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(recordingClient, closeClient, nil)

@@ -269,7 +269,7 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 
 	// If topic grants supplied, grab a broker connection and set ACLs
 	if len(instance.Spec.TopicGrants) > 0 {
-		broker, close, err := newKafkaFromCluster(r.Client, cluster)
+		broker, close, err := newKafkaFromCluster(ctx, r.Client, cluster)
 		if err != nil {
 			return checkBrokerConnectionError(reqLogger, err)
 		}
@@ -333,7 +333,7 @@ func (r *KafkaUserReconciler) checkFinalizers(ctx context.Context, cluster *v1be
 	if apiutil.StringSliceContains(instance.GetFinalizers(), userFinalizer) {
 		if len(instance.Spec.TopicGrants) > 0 {
 			for _, topicGrant := range instance.Spec.TopicGrants {
-				if err = r.finalizeKafkaUserACLs(reqLogger, cluster, user, topicGrant.PatternType); err != nil {
+				if err = r.finalizeKafkaUserACLs(ctx, reqLogger, cluster, user, topicGrant.PatternType); err != nil {
 					return requeueWithError(reqLogger, "failed to finalize kafkauser", err)
 				}
 			}
@@ -352,14 +352,14 @@ func (r *KafkaUserReconciler) removeFinalizer(ctx context.Context, user *v1alpha
 	return err
 }
 
-func (r *KafkaUserReconciler) finalizeKafkaUserACLs(reqLogger logr.Logger, cluster *v1beta1.KafkaCluster, user string, patternType v1alpha1.KafkaPatternType) error {
+func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, reqLogger logr.Logger, cluster *v1beta1.KafkaCluster, user string, patternType v1alpha1.KafkaPatternType) error {
 	if k8sutil.IsMarkedForDeletion(cluster.ObjectMeta) {
 		reqLogger.Info("Cluster is being deleted, skipping ACL deletion")
 		return nil
 	}
 	var err error
 	reqLogger.Info("Deleting user ACLs from kafka")
-	broker, close, err := newKafkaFromCluster(r.Client, cluster)
+	broker, close, err := newKafkaFromCluster(ctx, r.Client, cluster)
 	if err != nil {
 		return err
 	}
