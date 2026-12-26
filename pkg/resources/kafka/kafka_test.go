@@ -198,7 +198,7 @@ func TestReconcileClearsKRaftBootstrapStatus(t *testing.T) {
 
 			provider := &kafkaclient.MockedProvider{}
 			if !tt.updateFails && len(cluster.Spec.Brokers) == 0 {
-				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(context.Background(), c, cluster)
 				require.NoError(t, err)
 				provider.On("NewFromCluster", mock.Anything, cluster).Return(kafkaClient, closeClient, stopErr).Once()
 			}
@@ -3053,7 +3053,7 @@ func TestReconcileKRaftBootstrapRequiresOwnedConfiguredController(t *testing.T) 
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
 			provider := &kafkaclient.MockedProvider{}
-			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 			require.NoError(t, err)
 			provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
 
@@ -3628,7 +3628,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
 		provider := &kafkaclient.MockedProvider{}
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
 

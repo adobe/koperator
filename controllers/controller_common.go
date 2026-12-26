@@ -15,6 +15,7 @@
 package controllers
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"slices"
@@ -139,7 +140,7 @@ func applyClusterRefLabel(cluster *v1beta1.KafkaCluster, labels map[string]strin
 	return apiutil.MergeLabels(labels, map[string]string{clusterRefLabel: clusterLabelString(cluster)})
 }
 
-func SetNewKafkaFromCluster(f func(k8sclient client.Client, cluster *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)) {
+func SetNewKafkaFromCluster(f func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error)) {
 	newKafkaFromCluster = f
 }
 

@@ -300,7 +300,7 @@ func checkKafkaClusterStartupRetry(t *testing.T, rejection error) {
 		cluster.Spec.Brokers[i].BrokerConfig = &v1beta1.BrokerConfig{Config: "max.connections=100"}
 	}
 	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).WithStatusSubresource(cluster).Build()
-	kafkaClient, _, err := kafkaclient.NewMockFromCluster(client, cluster)
+	kafkaClient, _, err := kafkaclient.NewMockFromCluster(t.Context(), client, cluster)
 	require.NoError(t, err)
 	startupClient := &brokerStartupClient{KafkaClient: kafkaClient, rejection: rejection}
 	provider := &kafkaclient.MockedProvider{}
@@ -982,7 +982,7 @@ func TestKafkaClusterReconcilePodRecoveryBackoff(t *testing.T) {
 		WithStatusSubresource(cluster).
 		Build()
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1180,7 +1180,7 @@ func TestKafkaClusterReconcilePodRecoveryBackoffContinuesRemainingReconcilers(t 
 			WithInterceptorFuncs(ccInterceptor).
 			Build()
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1400,7 +1400,7 @@ func TestKafkaClusterNodeAccessForbiddenRequeuesBounded(t *testing.T) {
 		WithInterceptorFuncs(forbiddenNodes).
 		Build()
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -1629,7 +1629,7 @@ func setupDiskRemovalClusterForTest(t *testing.T, withExistingCCDep bool) (clien
 		Build()
 
 	provider := &kafkaclient.MockedProvider{}
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
 
@@ -1738,7 +1738,7 @@ func TestKafkaClusterReconcileDiskRemovalCCRecoveryErrors(t *testing.T) {
 		cluster.Status.CruiseControlTopicStatus = v1beta1.CruiseControlTopicNotReady
 		require.NoError(t, c.Status().Update(ctx, cluster))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		require.NoError(t, kafkaClient.CreateTopic(&kafkaclient.CreateTopicOptions{
 			Name:              "__CruiseControlMetrics",
@@ -1781,7 +1781,7 @@ func TestKafkaClusterReconcileDiskRemovalCCRecoveryErrors(t *testing.T) {
 		cluster.Status.CruiseControlTopicStatus = v1beta1.CruiseControlTopicNotReady
 		require.NoError(t, c.Status().Update(ctx, cluster))
 
-		stubClient, closeStub, err := kafkaclient.NewMockFromCluster(c, cluster)
+		stubClient, closeStub, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		failingProvider := &kafkaclient.MockedProvider{}
 		failingProvider.On("NewFromCluster", mock.Anything, mock.Anything).Return(stubClient, closeStub, errors.New("brokers unreachable"))
@@ -2055,7 +2055,7 @@ func TestKafkaClusterReconcileCruiseControlNotReadyRestoresMissingResources(t *t
 			WithInterceptorFuncs(extraInterceptors).
 			Build()
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)

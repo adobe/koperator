@@ -1352,7 +1352,7 @@ func TestReconcileDiskRemovalDoesNotRestartPodThatStartedBetweenReads(t *testing
 		}).Build()
 
 	provider := &kafkaclient.MockedProvider{}
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
 
@@ -1413,7 +1413,7 @@ func TestReconcileUnschedulableConfigOutOfSyncDoesNotBlockFailedOrObsoleteBroker
 		WithObjects(cluster, pendingPod0, failedPod1, obsoletePendingPod2).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	mockedProvider := &kafkaclient.MockedProvider{}
 	mockedProvider.On("NewFromCluster", c, mock.Anything).Return(kafkaClient, closeClient, errors.New("brokers unreachable"))
@@ -1492,7 +1492,7 @@ func TestReconcilePersistsKRaftBootstrapBeforeBrokerBackoff(t *testing.T) {
 	backoff.now = func() time.Time { return now }
 
 	provider := &kafkaclient.MockedProvider{}
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
 
@@ -3519,7 +3519,7 @@ func TestBlockedKRaftControllerDoesNotBlockLaterFailedBrokerRecovery(t *testing.
 		WithObjects(objs...).Build()
 
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(c, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -4205,7 +4205,7 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 			WithObjects(cluster, pvc0, pvc1, pvc2).Build()
 		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(baseClient, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), baseClient, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -4261,7 +4261,7 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 			WithObjects(cluster, pvc0, pvc1, pvc2).Build()
 		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(baseClient, cluster)
+		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), baseClient, cluster)
 		require.NoError(t, err)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
@@ -4500,7 +4500,7 @@ func TestHeadlessKRaftFailedControllerRecoversAheadOfStoppedHelperPeer(t *testin
 		WithObjects(cluster, pvc0, pvc1, pvc2).Build()
 	require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(baseClient, cluster)
+	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), baseClient, cluster)
 	require.NoError(t, err)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)

@@ -114,7 +114,7 @@ func TestKafkaTopicTeardownBrokerAccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			var connected bool
-			SetNewKafkaFromCluster(func(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+			SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 				connected = true
 				if tt.brokerReady {
 					return &teardownKafkaClient{}, func() {}, nil
@@ -242,7 +242,7 @@ func TestKafkaTopicZooKeeperTeardownDeletesTopicThroughKafka(t *testing.T) {
 			}
 			original := newKafkaFromCluster
 			t.Cleanup(func() { SetNewKafkaFromCluster(original) })
-			SetNewKafkaFromCluster(func(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+			SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 				return broker, func() {}, nil
 			})
 
@@ -325,7 +325,7 @@ func TestKafkaTopicMetadataOrderOnCreate(t *testing.T) {
 					return nil
 				},
 			}
-			SetNewKafkaFromCluster(func(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+			SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 				return broker, func() {}, nil
 			})
 
@@ -398,7 +398,7 @@ func TestKafkaTopicFailedSetupLeavesNoFinalizer(t *testing.T) {
 				},
 			}
 			kube := teardownClient(t, cluster, interceptor.Funcs{}, topic)
-			SetNewKafkaFromCluster(func(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+			SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 				return tc.broker, func() {}, nil
 			})
 
@@ -461,7 +461,7 @@ func TestKafkaTopicDeletionRespectsWatchedNamespaces(t *testing.T) {
 	brokerUnavailable := errors.New("broker unavailable")
 	original := newKafkaFromCluster
 	t.Cleanup(func() { SetNewKafkaFromCluster(original) })
-	SetNewKafkaFromCluster(func(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 		return nil, nil, brokerUnavailable
 	})
 
@@ -534,7 +534,7 @@ func TestKafkaTopicRequeuesDuringKRaftTeardownAndCreatesOnReplacement(t *testing
 			return nil
 		},
 	}
-	SetNewKafkaFromCluster(func(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 		connected++
 		return broker, func() {}, nil
 	})

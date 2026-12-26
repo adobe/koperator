@@ -90,7 +90,7 @@ type teardownKafkaClient struct {
 	deleteTopic          func(string, bool) error
 }
 
-func (c *teardownKafkaClient) GetTopic(name string) (*kafkaclient.TopicDetail, error) {
+func (c *teardownKafkaClient) GetTopic(_ context.Context, name string) (*kafkaclient.TopicDetail, error) {
 	return c.getTopic(name)
 }
 

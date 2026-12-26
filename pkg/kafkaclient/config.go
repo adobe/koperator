@@ -16,7 +16,9 @@
 package kafkaclient
 
 import (
+	"context"
 	"crypto/tls"
+	"time"
 
 	"emperror.dev/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -28,7 +30,12 @@ import (
 	clientutil "github.com/banzaicloud/koperator/pkg/util/client"
 )
 
-const kafkaDefaultTimeout = int64(30)
+const (
+	kafkaDefaultTimeout = int64(30)
+	// tlsSecretTimeout limits the read of the TLS Secret. A cached read waits for the cache to sync, which can take
+	// forever if the operator may not list Secrets.
+	tlsSecretTimeout = 10 * time.Second
+)
 
 // KafkaConfig are the options to creating a new ClusterAdmin client
 type KafkaConfig struct {
@@ -46,19 +53,21 @@ type KafkaConfig struct {
 	OperationTimeout int64
 }
 
-// ClusterConfig creates connection options from a KafkaCluster CR
-func ClusterConfig(client client.Client, cluster *v1beta1.KafkaCluster) (*KafkaConfig, error) {
+// ClusterConfig creates connection options. The read of the TLS Secret has its own deadline within ctx.
+func ClusterConfig(ctx context.Context, client client.Client, cluster *v1beta1.KafkaCluster) (*KafkaConfig, error) {
 	conf := &KafkaConfig{}
 	conf.BrokerURI = clientutil.GenerateKafkaAddress(cluster)
 	conf.OperationTimeout = kafkaDefaultTimeout
 	if clientutil.UseSSL(cluster) {
+		ctx, cancel := context.WithTimeout(ctx, tlsSecretTimeout)
+		defer cancel()
 		var tlsConfig *tls.Config
 		var err error
 		switch {
 		case cluster.Spec.GetClientSSLCertSecretName() != "":
-			tlsConfig, err = util.GetClientTLSConfig(client, types.NamespacedName{Name: cluster.Spec.GetClientSSLCertSecretName(), Namespace: cluster.Namespace})
+			tlsConfig, err = util.GetClientTLSConfig(ctx, client, types.NamespacedName{Name: cluster.Spec.GetClientSSLCertSecretName(), Namespace: cluster.Namespace})
 		case cluster.Spec.ListenersConfig.SSLSecrets != nil:
-			tlsConfig, err = pki.GetPKIManager(client, cluster, v1beta1.PKIBackendProvided).GetControllerTLSConfig()
+			tlsConfig, err = pki.GetPKIManager(client, cluster, v1beta1.PKIBackendProvided).GetControllerTLSConfig(ctx)
 		default:
 			err = errors.New("either 'clientSSLCertSecret' or 'sslSecrets' must be specified as internal listener used for inner communication uses SSL")
 		}

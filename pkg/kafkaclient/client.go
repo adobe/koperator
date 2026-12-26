@@ -60,7 +60,7 @@ type KafkaClient interface {
 	EnsurePartitionCount(string, int32) (bool, error)
 	EnsureTopicConfig(string, map[string]*string) error
 	DeleteTopic(string, bool) error
-	GetTopic(string) (*TopicDetail, error)
+	GetTopic(context.Context, string) (*TopicDetail, error)
 	DescribeTopic(string) (*TopicMetadata, error)
 	CreateUserACLs(v1alpha1.KafkaAccessType, v1alpha1.KafkaPatternType, string, string) error
 	ListUserACLs() ([]ACL, error)
@@ -84,7 +84,7 @@ type KafkaClient interface {
 	AlterClusterWideConfig(map[string]*string, bool) error
 	DescribeClusterWideConfig() ([]ConfigEntry, error)
 
-	Open() error
+	Open(context.Context) error
 	Close() error
 }
 
@@ -108,11 +108,11 @@ func New(opts *KafkaConfig) KafkaClient {
 	}
 }
 
-func (k *kafkaClient) Open() error {
-	return k.open()
+func (k *kafkaClient) Open(ctx context.Context) error {
+	return k.open(ctx)
 }
 
-func (k *kafkaClient) open(extraOpts ...kgo.Opt) error {
+func (k *kafkaClient) open(ctx context.Context, extraOpts ...kgo.Opt) error {
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(k.opts.BrokerURI), kgo.ClientID(clientID),
 		kgo.RequestTimeoutOverhead(min(k.timeout, 15*time.Minute)),
@@ -128,7 +128,7 @@ func (k *kafkaClient) open(extraOpts ...kgo.Opt) error {
 		return errorfactory.New(errorfactory.BrokersUnreachable{}, err, fmt.Sprintf("could not connect to kafka brokers: %s", k.opts.BrokerURI))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), min(k.timeout, kafkaStartupTimeout))
+	ctx, cancel := context.WithTimeout(ctx, min(k.timeout, kafkaStartupTimeout))
 	defer cancel()
 	metadata, err := brokerMetadataRequest().RequestWith(ctx, conn)
 	if err != nil {
@@ -164,16 +164,14 @@ func (k *kafkaClient) Close() error {
 	return nil
 }
 
-// NewFromCluster is a convenience wrapper around New() and ClusterConfig()
-func NewFromCluster(k8sclient client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
-	var client KafkaClient
-	var err error
-	opts, err := ClusterConfig(k8sclient, cluster)
+// NewFromCluster includes connection setup in the caller's context.
+func NewFromCluster(ctx context.Context, k8sclient client.Client, cluster *v1beta1.KafkaCluster) (KafkaClient, func(), error) {
+	opts, err := ClusterConfig(ctx, k8sclient, cluster)
 	if err != nil {
 		return nil, nil, err
 	}
-	client = New(opts)
-	err = client.Open()
+	client := New(opts)
+	err = client.Open(ctx)
 	close := func() {
 		if err := client.Close(); err != nil {
 			log.Error(err, "Error closing Kafka client")
