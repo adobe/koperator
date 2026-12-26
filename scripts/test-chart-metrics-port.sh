@@ -49,4 +49,14 @@ for proxy in true false; do
   done
 done
 
-echo "chart metrics port checks passed"
+# Only the Service port of the alert receiver can change: the operator always listens on 9001.
+proxy=false port=9005
+rendered=$(helm template kafka-operator charts/kafka-operator --set alertManager.port="$port" \
+  --set alertManager.permissivePeerAuthentication.create=true --api-versions security.istio.io/v1beta1)
+alerts='select(.kind == "Service" and .metadata.name == "kafka-operator-alertmanager") | .spec.ports[0]'
+expect 9005 "$alerts | .port"
+expect alerts "$alerts | .targetPort"
+expect 9001 "$manager | .ports[] | select(.name == \"alerts\") | .containerPort"
+expect 9001 'select(.kind == "PeerAuthentication") | .spec.portLevelMtls | keys | .[0]'
+
+echo "chart port checks passed"

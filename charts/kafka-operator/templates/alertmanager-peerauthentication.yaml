@@ -19,6 +19,7 @@ spec:
       control-plane: controller-manager
       app.kubernetes.io/component: operator
   portLevelMtls:
-    {{ .Values.alertManager.port | quote }}:
+    # The port of the pod, not of the Service.
+    "9001":
       mode: PERMISSIVE
 {{- end -}}

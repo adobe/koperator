@@ -26,4 +26,5 @@ spec:
   ports:
   - name: http-alerts
     port: {{ .Values.alertManager.port }}
+    targetPort: alerts
 {{- end -}}

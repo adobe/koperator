@@ -161,7 +161,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | affinity | object | `{}` | Operator pod affinity can be set |
 | alertManager.enable | bool | `true` | AlertManager can be enabled |
 | alertManager.permissivePeerAuthentication.create | bool | `false` | Permissive PeerAuthentication (Istio resource) for AlertManager can be created |
-| alertManager.port | int | `9001` | AlertManager port |
+| alertManager.port | int | `9001` | Port of the Service that receives alerts from Alertmanager |
 | certManager.enabled | bool | `false` | Operator will integrate with the cert manager. Required for TLS with the cert-manager PKI backend. Needs cluster-admin to install. |
 | certManager.namespace | string | `"cert-manager"` | Operator will look for the cert manager in this namespace namespace field specifies the Cert-manager's Cluster Resource Namespace. https://cert-manager.io/docs/configuration/ |
 | certSigning.enabled | bool | `false` | Enable native certificate signing integration. Needs cluster-admin to install. |
