@@ -699,6 +699,25 @@ var _ = Describe("KafkaCluster broker pod status-only recovery", func() {
 		kafkaCluster = nil
 	})
 
+	It("reconciles to Running again when a degraded cluster is found healthy", func(ctx SpecContext) {
+		setState := func(state v1beta1.ClusterState) {
+			Eventually(ctx, func() error {
+				current := &v1beta1.KafkaCluster{}
+				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(kafkaCluster), current); err != nil {
+					return err
+				}
+				current.Status.State = state
+				return k8sClient.Status().Update(ctx, current)
+			}, 5*time.Second, 100*time.Millisecond).Should(Succeed())
+		}
+
+		By("writing the states that the health check writes: degraded, then healthy again")
+		setState(v1beta1.KafkaClusterDegraded)
+		setState(v1beta1.KafkaClusterReconciling)
+
+		waitForClusterRunningState(ctx, kafkaCluster, namespace)
+	})
+
 	It("recreates a broker after a status-only container termination", func(ctx SpecContext) {
 		selector := client.MatchingLabels{
 			v1beta1.AppLabelKey:      "kafka",

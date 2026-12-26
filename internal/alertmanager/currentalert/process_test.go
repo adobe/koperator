@@ -946,3 +946,39 @@ func setupEnvironment(t *testing.T, testClient client.Client) {
 		t.Error(err)
 	}
 }
+
+// A degraded cluster gets capacity added, but no broker removed.
+func TestExamineAlertByClusterState(t *testing.T) {
+	for _, tc := range []struct {
+		state   v1beta1.ClusterState
+		command model.LabelValue
+		brokers int
+	}{
+		{v1beta1.KafkaClusterRunning, UpScaleCommand, 3},
+		{v1beta1.KafkaClusterDegraded, UpScaleCommand, 3},
+		{v1beta1.KafkaClusterDegraded, DownScaleCommand, 2},
+		{v1beta1.KafkaClusterReconciling, UpScaleCommand, 2},
+		{v1beta1.KafkaClusterRollingUpgrading, UpScaleCommand, 2},
+	} {
+		t.Run(string(tc.state)+" "+string(tc.command), func(t *testing.T) {
+			cluster := &v1beta1.KafkaCluster{
+				ObjectMeta: v1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+				Spec: v1beta1.KafkaClusterSpec{
+					BrokerConfigGroups: map[string]v1beta1.BrokerConfig{"default": {}},
+					Brokers:            []v1beta1.Broker{{Id: 0, BrokerConfigGroup: "default"}, {Id: 1, BrokerConfigGroup: "default"}},
+				},
+				Status: v1beta1.KafkaClusterStatus{State: tc.state},
+			}
+			kubeClient := newDownScaleTestClient(t, cluster)
+			e := &examiner{Client: kubeClient, Log: logr.Discard(), Alert: &currentAlertStruct{
+				Labels:      model.LabelSet{v1beta1.KafkaCRLabelKey: "kafka", "namespace": "kafka", "brokerId": "1"},
+				Annotations: model.LabelSet{"command": tc.command, "brokerConfigGroup": "default"},
+			}}
+
+			_, err := e.examineAlert(context.Background(), 0)
+			require.NoError(t, err)
+			require.NoError(t, kubeClient.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster))
+			require.Len(t, cluster.Spec.Brokers, tc.brokers)
+		})
+	}
+}

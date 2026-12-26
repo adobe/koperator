@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,13 +30,16 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
 
@@ -44,6 +48,7 @@ import (
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
+	"github.com/banzaicloud/koperator/pkg/health"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/pki"
@@ -92,9 +97,13 @@ func newKafkaClusterRateLimiter() workqueue.TypedRateLimiter[reconcile.Request] 
 // KafkaClusterReconciler reconciles a KafkaCluster object
 type KafkaClusterReconciler struct {
 	client.Client
-	DirectClient            client.Reader
-	Namespaces              []string
-	KafkaClientProvider     kafkaclient.Provider
+	DirectClient        client.Reader
+	Namespaces          []string
+	KafkaClientProvider kafkaclient.Provider
+	// Health decides between ClusterRunning and ClusterDegraded at the end of a reconcile. Nil means healthy.
+	Health                  HealthEvaluator
+	Recorder                record.EventRecorder
+	events                  problemEvents
 	podRecoveryBackoffOnce  sync.Once
 	podRecoveryBackoffState *kafka.PodRecoveryBackoff
 }
@@ -154,10 +163,20 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		return requeueWithError(log, "failed to ensure finalizers on kafkacluster instance", err)
 	}
 
-	if instance.Status.State != v1beta1.KafkaClusterRollingUpgrading {
-		if err := k8sutil.UpdateCRStatus(r.Client, instance, v1beta1.KafkaClusterReconciling, log); err != nil {
-			return requeueWithError(log, err.Error(), err)
+	retained := slices.Clone(instance.Status.RetainedData)
+	defer func() {
+		if keptMoreData(retained, instance.Status.RetainedData) && r.Recorder != nil {
+			r.Recorder.Event(instance, corev1.EventTypeWarning, eventDataRetained, eventDataRetainedMessage)
 		}
+	}()
+
+	if err := k8sutil.UpdateClusterStatus(ctx, r.Client, instance, func(c *v1beta1.KafkaCluster) {
+		// A running rolling upgrade and a degraded cluster keep their state until this reconcile has succeeded.
+		if s := c.Status.State; s != v1beta1.KafkaClusterRollingUpgrading && s != v1beta1.KafkaClusterDegraded {
+			c.Status.State = v1beta1.KafkaClusterReconciling
+		}
+	}); err != nil {
+		return requeueWithError(log, err.Error(), err)
 	}
 
 	ccReconciler := cruisecontrol.New(r.Client, instance, r.KafkaClientProvider)
@@ -240,6 +259,7 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 					RequeueAfter: time.Duration(30) * time.Second,
 				}, nil
 			case errors.As(err, &errorfactory.NodeAccessForbidden{}):
+				r.events.set(r.Recorder, instance, eventNodeAccessForbidden, eventNodeAccessForbiddenMessage, "Nodes")
 				log.Info("operator is not allowed to read Nodes, requeuing until the permission is granted", "error", err.Error())
 				return ctrl.Result{
 					RequeueAfter: nodeAccessForbiddenRequeue,
@@ -263,10 +283,44 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		}
 	}
 
-	if err := k8sutil.UpdateCRStatus(r.Client, instance, v1beta1.KafkaClusterRunning, log); err != nil {
+	r.events.set(r.Recorder, instance, eventNodeAccessForbidden, eventNodeAccessForbiddenMessage, "")
+	return r.concludeReconcile(ctx, instance)
+}
+
+// HealthEvaluator checks the health of a cluster.
+type HealthEvaluator interface {
+	Evaluate(ctx context.Context, cluster *v1beta1.KafkaCluster) (health.Report, error)
+}
+
+// reconcilePendingRequeue is how soon a cluster that is not yet Running or Degraded is reconciled again.
+const reconcilePendingRequeue = 15 * time.Second
+
+// concludeReconcile sets the state after a successful reconcile.
+func (r *KafkaClusterReconciler) concludeReconcile(ctx context.Context, instance *v1beta1.KafkaCluster) (ctrl.Result, error) {
+	log := logr.FromContextOrDiscard(ctx)
+	var report health.Report
+	if r.Health != nil {
+		var err error
+		if report, err = r.Health.Evaluate(ctx, instance); err != nil {
+			return requeueWithError(log, "failed to check the health of the cluster", err)
+		}
+	}
+	if err := k8sutil.UpdateClusterStatus(ctx, r.Client, instance, func(c *v1beta1.KafkaCluster) {
+		c.Status.State = report.StateAfterReconcile(c)
+		// Without a check there is nothing to say about the reasons.
+		if r.Health != nil {
+			report.SetReasons(&c.Status)
+		}
+	}); err != nil {
 		return requeueWithError(log, err.Error(), err)
 	}
-
+	if s := instance.Status.State; s != v1beta1.KafkaClusterRunning && s != v1beta1.KafkaClusterDegraded {
+		return ctrl.Result{RequeueAfter: reconcilePendingRequeue}, nil
+	}
+	// Reconcile again when a broker that was down counts as up, so that the cluster does not stay degraded.
+	if report.RecoversIn > 0 {
+		return ctrl.Result{RequeueAfter: report.RecoversIn}, nil
+	}
 	return reconciled()
 }
 
@@ -449,7 +503,7 @@ func (r *KafkaClusterReconciler) updateAndFetchLatest(ctx context.Context, clust
 }
 
 // SetupKafkaClusterWithManager registers kafka cluster controller to the manager
-func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool) *ctrl.Builder {
+func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool, nudge ...<-chan event.GenericEvent) *ctrl.Builder {
 	log := mgr.GetLogger()
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&v1beta1.KafkaCluster{}).
@@ -468,6 +522,9 @@ func SetupKafkaClusterWithManager(mgr ctrl.Manager, contourEnabled bool) *ctrl.B
 		contourWatches(builder)
 	}
 	cruiseControlWatches(builder)
+	for _, events := range nudge {
+		builder.WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{}))
+	}
 
 	builder.WithEventFilter(
 		predicate.Funcs{
@@ -502,6 +559,8 @@ func kafkaClusterUpdateRelevant(log logr.Logger, e event.UpdateEvent) bool {
 		return !reflect.DeepEqual(oldObj.Spec, newObj.Spec) ||
 			oldObj.GetDeletionTimestamp() != newObj.GetDeletionTimestamp() ||
 			oldObj.GetGeneration() != newObj.GetGeneration() ||
+			// The health check found the cluster healthy again. Only a reconcile can set ClusterRunning.
+			(oldObj.Status.State == v1beta1.KafkaClusterDegraded && newObj.Status.State == v1beta1.KafkaClusterReconciling) ||
 			!reflect.DeepEqual(oldObj.Status.BrokersState, newObj.Status.BrokersState)
 	default:
 		return true

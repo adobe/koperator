@@ -108,7 +108,9 @@ func (e *examiner) examineAlert(ctx context.Context, rollingUpgradeAlertCount in
 		return false, err
 	}
 
-	if cr.Status.State != v1beta1.KafkaClusterRunning {
+	// A degraded cluster needs the alert actions that add capacity, for example when its disks are full.
+	degraded := cr.Status.State == v1beta1.KafkaClusterDegraded
+	if cr.Status.State != v1beta1.KafkaClusterRunning && !degraded {
 		return false, nil
 	}
 
@@ -121,6 +123,9 @@ func (e *examiner) examineAlert(ctx context.Context, rollingUpgradeAlertCount in
 			ds.Up = true
 		}
 	}
+
+	// Removing a broker from a degraded cluster can make it worse.
+	ds.Down = ds.Down || degraded
 
 	return e.processAlert(ctx, ds)
 }

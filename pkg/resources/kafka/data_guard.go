@@ -18,6 +18,7 @@ package kafka
 // disk is only deleted when Kafka confirms that it holds no replicas, or when its data is already gone.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -73,6 +74,32 @@ func (r *Reconciler) retain(log logr.Logger, brokerID, mountPath, reason string)
 	log.Info("keeping data that is not proven to be unused", banzaiv1beta1.BrokerIdLabelKey, brokerID,
 		kafkautils.MountPathAnnotationKey, mountPath, "reason", reason)
 	r.retained = append(r.retained, retainedData{brokerID: brokerID, mountPath: mountPath, reason: reason})
+}
+
+// recordRetainedData writes what was kept into the status. If the checks did not finish, entries of brokers that
+// are still outside the spec stay.
+func (r *Reconciler) recordRetainedData(ctx context.Context, incomplete bool) error {
+	return k8sutil.UpdateClusterStatus(ctx, r.Client, r.KafkaCluster, func(cluster *banzaiv1beta1.KafkaCluster) {
+		kept := slices.Clone(r.retained)
+		if incomplete {
+			for _, old := range cluster.Status.RetainedData {
+				if util.GetBrokerFromKafkaClusterSpec(old.BrokerID, cluster.Spec) == nil {
+					kept = append(kept, retainedData{brokerID: old.BrokerID, mountPath: old.MountPath, reason: old.Reason})
+				}
+			}
+		}
+		slices.SortStableFunc(kept, func(a, b retainedData) int {
+			return cmp.Or(cmp.Compare(a.brokerID, b.brokerID), cmp.Compare(a.mountPath, b.mountPath))
+		})
+		kept = slices.CompactFunc(kept, func(a, b retainedData) bool {
+			return a.brokerID == b.brokerID && a.mountPath == b.mountPath
+		})
+		cluster.Status.RetainedData = nil
+		for _, data := range kept {
+			cluster.Status.RetainedData = append(cluster.Status.RetainedData,
+				banzaiv1beta1.RetainedData{BrokerID: data.brokerID, MountPath: data.mountPath, Reason: data.reason})
+		}
+	})
 }
 
 func (r *Reconciler) withKafkaClient(f func(kafkaclient.KafkaClient) error) error {

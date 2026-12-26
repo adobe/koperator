@@ -71,6 +71,8 @@ type KafkaClient interface {
 
 	// ReplicaHealth returns both sets of broker IDs from the same validated metadata snapshot.
 	ReplicaHealth() (offline, outOfSync []int32, err error)
+	// PartitionHealth counts the partitions without a leader and lists the brokers.
+	PartitionHealth() (leaderless int, brokers []int32, err error)
 	// LiveBrokers, ReplicaAssignments and LogDirs tell whether brokers and disks still hold data.
 	LiveBrokers(ctx context.Context) ([]int32, error)
 	ReplicaAssignments(ctx context.Context, from int32) (ReplicaAssignments, error)
