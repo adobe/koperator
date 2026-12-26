@@ -78,6 +78,7 @@ Koperator must run in a regular user namespace, without cluster-admin and withou
 │   ├── scale/                    # Scaling logic
 │   ├── webhooks/                 # Admission webhooks
 │   ├── k8sutil/                  # Kubernetes utilities
+│   ├── health/                   # Cluster health check
 │   ├── pki/                      # Certificate management
 │   └── util/                     # General utilities
 ├── config/                       # Kubernetes manifests

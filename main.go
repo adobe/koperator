@@ -40,6 +40,10 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/client-go/tools/record"
+
+	"sigs.k8s.io/controller-runtime/pkg/event"
+
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -61,6 +65,7 @@ import (
 	banzaicloudv1alpha1 "github.com/banzaicloud/koperator/api/v1alpha1"
 	banzaicloudv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/controllers"
+	"github.com/banzaicloud/koperator/pkg/health"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/rbac/access"
@@ -210,10 +215,28 @@ func main() {
 		DirectClient:        mgr.GetAPIReader(),
 		Namespaces:          namespaceList,
 		KafkaClientProvider: kafkaclient.NewDefaultProvider(),
+		Recorder:            eventRecorder(mgr),
+		Health: &health.Checker{
+			Client:              mgr.GetClient(),
+			KafkaClientProvider: kafkaclient.NewDefaultProvider(),
+			RecheckDelay:        health.DefaultRecheckDelay,
+		},
 	}
 
-	if err = controllers.SetupKafkaClusterWithManager(mgr, contourEnabled).Complete(kafkaClusterReconciler); err != nil {
+	healthNudges := make(chan event.GenericEvent, 100)
+	if err = controllers.SetupKafkaClusterWithManager(mgr, contourEnabled, healthNudges).Complete(kafkaClusterReconciler); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "KafkaCluster")
+		os.Exit(1)
+	}
+
+	healthReconciler := &controllers.KafkaClusterHealthReconciler{
+		Client:   mgr.GetClient(),
+		Checker:  controllers.NewHealthChecker(mgr.GetClient(), kafkaclient.NewDefaultProvider()),
+		Nudge:    healthNudges,
+		Recorder: eventRecorder(mgr),
+	}
+	if err = controllers.SetupKafkaClusterHealthWithManager(mgr).Complete(healthReconciler); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "KafkaClusterHealth")
 		os.Exit(1)
 	}
 
@@ -360,4 +383,10 @@ func webhookReadiness(check healthz.Checker) healthz.Checker {
 			return fmt.Errorf("wait for webhook readiness: %w", ctx.Err())
 		}
 	}
+}
+
+// eventRecorder records core/v1 events, which the chart grants. The newer recorder of controller-runtime writes
+// events.k8s.io, which existing Roles do not allow.
+func eventRecorder(mgr ctrl.Manager) record.EventRecorder {
+	return mgr.GetEventRecorderFor("kafka-operator") //nolint:staticcheck
 }

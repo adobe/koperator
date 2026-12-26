@@ -236,6 +236,41 @@ type KafkaClusterStatus struct {
 	// lowest-ID controller with --standalone, so a controller that later loses its disk rejoins the
 	// existing quorum as an observer instead of bootstrapping a divergent single-voter quorum.
 	KRaftDynamicQuorumBootstrapped bool `json:"kRaftDynamicQuorumBootstrapped,omitempty"`
+	// Degraded tells what is wrong with brokers and partitions. It is absent when there is nothing to report.
+	Degraded *DegradedState `json:"degraded,omitempty"`
+	// CruiseControlRetryState is the oldest Cruise Control operation that has failed and is retrying or paused.
+	CruiseControlRetryState *CruiseControlRetryState `json:"cruiseControlRetryState,omitempty"`
+	// RetainedData lists the brokers and disks that were not deleted because they could not be proven empty.
+	// +listType=atomic
+	RetainedData []RetainedData `json:"retainedData,omitempty"`
+}
+
+// DegradedState tells what is wrong with brokers and partitions.
+type DegradedState struct {
+	// OfflinePartitionCount is the number of partitions without a leader.
+	OfflinePartitionCount int `json:"offlinePartitionCount,omitempty"`
+	// BrokersDown lists the nodes that have no ready pod, or that Kafka does not list as brokers.
+	// +listType=atomic
+	BrokersDown []int32 `json:"brokersDown,omitempty"`
+	// KafkaError is set when Kafka cannot be asked.
+	KafkaError string `json:"kafkaError,omitempty"`
+}
+
+// CruiseControlRetryState describes a failed Cruise Control operation.
+type CruiseControlRetryState struct {
+	Operation     string                      `json:"operation"`
+	OperationRef  corev1.LocalObjectReference `json:"operationRef"`
+	RetryCount    int                         `json:"retryCount"`
+	FirstFailedAt *metav1.Time                `json:"firstFailedAt,omitempty"`
+	LastError     string                      `json:"lastError,omitempty"`
+}
+
+// RetainedData is a broker or disk that was not deleted.
+type RetainedData struct {
+	BrokerID string `json:"brokerID"`
+	// MountPath of the disk. Empty means the whole broker.
+	MountPath string `json:"mountPath,omitempty"`
+	Reason    string `json:"reason"`
 }
 
 // RollingUpgradeStatus defines status of rolling upgrade

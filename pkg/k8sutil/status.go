@@ -21,6 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/client-go/util/retry"
+
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
 
@@ -323,6 +326,30 @@ func UpdateCRStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, s
 	cluster.TypeMeta = typeMeta
 	logger.Info("CR status updated", "status", state)
 	return nil
+}
+
+// UpdateClusterStatus applies mutate to the status and writes it, if that changes anything. After a conflict it reads
+// the cluster again and applies mutate to what it finds, so that mutate decides on the latest state.
+func UpdateClusterStatus(ctx context.Context, c client.Client, cluster *banzaicloudv1beta1.KafkaCluster,
+	mutate func(*banzaicloudv1beta1.KafkaCluster)) error {
+	typeMeta := cluster.TypeMeta
+	first := true
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if !first {
+			if err := c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+				return err
+			}
+		}
+		first = false
+		before := cluster.Status.DeepCopy()
+		mutate(cluster)
+		if equality.Semantic.DeepEqual(before, &cluster.Status) {
+			return nil
+		}
+		return c.Status().Update(ctx, cluster)
+	})
+	cluster.TypeMeta = typeMeta
+	return errors.WrapIf(err, "could not update CR state")
 }
 
 // UpdateRollingUpgradeState updates the state of the cluster with rolling upgrade info

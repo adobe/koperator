@@ -406,6 +406,9 @@ const (
 	// All brokers are operational, configurations are in sync, and the cluster is ready to
 	// handle producer and consumer traffic without ongoing maintenance operations.
 	KafkaClusterRunning ClusterState = "ClusterRunning"
+	// KafkaClusterDegraded indicates that something is wrong: a partition has no leader, Kafka cannot be reached, a
+	// broker is down, a Cruise Control operation keeps failing, or data was kept. See KafkaClusterStatus.
+	KafkaClusterDegraded ClusterState = "ClusterDegraded"
 
 	// ConfigInSync indicates that the generated broker configuration matches the actual configuration
 	// running on the broker. No configuration changes are pending and the broker is operating with

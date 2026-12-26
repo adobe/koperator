@@ -713,6 +713,33 @@ func TestReturnedBrokerAndDiskStopEveryRemovalThatCanRun(t *testing.T) {
 	require.ElementsMatch(t, []string{"other-broker", "other-disk", "finished"}, left)
 }
 
+// Kept data is recorded in the status, and leaves it when the broker is back in the spec.
+func TestRecordRetainedData(t *testing.T) {
+	ctx := context.Background()
+	cluster := &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "ns"},
+		Spec:       v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0}}},
+	}
+	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).Build()
+	r := &Reconciler{}
+	r.Client, r.KafkaCluster = c, cluster
+	record := func(incomplete bool, kept ...retainedData) []v1beta1.RetainedData {
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		r.retained = kept
+		require.NoError(t, r.recordRetainedData(ctx, incomplete))
+		latest := &v1beta1.KafkaCluster{}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
+		return latest.Status.RetainedData
+	}
+	disk := retainedData{brokerID: "0", mountPath: "/data", reason: "has replicas"}
+	broker := retainedData{brokerID: "1", reason: "has replicas"}
+	want := []v1beta1.RetainedData{{BrokerID: "0", MountPath: "/data", Reason: "has replicas"}, {BrokerID: "1", Reason: "has replicas"}}
+
+	require.Equal(t, want, record(false, broker, disk, disk))
+	require.Equal(t, want[1:], record(true), "unfinished checks keep the entries of brokers outside the spec")
+	require.Empty(t, record(false))
+}
+
 // scriptedKafka answers each broker with its own topic list and counts the requests.
 type scriptedKafka struct {
 	kafkaclient.KafkaClient

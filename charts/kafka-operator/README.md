@@ -124,6 +124,22 @@ helm upgrade kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --version <version> --namespace=kafka
 ```
 
+### Behavior change: the `ClusterDegraded` state
+
+`status.state: ClusterRunning` now means healthy. A `KafkaCluster` is `ClusterDegraded` when a partition has no leader,
+Kafka cannot be reached, a broker is down, a Cruise Control operation has failed and is retrying or paused, or data was
+kept. `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData` say which. Under-replicated
+partitions alone do not count. A new broker pod has five minutes to become ready before it counts as down.
+
+- Automation that waits for `ClusterRunning` now waits for health.
+- The operator records a `Warning` event on the `KafkaCluster` when data is kept, an operation is paused or keeps
+  failing, or Node access is forbidden.
+- In `ClusterDegraded`, alert actions still add and resize volumes and add brokers, but remove no broker.
+- Helm does not upgrade CRDs. Apply the new `KafkaCluster` CRD, or the fields that say why are dropped. The state
+  works without it, except for kept data: `retainedData` is dropped, so kept data alone does not show as degraded.
+- An operation with `errorPolicy: ignore` does not count once it has failed. That ends when its TTL deletes it and the
+  task is created again.
+
 ### Behavior change: rack awareness
 
 With `rackAwareness` set, the operator no longer writes `broker.rack` into `spec.brokers[].readOnlyConfig`. It keeps

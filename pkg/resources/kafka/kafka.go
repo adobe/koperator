@@ -427,6 +427,11 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 		}
 	}
 
+	// Every check that can keep data has run by now.
+	if err := r.recordRetainedData(ctx, deferredDeleteErr != nil); err != nil {
+		return err
+	}
+
 	var pvcList corev1.PersistentVolumeClaimList
 	err = r.List(ctx, &pvcList, client.ListOption(client.InNamespace(r.KafkaCluster.Namespace)), client.ListOption(matchingLabels))
 	if err != nil {

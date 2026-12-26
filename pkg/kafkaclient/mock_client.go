@@ -163,6 +163,8 @@ func (m *mockKafkaClient) DeleteUserACLs(_ string, _ v1alpha1.KafkaPatternType) 
 
 func (m *mockKafkaClient) ReplicaHealth() ([]int32, []int32, error) { return nil, nil, nil }
 
+func (m *mockKafkaClient) PartitionHealth() (int, []int32, error) { return 0, nil, nil }
+
 // LiveBrokers, ReplicaAssignments and LogDirs of the mock report that no broker holds data. The only live broker
 // has an ID that no test uses.
 func (m *mockKafkaClient) LiveBrokers(context.Context) ([]int32, error) {
