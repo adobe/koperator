@@ -118,10 +118,10 @@ You can deploy Koperator using a Helm chart from GitHub Container Registry (OCI)
 1. Install the Koperator `CustomResourceDefinition` resources (adjust the version number to the Koperator release you want to install). This is performed in a separate step to allow you to uninstall and reinstall Koperator without deleting your already installed custom resources.
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
 ```
 
 2. Install Koperator into the `kafka` namespace using the OCI Helm chart from GitHub Container Registry. Use `--skip-crds` since the CRDs were already installed in the previous step - without it, Helm's own CRD install can conflict with the `kubectl apply` above ([#265](https://github.com/adobe/koperator/issues/265)):
@@ -137,7 +137,7 @@ helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --ver
 With default values, the chart needs only namespaced permissions, and the operator watches the release namespace.
 TLS with cert-manager, rack awareness, the validating webhook and watching all namespaces need extra settings.
 See [Permissions](charts/kafka-operator/README.md#permissions). If you upgrade an existing install, read the
-[upgrade notes](charts/kafka-operator/README.md#upgrading-the-chart) first.
+[changelog](CHANGELOG.md) and [Upgrading the chart](charts/kafka-operator/README.md#upgrading-the-chart) first.
 
 #### Pull and inspect the chart before installation
 
@@ -212,6 +212,9 @@ kubectl -n kafka run kafka-consumer -it --image=adobe/kafka:2.13-3.9.1 --rm=true
 ## Documentation
 
 For detailed documentation on the Koperator project, see the [Koperator documentation website](https://opensource.adobe.com/koperator/).
+
+For cluster health, rack awareness and the removal of brokers and disks, see
+[Operating a Kafka cluster](docs/operations.md).
 
 ## Issues and contributions
 

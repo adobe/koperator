@@ -364,6 +364,12 @@ Expect(client.IgnoreNotFound(err)).NotTo(HaveOccurred())
 
 ## Important Files
 
+### Release Notes
+- `CHANGELOG.md` - What users notice in each release, see [Changelog](#changelog)
+
+### Documentation
+- `docs/operations.md` - Cluster health, rack awareness, removal of brokers and disks
+
 ### Entry Points
 - `main.go` - Operator initialization, registers controllers and webhooks
 
@@ -499,6 +505,18 @@ kubectl get crd kafkaclusters.kafka.banzaicloud.io
 7. **Run `make check` before committing**
 8. **Keep commit messages descriptive and reference issues**
 
+## Changelog
+
+`CHANGELOG.md` follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Every change that a user notices
+adds an entry under `[Unreleased]` in the same PR. Release and upgrade notes go there, not into a README. Lasting
+explanations go to `docs/`.
+
+- Use only the groups Added, Changed, Deprecated, Removed, Fixed and Security, in this order, and only where needed.
+- Breaking entries come first in their group and start with `**Breaking:**`.
+- Write for a person who upgrades: what changed, and what they must do. One to three lines, with PR or issue numbers.
+- Leave out tests, CI and refactoring, and fixes of bugs that never were in a release.
+- Do not add a version heading: `scripts/bump-release-version.sh` makes it at release time.
+
 ## License Headers
 
 - Brand-new files (no prior Cisco/banzaicloud authorship) get an Adobe-only copyright header:
@@ -518,8 +536,9 @@ kubectl get crd kafkaclusters.kafka.banzaicloud.io
 2. Make changes
 3. Run `make check` to validate
 4. Write/update tests
-5. Commit with descriptive message
-6. Push and create PR
+5. Add an entry to `CHANGELOG.md` if a user notices the change
+6. Commit with descriptive message
+7. Push and create PR
 
 ## Resources
 

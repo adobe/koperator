@@ -15,10 +15,10 @@ Before installing the chart, you must first install the Koperator CustomResource
 This is performed in a separate step to allow you to easily uninstall and reinstall Koperator without deleting your installed custom resources.
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
 ```
 
 To install the chart from the OCI registry. Use `--skip-crds` since the CRDs were already installed in the
@@ -117,110 +117,29 @@ helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
 
 ## Upgrading the chart
 
-`--version` is required, same as for install.
+Read the [changelog](https://github.com/adobe/koperator/blob/main/CHANGELOG.md) first. Its **Breaking:** entries say
+what to set or change before the upgrade.
+
+Helm does not upgrade CRDs. Apply them before you upgrade:
+
+```bash
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+```
+
+Then upgrade the release. `--version` is required, same as for install.
 
 ```bash
 helm upgrade kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --version <version> --namespace=kafka
 ```
 
-### Behavior change: empty broker list
+## Operating a cluster
 
-The new CRD rejects an empty `spec.brokers`. With the old CRD, the operator does not reconcile such a cluster: it
-records an `EmptyBrokerList` event and changes nothing. Add the brokers back, or delete the `KafkaCluster` to remove it.
-
-### Behavior change: the `ClusterDegraded` state
-
-`status.state: ClusterRunning` now means healthy. A `KafkaCluster` is `ClusterDegraded` when a partition has no leader,
-Kafka cannot be reached, a broker is down, a Cruise Control operation has failed and is retrying or paused, or data was
-kept. `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData` say which. Under-replicated
-partitions alone do not count. A new broker pod has five minutes to become ready before it counts as down.
-
-- Automation that waits for `ClusterRunning` now waits for health.
-- The operator records a `Warning` event on the `KafkaCluster` when data is kept, an operation is paused or keeps
-  failing, or Node access is forbidden.
-- In `ClusterDegraded`, alert actions still add and resize volumes and add brokers, but remove no broker.
-- Helm does not upgrade CRDs. Apply the new `KafkaCluster` CRD, or the fields that say why are dropped. The state
-  works without it, except for kept data: `retainedData` is dropped, so kept data alone does not show as degraded.
-- An operation with `errorPolicy: ignore` does not count once it has failed. That ends when its TTL deletes it and the
-  task is created again.
-
-### Behavior change: rack awareness
-
-With `rackAwareness` set, the operator no longer writes `broker.rack` into `spec.brokers[].readOnlyConfig`. It keeps
-the rack in `status.brokersState[].rackAwarenessState`, so applying your manifest again changes nothing. Lines that
-an earlier release wrote into the spec keep working.
-
-- The rack of a broker is the `broker.rack` of its own `readOnlyConfig`, else the recorded one, else the cluster-wide
-  `readOnlyConfig`.
-- The first recorded rack is kept, also when the broker moves to a node in another zone.
-- A broker without a known rack, because its node has none of the `rackAwareness` labels, starts with an empty one. It
-  restarts once when the labels appear. This can also happen after the upgrade, for a broker with an empty recorded
-  rack whose node has the labels now. Check that the names in `rackAwareness.labels` exist on your nodes.
-
-### Behavior change: removing brokers and disks
-
-The operator now deletes the data of a removed broker or disk only after Kafka confirms that it holds no replicas.
-If Kafka cannot be asked, or does not give a complete answer, the data is kept and checked again.
-
-- The operator needs `Describe` permission on all topics. Without it, Kafka does not list those topics, and the
-  operator cannot see their replicas on a broker that is down.
-- To give up the data of a broker or disk that cannot come back, delete its `PersistentVolumeClaim`. The operator then
-  finishes the removal.
-- A removal whose `CruiseControlOperation` was deleted no longer counts as done: the operator creates a new one. To
-  stop a removal for a while, pause the operation.
-- Adding a broker or disk back while it is being removed cancels the removal and its `CruiseControlOperation`. The
-  broker or disk can hold fewer replicas than before, so run a rebalance. The operator also makes Cruise Control
-  forget that it removed the broker, so that it can move replicas to it again.
-- Removing a broker while it is being added cancels the add and drains the broker. Brokers that are added by the same
-  operation get a new one.
-- The operator does the same after you drain a broker that stays in the spec with your own `remove_broker`
-  `CruiseControlOperation`: Cruise Control can then move replicas back to it.
-- `errorPolicy: ignore` on a `CruiseControlOperation` still stops the retries, but no longer leads to the deletion of
-  data that Kafka still needs. This ends when the finished operation is removed after its time to live: the operator
-  then starts a new drain.
-
-### Breaking change: namespaced permissions by default
-
-This release changes chart defaults. An upgrade with default values:
-
-- removes the operator `ClusterRole`, so the operator can no longer read `Nodes`
-- watches only the release namespace, unless you set `operator.namespaces`. An empty value still means all
-  namespaces.
-- removes the validating webhook, so invalid `KafkaCluster` and `KafkaTopic` changes are not rejected
-- stops support for `KafkaUser` with the `k8s-csr` backend
-- serves metrics over HTTP, without the auth proxy
-
-To keep the previous behavior, set these values. Keep only the lines that you need.
-
-```yaml
-operator:
-  namespaces: "kafka,cert-manager" # your previous list, or "" if it was empty
-certManager:
-  enabled: true                    # TLS with the cert-manager PKI
-webhook:
-  enabled: true
-certSigning:
-  enabled: true
-prometheusMetrics:
-  authProxy:
-    enabled: true
-rbac:
-  nodeAccess:
-    enabled: true                  # rackAwareness or nodePortNodeAddressType
-```
-
-**Without the webhook, a `KafkaTopic` can take over an existing topic.** If its `spec.name` is a topic that
-already exists in Kafka, the operator overwrites that topic's config, and deleting the `KafkaTopic` deletes the
-topic and its data. Set `webhook.enabled=true` if the people who create `KafkaTopic` resources must not be able
-to do this by mistake.
-
-The leader election `Lease` is now named `<fullname>-leader-election`, and no longer depends on the watched
-namespaces. To change its name safely, the chart stops the old operator pod before it starts the new one, so you
-do not need to scale it down first. An operator image from an earlier release does not know this option and does
-not start, so do not set `operator.image.tag` to an older version.
-The operator is not available for a short time during each upgrade. With `webhook.enabled=true`, changes to
-`KafkaCluster` and `KafkaTopic` resources can be rejected during that time.
+For cluster health, rack awareness and the removal of brokers and disks, see
+[Operating a Kafka cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md).
 
 ## Uninstalling the Chart
 

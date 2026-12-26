@@ -15,10 +15,10 @@ Before installing the chart, you must first install the Koperator CustomResource
 This is performed in a separate step to allow you to easily uninstall and reinstall Koperator without deleting your installed custom resources.
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
-kubectl apply -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
 ```
 
 To install the chart from the OCI registry. Use `--skip-crds` since the CRDs were already installed in the
@@ -117,54 +117,29 @@ helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
 
 ## Upgrading the chart
 
-`--version` is required, same as for install.
+Read the [changelog](https://github.com/adobe/koperator/blob/main/CHANGELOG.md) first. Its **Breaking:** entries say
+what to set or change before the upgrade.
+
+Helm does not upgrade CRDs. Apply them before you upgrade:
+
+```bash
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_cruisecontroloperations.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkaclusters.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkatopics.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/adobe/koperator/refs/heads/main/config/base/crds/kafka.banzaicloud.io_kafkausers.yaml
+```
+
+Then upgrade the release. `--version` is required, same as for install.
 
 ```bash
 helm upgrade kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
   --version <version> --namespace=kafka
 ```
 
-### Breaking change: namespaced permissions by default
+## Operating a cluster
 
-This release changes chart defaults. An upgrade with default values:
-
-- removes the operator `ClusterRole`, so the operator can no longer read `Nodes`
-- watches only the release namespace, unless you set `operator.namespaces`. An empty value still means all
-  namespaces.
-- removes the validating webhook, so invalid `KafkaCluster` and `KafkaTopic` changes are not rejected
-- stops support for `KafkaUser` with the `k8s-csr` backend
-- serves metrics over HTTP, without the auth proxy
-
-To keep the previous behavior, set these values. Keep only the lines that you need.
-
-```yaml
-operator:
-  namespaces: "kafka,cert-manager" # your previous list, or "" if it was empty
-certManager:
-  enabled: true                    # TLS with the cert-manager PKI
-webhook:
-  enabled: true
-certSigning:
-  enabled: true
-prometheusMetrics:
-  authProxy:
-    enabled: true
-rbac:
-  nodeAccess:
-    enabled: true                  # rackAwareness or nodePortNodeAddressType
-```
-
-**Without the webhook, a `KafkaTopic` can take over an existing topic.** If its `spec.name` is a topic that
-already exists in Kafka, the operator overwrites that topic's config, and deleting the `KafkaTopic` deletes the
-topic and its data. Set `webhook.enabled=true` if the people who create `KafkaTopic` resources must not be able
-to do this by mistake.
-
-The leader election `Lease` is now named `<fullname>-leader-election`, and no longer depends on the watched
-namespaces. To change its name safely, the chart stops the old operator pod before it starts the new one, so you
-do not need to scale it down first. An operator image from an earlier release does not know this option and does
-not start, so do not set `operator.image.tag` to an older version.
-The operator is not available for a short time during each upgrade. With `webhook.enabled=true`, changes to
-`KafkaCluster` and `KafkaTopic` resources can be rejected during that time.
+For cluster health, rack awareness and the removal of brokers and disks, see
+[Operating a Kafka cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md).
 
 ## Uninstalling the Chart
 
