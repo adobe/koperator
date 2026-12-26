@@ -1,4 +1,4 @@
-FROM maven:3.10-eclipse-temurin-25-alpine@sha256:1b03126974480152e8143be00fa25178d90d3fcfb30f1b8c2893f05c2ad95cf6 as build
+FROM maven:3.10-eclipse-temurin-25-alpine@sha256:2269dc30d42b130864c97d03a09db6afb2126440eda1338b51b064cf2a717909 as build
 
 # Set working directory
 WORKDIR /usr/src/myapp

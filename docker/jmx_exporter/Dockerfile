@@ -1,7 +1,7 @@
 ARG JMX_EXPORTER_VERSION=1.7.0 # renovate: datasource=github-releases depName=prometheus/jmx_exporter
 ARG BUILDPLATFORM
 # The Java agent JAR is architecture-independent; compile and test without QEMU.
-FROM --platform=$BUILDPLATFORM maven:3-amazoncorretto-25@sha256:268b61031df9f2df64eca05a16bba56daae015ee976f3c5baa469db7d682536c AS build
+FROM --platform=$BUILDPLATFORM maven:3-amazoncorretto-25@sha256:e2d94dc62db4617a16bef9253221b275b4d80666ec631562ead0e6ef9f7f9aed AS build
 ARG JMX_EXPORTER_VERSION
 
 # The Java 25 builder does not include tar or gzip.
