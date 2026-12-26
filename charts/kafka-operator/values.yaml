@@ -1,6 +1,9 @@
 # Default values for Koperator Helm chart.
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
+#
+# `# @schema required` marks a setting that the chart cannot work without. Helm then rejects `null` for it with a clear
+# error. Update values.schema.json after a change: `helm schema --values values.yaml` (helm-values-schema-json v3).
 
 # -- Operator replica count can be set
 replicaCount: 1
@@ -11,12 +14,12 @@ replicaCount: 1
 #   - name: secret-with-private-registry-key
 
 # -- (operator docs)
-operator:
+operator: # @schema required
   # -- Operator pod annotations can be set
   annotations: {}
-  image:
+  image: # @schema required
     # -- Operator container image repository
-    repository: ghcr.io/adobe/koperator
+    repository: ghcr.io/adobe/koperator # @schema required
     # -- Operator container image tag
     tag: "0.34.0"
     # -- Operator container image pull policy
@@ -40,34 +43,34 @@ operator:
     requests:
       cpu: 200m
       memory: 256Mi
-  serviceAccount:
+  serviceAccount: # @schema required
     # -- If true, create the `operator.serviceAccount.name` service account
     create: true
     # -- ServiceAccount used by the operator pod
     name: kafka-operator
 
-webhook:
+webhook: # @schema required
   # -- Operator will activate the admission webhooks for custom resources. Needs cluster-admin to install. Without it, a `KafkaTopic` can take over an existing Kafka topic, and deleting it then deletes the topic.
   enabled: false
 #  serverPort:
 #  tls:
 #    certDir: ""
-  certs:
+  certs: # @schema required
     # -- Helm chart will generate cert for the webhook
     generate: true
     # -- Helm chart will use the secret name applied here for the cert
-    secret: "kafka-operator-serving-cert"
+    secret: "kafka-operator-serving-cert" # @schema required
 
-certManager:
+certManager: # @schema required
   # -- Operator will integrate with the cert manager. Required for TLS with the cert-manager PKI backend.
   # Needs cluster-admin to install.
   enabled: false
   # -- Operator will look for the cert manager in this namespace
   # namespace field specifies the Cert-manager's Cluster Resource Namespace.
   # https://cert-manager.io/docs/configuration/
-  namespace: "cert-manager"
+  namespace: "cert-manager" # @schema required
 
-contour:
+contour: # @schema required
   # -- Enable Project Contour ingress integration. Only enable this when the
   # Kafka cluster uses `ingressController: contour`. When enabled, Project
   # Contour's HTTPProxy CRD (projectcontour.io/v1) must be installed in the
@@ -75,38 +78,38 @@ contour:
   # https://projectcontour.io
   enabled: false
 
-certSigning:
+certSigning: # @schema required
   # -- Enable native certificate signing integration. Needs cluster-admin to install.
   enabled: false
 
-alertManager:
+alertManager: # @schema required
   # -- AlertManager can be enabled
   enable: true
   # -- AlertManager port
-  port: 9001
-  permissivePeerAuthentication:
+  port: 9001 # @schema required
+  permissivePeerAuthentication: # @schema required
     # -- Permissive PeerAuthentication (Istio resource) for AlertManager can be created
     create: false
 
-prometheusMetrics:
+prometheusMetrics: # @schema required
   # -- If true, use direct access for Prometheus metrics
   enabled: true
-  authProxy:
+  authProxy: # @schema required
     # -- If true, use auth proxy for Prometheus metrics. Needs cluster-admin to install.
     enabled: false
-    image:
+    image: # @schema required
       # -- Auth proxy container image repository
-      repository: quay.io/brancz/kube-rbac-proxy
+      repository: quay.io/brancz/kube-rbac-proxy # @schema required
       # -- Auth proxy container image tag
-      tag: v0.23.1
+      tag: v0.23.1 # @schema required
       # -- Auth proxy container image pull policy
       pullPolicy: IfNotPresent
-    serviceAccount:
+    serviceAccount: # @schema required
       # -- If true, create the service account (see `prometheusMetrics.authProxy.serviceAccount.name`) used by prometheus auth proxy
       create: true
       # -- ServiceAccount used by prometheus auth proxy
       name: kafka-operator-authproxy
-  podMonitor:
+  podMonitor: # @schema required
     # -- If true, create a PodMonitor for Prometheus metrics
     enabled: false
     interval: 30s
@@ -123,7 +126,7 @@ nameOverride: ""
 # -- Release full name can be overwritten
 fullnameOverride: ""
 
-rbac:
+rbac: # @schema required
   # -- Create rbac service account and roles
   enabled: true
   # -- Create the `Role` and `RoleBinding` in watched namespaces other than the release namespace. Set to `false`
