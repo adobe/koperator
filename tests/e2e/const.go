@@ -55,6 +55,7 @@ const (
 	cruiseControlPodReadinessTimeout       = 300 * time.Second // Increased for kind environments
 	kafkaClusterResourceReadinessTimeout   = 300 * time.Second // Increased for kind environments
 	defaultDeletionTimeout                 = 60 * time.Second  // Increased for kind environments
+	splitRoleKRaftClusterDeletionTimeout   = 240 * time.Second
 	defaultPodReadinessWaitTime            = 180 * time.Second // Increased for kind environments
 	waitResourceConditionRetryInterval     = 2 * time.Second   // Retry interval when kubectl wait races with rolling updates
 	waitResourceConditionMaxAttemptTimeout = 30 * time.Second  // Per-attempt kubectl wait --timeout cap so a single attempt cannot consume the whole budget; the loop re-resolves the selector and retries until the overall deadline

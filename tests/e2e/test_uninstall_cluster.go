@@ -47,6 +47,6 @@ func testUninstallKafkaCluster() bool { //nolint:unparam // Note: respecting Gin
 		})
 
 		kubectlOptions.Namespace = koperatorLocalHelmDescriptor.Namespace
-		requireDeleteKafkaCluster(kubectlOptions, kafkaClusterName)
+		requireDeleteKafkaCluster(kubectlOptions, kafkaClusterName, defaultDeletionTimeout)
 	})
 }

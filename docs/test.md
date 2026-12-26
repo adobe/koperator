@@ -21,7 +21,7 @@ To run one scenario, set `E2E_SCENARIO`. For example, run `make test-e2e E2E_SCE
 | `tls` | Internal Kafka messaging with TLS and metrics |
 | `disk-removal` | Multi-disk removal and disk removal during a configuration change |
 | `batched-broker-removal` | One completed operation for two brokers, recovery of the remaining brokers, and deletion of the removed brokers' volume claims |
-| `kraft` | Internal messaging, metrics, broker scaling, and Kafka admin operations in a KRaft cluster |
+| `kraft` | Internal messaging, metrics, broker scaling, Kafka admin operations, and normal broker exit before controller deletion in a split-role KRaft cluster |
 | `namespaced` | Chart install with default values as a namespace admin, then create, scale, rolling upgrade, and broker crash recovery |
 
 The `namespaced` scenario installs no dependencies, so it is not part of the full suite. It needs a cluster without the Koperator CRDs.
