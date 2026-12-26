@@ -163,7 +163,7 @@ install-kustomize: ## Install kustomize.
 
 # Run tests
 .PHONY: test test-unit test-integration
-test: generate fmt vet bin/setup-envtest ## Run all unit and integration tests.
+test: generate fmt vet envtest-binaries ## Run all unit and integration tests.
 	cd api && go test ./...
 	KUBEBUILDER_ASSETS=$$($(BIN_DIR)/setup-envtest --print path --bin-dir $(BIN_DIR) use $(ENVTEST_K8S_VERSION)) \
 	go test ./... \
@@ -200,7 +200,7 @@ test-unit: ## Run unit tests across all modules without a Kubernetes control pla
 	go -C third_party/github.com/banzaicloud/go-cruise-control test ./...
 	go -C tests/e2e test -tags= ./...
 
-test-integration: bin/setup-envtest ## Run the integration suites with envtest.
+test-integration: envtest-binaries ## Run the integration suites with envtest.
 	KUBEBUILDER_ASSETS=$$("$(BIN_DIR)/setup-envtest" --print path --bin-dir "$(BIN_DIR)" use "$(ENVTEST_K8S_VERSION)") && \
 	export KUBEBUILDER_ASSETS && \
 	go test -v -failfast -timeout 1h ./tests/integration/... && \
@@ -334,6 +334,13 @@ $(BIN_DIR)/setup-envtest-$(SETUP_ENVTEST_VERSION): ## Download versioned setup-e
 	@mkdir -p $(BIN_DIR)
 	@GOBIN=$(BIN_DIR) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION)
 	@mv $(BIN_DIR)/setup-envtest $(BIN_DIR)/setup-envtest-$(SETUP_ENVTEST_VERSION)
+
+.PHONY: envtest-binaries
+envtest-binaries: bin/setup-envtest ## Download the envtest binaries, with retries: the download server is sometimes unavailable.
+	@for wait in 5 15 30 60 0; do \
+		"$(BIN_DIR)/setup-envtest" --bin-dir "$(BIN_DIR)" use "$(ENVTEST_K8S_VERSION)" && exit 0; \
+		[ $$wait = 0 ] || { echo "Download failed, trying again in $$wait seconds"; sleep $$wait; }; \
+	done; exit 1
 
 check-release: ## Release confirmation.
 	@echo "A new tag (${REL_TAG}) will be pushed to Github, and a new Docker image will be released. Are you sure? [y/N] " && read ans && [ $${ans:-N} == y ]
