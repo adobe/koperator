@@ -241,7 +241,8 @@ spec:
             - containerPort: {{ $metricsPort }}
               name: metrics
               protocol: TCP
-            - containerPort: {{ .Values.alertManager.port }}
+            # The operator always receives alerts on this port.
+            - containerPort: 9001
               name: alerts
               protocol: TCP
             - containerPort: {{ (.Values.healthProbes).port | default 8081 }}

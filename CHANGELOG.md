@@ -123,6 +123,11 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   conflict, which could let a rolling upgrade restart brokers in spite of them (#435).
 - A storage config with neither `pvcSpec` nor `emptyDir` is now reported as an error. Before, the operator stopped
   updating the cluster without saying why (#435).
+- `alertManager.port` changes only the port of the alert Service. Before, any value other than 9001 sent the alerts to a
+  port on which the operator does not listen (#366).
+- Setting a chart value that is required to `null` fails with an error that names it, and `null` for `healthProbes`,
+  `contour.enabled` and `certManager.enabled` means the default. With `webhook.certs.generate=false`, the error names
+  the missing certificate value (#366).
 
 ### Security
 

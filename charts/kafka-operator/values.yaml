@@ -85,7 +85,7 @@ certSigning: # @schema required
 alertManager: # @schema required
   # -- AlertManager can be enabled
   enable: true
-  # -- AlertManager port
+  # -- Port of the Service that receives alerts from Alertmanager
   port: 9001 # @schema required
   permissivePeerAuthentication: # @schema required
     # -- Permissive PeerAuthentication (Istio resource) for AlertManager can be created
