@@ -13,9 +13,9 @@
 {{- $tlsKey = b64enc $server.Key }}
 {{- $caCrt =  b64enc $ca.Cert }}
 {{- else if .Values.webhook.enabled }}
-{{- $tlsCrt = required "Required when certs.generate is false" .Values.webhook.certs.server.tls.crt }}
-{{- $tlsKey = required "Required when certs.generate is false" .Values.webhook.certs.server.tls.key }}
-{{- $caCrt = required "Required when certs.generate is false" .Values.webhook.certs.ca.crt }}
+{{- $tlsCrt = required "webhook.certs.server.tls.crt is required when webhook.certs.generate is false" ((.Values.webhook.certs.server).tls).crt }}
+{{- $tlsKey = required "webhook.certs.server.tls.key is required when webhook.certs.generate is false" ((.Values.webhook.certs.server).tls).key }}
+{{- $caCrt = required "webhook.certs.ca.crt is required when webhook.certs.generate is false" (.Values.webhook.certs.ca).crt }}
 {{- end }}
 
 {{- if .Values.webhook.enabled }}
@@ -178,8 +178,8 @@ spec:
             - --enable-leader-election
             - --leader-election-id={{ include "kafka-operator.fullname" . }}-leader-election
             - --cert-manager-namespace={{ .Values.certManager.namespace }}
-            - --cert-manager-enabled={{ .Values.certManager.enabled }}
-            - --contour-enabled={{ .Values.contour.enabled }}
+            - --cert-manager-enabled={{ .Values.certManager.enabled | default false }}
+            - --contour-enabled={{ .Values.contour.enabled | default false }}
           {{- if not .Values.certSigning.enabled }}
             - --disable-cert-signing-support
           {{- end }}
@@ -203,7 +203,7 @@ spec:
             - --development
           {{- end }}
             - --metrics-addr=:{{ $metricsPort }}
-          {{- if .Values.healthProbes.port }}
+          {{- if (.Values.healthProbes).port }}
             - --health-probes-addr=:{{ .Values.healthProbes.port }}
           {{- end }}
           image: "{{ .Values.operator.image.repository }}:{{ .Values.operator.image.tag | default .Chart.AppVersion }}"
@@ -244,7 +244,7 @@ spec:
             - containerPort: {{ .Values.alertManager.port }}
               name: alerts
               protocol: TCP
-            - containerPort: {{ .Values.healthProbes.port | default 8081 }}
+            - containerPort: {{ (.Values.healthProbes).port | default 8081 }}
               name: health-probes
               protocol: TCP
           volumeMounts:

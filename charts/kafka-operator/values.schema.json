@@ -1,247 +1,424 @@
 {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-        "additionalEnv": {
-            "type": "array"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "operator",
+    "webhook",
+    "certManager",
+    "contour",
+    "certSigning",
+    "alertManager",
+    "prometheusMetrics",
+    "rbac"
+  ],
+  "properties": {
+    "replicaCount": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "operator": {
+      "type": "object",
+      "required": [
+        "image",
+        "serviceAccount"
+      ],
+      "properties": {
+        "annotations": {
+          "type": [
+            "object",
+            "null"
+          ]
         },
-        "additionalSidecars": {
-            "type": "array"
-        },
-        "additionalVolumes": {
-            "type": "array"
-        },
-        "affinity": {
-            "type": "object"
-        },
-        "alertManager": {
-            "type": "object",
-            "properties": {
-                "enable": {
-                    "type": "boolean"
-                },
-                "permissivePeerAuthentication": {
-                    "type": "object",
-                    "properties": {
-                        "create": {
-                            "type": "boolean"
-                        }
-                    }
-                },
-                "port": {
-                    "type": "integer"
-                }
+        "image": {
+          "type": "object",
+          "required": [
+            "repository"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "tag": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pullPolicy": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
+          }
         },
-        "certManager": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
+        "namespaces": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verboseLogging": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "developmentLogging": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resources": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "limits": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "cpu": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
-                "namespace": {
-                    "type": "string"
+                "memory": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
-            }
-        },
-        "certSigning": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
+              }
+            },
+            "requests": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "cpu": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "memory": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
+              }
             }
+          }
         },
-        "containerSecurityContext": {
-            "type": "object"
-        },
-        "contour": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                }
+        "serviceAccount": {
+          "type": "object",
+          "properties": {
+            "create": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
-        },
-        "fullnameOverride": {
-            "type": "string"
-        },
-        "healthProbes": {
-            "type": "object"
-        },
-        "nameOverride": {
-            "type": "string"
-        },
-        "nodeSelector": {
-            "type": "object"
-        },
-        "operator": {
-            "type": "object",
-            "properties": {
-                "annotations": {
-                    "type": "object"
-                },
-                "developmentLogging": {
-                    "type": "boolean"
-                },
-                "image": {
-                    "type": "object",
-                    "properties": {
-                        "pullPolicy": {
-                            "type": "string"
-                        },
-                        "repository": {
-                            "type": "string"
-                        },
-                        "tag": {
-                            "type": "string"
-                        }
-                    }
-                },
-                "namespaces": {
-                    "type": "string"
-                },
-                "resources": {
-                    "type": "object",
-                    "properties": {
-                        "limits": {
-                            "type": "object",
-                            "properties": {
-                                "cpu": {
-                                    "type": "string"
-                                },
-                                "memory": {
-                                    "type": "string"
-                                }
-                            }
-                        },
-                        "requests": {
-                            "type": "object",
-                            "properties": {
-                                "cpu": {
-                                    "type": "string"
-                                },
-                                "memory": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                },
-                "serviceAccount": {
-                    "type": "object",
-                    "properties": {
-                        "create": {
-                            "type": "boolean"
-                        },
-                        "name": {
-                            "type": "string"
-                        }
-                    }
-                },
-                "verboseLogging": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "podSecurityContext": {
-            "type": "object"
-        },
-        "prometheusMetrics": {
-            "type": "object",
-            "properties": {
-                "authProxy": {
-                    "type": "object",
-                    "properties": {
-                        "enabled": {
-                            "type": "boolean"
-                        },
-                        "image": {
-                            "type": "object",
-                            "properties": {
-                                "pullPolicy": {
-                                    "type": "string"
-                                },
-                                "repository": {
-                                    "type": "string"
-                                },
-                                "tag": {
-                                    "type": "string"
-                                }
-                            }
-                        },
-                        "serviceAccount": {
-                            "type": "object",
-                            "properties": {
-                                "create": {
-                                    "type": "boolean"
-                                },
-                                "name": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "podMonitor": {
-                    "type": "object",
-                    "properties": {
-                        "enabled": {
-                            "type": "boolean"
-                        },
-                        "interval": {
-                            "type": "string"
-                        }
-                    }
-                }
-            }
-        },
-        "rbac": {
-            "type": "object",
-            "properties": {
-                "create": {
-                    "type": "boolean"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "nodeAccess": {
-                    "type": "object",
-                    "properties": {
-                        "enabled": {
-                            "type": "boolean"
-                        }
-                    }
-                }
-            }
-        },
-        "replicaCount": {
-            "type": "integer"
-        },
-        "tolerations": {
-            "type": "array"
-        },
-        "webhook": {
-            "type": "object",
-            "properties": {
-                "certs": {
-                    "type": "object",
-                    "properties": {
-                        "generate": {
-                            "type": "boolean"
-                        },
-                        "secret": {
-                            "type": "string"
-                        }
-                    }
-                },
-                "enabled": {
-                    "type": "boolean"
-                }
-            }
+          }
         }
+      }
+    },
+    "webhook": {
+      "type": "object",
+      "required": [
+        "certs"
+      ],
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "certs": {
+          "type": "object",
+          "required": [
+            "secret"
+          ],
+          "properties": {
+            "generate": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "secret": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "certManager": {
+      "type": "object",
+      "required": [
+        "namespace"
+      ],
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        }
+      }
+    },
+    "contour": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "certSigning": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "alertManager": {
+      "type": "object",
+      "required": [
+        "port",
+        "permissivePeerAuthentication"
+      ],
+      "properties": {
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "port": {
+          "type": "integer"
+        },
+        "permissivePeerAuthentication": {
+          "type": "object",
+          "properties": {
+            "create": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "prometheusMetrics": {
+      "type": "object",
+      "required": [
+        "authProxy",
+        "podMonitor"
+      ],
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "authProxy": {
+          "type": "object",
+          "required": [
+            "image",
+            "serviceAccount"
+          ],
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "image": {
+              "type": "object",
+              "required": [
+                "repository",
+                "tag"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "pullPolicy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "serviceAccount": {
+              "type": "object",
+              "properties": {
+                "create": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "podMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "interval": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "healthProbes": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "nameOverride": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fullnameOverride": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rbac": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "create": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nodeAccess": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "nodeSelector": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "tolerations": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "affinity": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "additionalSidecars": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "additionalEnv": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "additionalVolumes": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "podSecurityContext": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "containerSecurityContext": {
+      "type": [
+        "object",
+        "null"
+      ]
     }
+  }
 }
