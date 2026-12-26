@@ -16,94 +16,17 @@ package k8sutil
 
 import (
 	"context"
-	"fmt"
-	"sort"
 	"strconv"
-	"strings"
 
 	"emperror.dev/errors"
 
 	"github.com/go-logr/logr"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/errorfactory"
-	properties "github.com/banzaicloud/koperator/properties/pkg"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	runtimeClient "sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// BrokerRackProperty is the Kafka property that holds the rack of a broker.
-const BrokerRackProperty = "broker.rack"
-
-// IsRackRecorded reports whether the state holds a rack. Older releases also stored "Configured" and
-// "WaitingForRackAwareness" there.
-func IsRackRecorded(state v1beta1.RackAwarenessState) bool {
-	return state != "" && state != v1beta1.Configured && state != v1beta1.WaitingForRackAwareness
-}
-
-// RackAwarenessStateForPod returns the rack to record in the status of the pod's broker: the recorded one, else the
-// one of the broker's own readOnlyConfig, else the labels of its node. If the node has none of the labels, the rack is
-// empty, which lets the broker start and is replaced once the labels appear. It does not change the KafkaCluster.
-func RackAwarenessStateForPod(pod *corev1.Pod, cr *v1beta1.KafkaCluster, directClient runtimeClient.Reader, log logr.Logger) (v1beta1.RackAwarenessState, error) {
-	rackConfigMap, err := getSpecificNodeLabels(pod.Spec.NodeName, directClient, cr.Spec.RackAwareness.Labels)
-	if err != nil {
-		return "", errorfactory.New(errorfactory.StatusUpdateError{}, err, "getting rack awareness info failed")
-	}
-	rackConfigValues := make([]string, 0, len(rackConfigMap))
-	for _, value := range rackConfigMap {
-		rackConfigValues = append(rackConfigValues, value)
-	}
-	sort.Strings(rackConfigValues)
-	fromNode := rackState(strings.Join(rackConfigValues, ","))
-	unknown := rackState("")
-
-	brokerID := pod.Labels[v1beta1.BrokerIdLabelKey]
-	specRack, inSpec := specRack(cr, brokerID)
-	recorded := cr.Status.BrokersState[brokerID].RackAwarenessState
-	// A recorded empty rack is not final, unless the spec of the broker says so.
-	if IsRackRecorded(recorded) && (recorded != unknown || inSpec || fromNode == unknown) {
-		// Changing the rack of a running broker would move its replicas, so the first one is kept.
-		if !inSpec && fromNode != unknown && recorded != fromNode {
-			log.Info("the node of the broker is in another rack than the recorded one, keeping the recorded one",
-				v1beta1.BrokerIdLabelKey, brokerID, "recorded", recorded, "node", pod.Spec.NodeName, "nodeRack", fromNode)
-		}
-		return recorded, nil
-	}
-	if inSpec {
-		return rackState(specRack), nil
-	}
-	if fromNode == unknown {
-		log.Info("the node of the broker has none of the rack awareness labels, using an empty rack",
-			v1beta1.BrokerIdLabelKey, brokerID, "node", pod.Spec.NodeName, "labels", cr.Spec.RackAwareness.Labels)
-	}
-	return fromNode, nil
-}
-
-func rackState(rack string) v1beta1.RackAwarenessState {
-	return v1beta1.RackAwarenessState(fmt.Sprintf("%s=%s\n", BrokerRackProperty, rack))
-}
-
-// specRack returns broker.rack of the broker's own readOnlyConfig. The cluster-wide one does not count: it is the
-// same for all brokers, and the labels of the node win over it.
-func specRack(cr *v1beta1.KafkaCluster, brokerID string) (string, bool) {
-	for i := range cr.Spec.Brokers {
-		if strconv.Itoa(int(cr.Spec.Brokers[i].Id)) != brokerID {
-			continue
-		}
-		parsed, err := properties.NewFromString(cr.Spec.Brokers[i].ReadOnlyConfig)
-		if err != nil {
-			return "", false
-		}
-		rack, found := parsed.Get(BrokerRackProperty)
-		if !found {
-			return "", false
-		}
-		return rack.Value(), true
-	}
-	return "", false
-}
 
 // AddNewBrokerToCr modifies the CR and adds a new broker
 func AddNewBrokerToCr(broker v1beta1.Broker, crName, namespace string, client runtimeClient.Client) error {
@@ -176,6 +99,8 @@ func UpdateCr(cr *v1beta1.KafkaCluster, client runtimeClient.Client) error {
 
 // UpdateCrWithRollingUpgrade modifies CR status
 func UpdateCrWithRollingUpgrade(errorCount int, cr *v1beta1.KafkaCluster, client runtimeClient.Client, logger logr.Logger) error {
-	// Passed as the state, so that it is set again after a conflict.
-	return UpdateCRStatus(client, cr, rollingUpgradeErrorCount(errorCount), logger)
+	// Set inside the change, so that it is applied again after a conflict.
+	return updateCRStatus(client, cr, func(cr *v1beta1.KafkaCluster) {
+		cr.Status.RollingUpgrade.ErrorCount = errorCount
+	}, nil, logger)
 }

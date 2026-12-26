@@ -119,7 +119,8 @@ func (r *CruiseControlTaskReconciler) reconcileTasks(ctx context.Context, reques
 	if err != nil {
 		return requeueWithError(log, err.Error(), err)
 	}
-	// Selecting owned CruiseControlOperations
+	// The task states follow the operations that name this cluster as an owner, by name only. See controlledOperations
+	// of the Kafka reconciler for the stricter rule of the operations that it deletes.
 	var ccOperations []*banzaiv1alpha1.CruiseControlOperation
 	for i := range ccOperationList.Items {
 		operation := &ccOperationList.Items[i]
@@ -145,198 +146,20 @@ func (r *CruiseControlTaskReconciler) reconcileTasks(ctx context.Context, reques
 
 	operationTTLSecondsAfterFinished := instance.Spec.CruiseControlConfig.CruiseControlOperationSpec.GetTTLSecondsAfterFinished()
 
+	// stop is set when the reconcile ends without writing the task states.
+	var stop *ctrl.Result
 	switch {
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationAddBroker) > 0:
-		brokerIDs := make([]string, 0)
-		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker) {
-			brokerIDs = append(brokerIDs, task.BrokerID)
-		}
-		if len(brokerIDs) == 0 {
-			break
-		}
-
-		if instance.Spec.KRaftMode {
-			// In KRaft mode, CC has no information about the controller-only nodes
-			// therefore we need to ignore the controller-only nodes before sending add_broker request to CC
-			brokerIDs, err = util.FilterControllerOnlyNodes(brokerIDs, instance.Spec)
-			if err != nil {
-				// if we failed to filter out the controller-only nodes, there is no point to ask CC to perform the upscale because it will fail eventually
-				return requeueWithError(log, fmt.Sprintf("failed to filter out controller-only nodes from the Kafka cluster, "+
-					"clusterName: %s, clusterNamespace: %s", instance.GetName(), instance.GetNamespace()), err)
-			}
-		}
-
-		unavailableBrokers, err := getUnavailableBrokers(ctx, scaler, brokerIDs)
-		if err != nil {
-			log.Error(err, "could not get unavailable brokers for upscale")
-			return requeueAfter(DefaultRequeueAfterTimeInSec)
-		}
-		if len(unavailableBrokers) > 0 {
-			log.Info("requeue as broker(s) are not ready for upscale", "brokerIDs", unavailableBrokers)
-			// This requeue is not necessary because the cruisecontroloperation controller retries the errored task
-			// but in this case there will be GracefulUpscaleCompletedWithError status in the kafkaCluster's status.
-			// To avoid that requeue is here until brokers come up.
-			return requeueAfter(DefaultRequeueAfterTimeInSec)
-		}
-
-		if len(brokerIDs) != 0 {
-			cruiseControlOpRef, err := r.addBrokers(ctx, instance, operationTTLSecondsAfterFinished, brokerIDs)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for upscale has failed, brokerIDs: %s", brokerIDs), err)
-			}
-
-			for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker) {
-				if task == nil {
-					continue
-				}
-				task.SetCruiseControlOperationRef(cruiseControlOpRef)
-				task.SetStateScheduled()
-			}
-		}
+		stop, err = r.scheduleAddBrokers(ctx, log, instance, scaler, operationTTLSecondsAfterFinished, tasksAndStates)
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker) > 0:
-		brokerIDs := make([]string, 0)
-		// gather brokers that are marked for removal as a result of downscale operation
-		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker) {
-			brokerIDs = append(brokerIDs, task.BrokerID)
-		}
-
-		if instance.Spec.KRaftMode {
-			// In KRaft mode, CC has no information about the controller-only nodes, so a remove_broker
-			// request for one would fail in CC. Controller-only nodes are downscaled by deleting their
-			// pod directly (see reconcileKafkaPodDelete) and never receive a GracefulDownscaleRequired
-			// state, so this filter is defense-in-depth to keep the three broker-id CC operations
-			// (add_broker, remove_broker, rebalance) symmetric.
-			brokerIDs, err = util.FilterControllerOnlyNodesWithBrokerStates(brokerIDs, instance.Spec, instance.Status.BrokersState)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("failed to filter out controller-only nodes from the Kafka cluster, "+
-					"clusterName: %s, clusterNamespace: %s", instance.GetName(), instance.GetNamespace()), err)
-			}
-		}
-
-		if len(brokerIDs) != 0 {
-			cruiseControlOpRef, err := r.removeBrokers(ctx, instance, operationTTLSecondsAfterFinished, brokerIDs)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for downscale has failed, brokerIDs: %s", brokerIDs), err)
-			}
-
-			// map the CC broker removal operation with each broker status
-			for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker) {
-				task.SetCruiseControlOperationRef(cruiseControlOpRef)
-				task.SetStateScheduled()
-			}
-		}
-
+		stop, err = r.scheduleRemoveBrokers(ctx, log, instance, operationTTLSecondsAfterFinished, tasksAndStates)
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks) > 0:
-		brokerLogDirsToRemove := make(map[string][]string)
-		logDirsByBroker, err := scaler.LogDirsByBroker(ctx)
-		if err != nil {
-			return requeueWithError(log, "failed to get list of brokerIdsToLogDirs per broker from Cruise Control", err)
-		}
-
-		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks) {
-			if task == nil {
-				continue
-			}
-
-			brokerID := task.BrokerID
-			volume := task.Volume
-			// Kafka reports a single separator even when the mount path ends in a slash.
-			logDir := util.StorageConfigKafkaMountPath(strings.TrimRight(volume, "/"))
-			if !slices.Contains(logDirsByBroker[brokerID][scale.LogDirStateOnline], logDir) {
-				return requeueWithError(log, fmt.Sprintf("volume %s not found for broker %s in CC online log dirs", volume, brokerID), errors.New("log dir not found"))
-			}
-			brokerLogDirsToRemove[brokerID] = append(brokerLogDirsToRemove[brokerID], logDir)
-		}
-
-		// create the cruise control operation
-		cruiseControlOpRef, err := r.removeDisks(ctx, instance, operationTTLSecondsAfterFinished, brokerLogDirsToRemove)
-		if err != nil {
-			return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for disk removal has failed, brokerID and brokerIdsToLogDirs: %s", brokerLogDirsToRemove), err)
-		}
-
-		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks) {
-			if task == nil {
-				continue
-			}
-
-			task.SetCruiseControlOperationRef(cruiseControlOpRef)
-			task.SetStateScheduled()
-		}
-
+		stop, err = r.scheduleDiskRemoval(ctx, log, instance, scaler, operationTTLSecondsAfterFinished, tasksAndStates)
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationRebalance) > 0:
-		brokerIDs := make([]string, 0)
-		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance) {
-			brokerIDs = append(brokerIDs, task.BrokerID)
-		}
-
-		unavailableBrokerIDs, err := checkBrokerLogDirsAvailability(ctx, scaler, tasksAndStates)
-		if err != nil {
-			log.Error(err, "failed to get unavailable brokers at rebalance")
-			return requeueAfter(DefaultRequeueAfterTimeInSec)
-		}
-
-		if len(unavailableBrokerIDs) > 0 {
-			log.Info("requeue as there are offline broker log dirs for rebalance", "brokerIDs", unavailableBrokerIDs)
-			// This requeue is not necessary because the cruisecontrloperation controller retries the errored task
-			// but in this case there will be GracefulUpscaleCompletedWithError status in the kafkaCluster's status.
-			// To avoid that requeue is here until brokers with the new data logs come up.
-			return requeueAfter(DefaultRequeueAfterTimeInSec)
-		}
-
-		allBrokerIDs := make([]string, 0, len(instance.Spec.Brokers))
-		for i := range instance.Spec.Brokers {
-			allBrokerIDs = append(allBrokerIDs, fmt.Sprint(instance.Spec.Brokers[i].Id))
-		}
-		// we can do rebalance between the broker's disks when JBOD capacity config is used
-		// this selector distinguishes the JBOD brokers from the not JBOD brokers
-		// we need to search in all brokers to find out if there are any not JBOD brokers because
-		// CC cannot do disk rebalance when at least one of the brokers has not JBOD capacity configuration
-		_, brokersNotJBOD, err := brokersJBODSelector(allBrokerIDs, instance.Spec.CruiseControlConfig.CapacityConfig)
-		if err != nil {
-			return requeueWithError(log, "failed to determine which broker using JBOD or not JBOD capacity configuration at rebalance operation", err)
-		}
-
-		var filteredBrokerIDs []string
-		if instance.Spec.KRaftMode {
-			// there is a Kafka nodes sanity check in CC implementation before CC starts the disk re-balancing
-			// the sanity check uses information from the cluster metadata, where the controller-only nodes will present
-			// in other words, cruise control CANNOT perform disk re-balancing for controller-only nodes in KRaft mode as of today
-			filteredBrokerIDs, err = util.FilterControllerOnlyNodes(brokerIDs, instance.Spec)
-			if err != nil {
-				// if we failed to filter out the controller-only nodes, there is no point to ask CC to perform the disk re-balancing because it will fail eventually
-				return requeueWithError(log, fmt.Sprintf("failed to filter out controller-only nodes from the Kafka cluster, "+
-					"clusterName: %s, clusterNamespace: %s", instance.GetName(), instance.GetNamespace()), err)
-			}
-
-			if len(filteredBrokerIDs) == 0 {
-				return reconciled()
-			}
-		} else {
-			filteredBrokerIDs = brokerIDs
-		}
-
-		var cruiseControlOpRef corev1.LocalObjectReference
-		// when there is at least one not JBOD broker in the kafka cluster CC cannot do the disk rebalance :(
-		if len(brokersNotJBOD) > 0 {
-			cruiseControlOpRef, err = r.rebalanceDisks(ctx, instance, operationTTLSecondsAfterFinished, filteredBrokerIDs, false)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing not JBOD disks has failed, brokerIDs: %s", brokerIDs), err)
-			}
-		} else {
-			cruiseControlOpRef, err = r.rebalanceDisks(ctx, instance, operationTTLSecondsAfterFinished, filteredBrokerIDs, true)
-			if err != nil {
-				return requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing not JBOD disks has failed, brokerIDs: %s", brokerIDs), err)
-			}
-		}
-
-		for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance) {
-			if task == nil {
-				continue
-			}
-
-			task.SetCruiseControlOperationRef(cruiseControlOpRef)
-			task.SetStateScheduled()
-		}
+		stop, err = r.scheduleRebalance(ctx, log, instance, scaler, operationTTLSecondsAfterFinished, tasksAndStates)
+	}
+	if stop != nil {
+		return *stop, err
 	}
 
 	if err = r.UpdateStatus(ctx, instance, tasksAndStates); err != nil {
@@ -344,6 +167,192 @@ func (r *CruiseControlTaskReconciler) reconcileTasks(ctx context.Context, reques
 	}
 
 	return reconciled()
+}
+
+// Each of the following creates the CruiseControlOperation for the active tasks of one operation. A nil result means
+// that the task states are to be written.
+
+func (r *CruiseControlTaskReconciler) scheduleAddBrokers(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
+	scaler scale.CruiseControlScaler, ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	var err error
+	brokerIDs := make([]string, 0)
+	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker) {
+		brokerIDs = append(brokerIDs, task.BrokerID)
+	}
+	if len(brokerIDs) == 0 {
+		return nil, nil
+	}
+
+	if instance.Spec.KRaftMode {
+		// In KRaft mode, CC has no information about the controller-only nodes
+		// therefore we need to ignore the controller-only nodes before sending add_broker request to CC
+		brokerIDs, err = util.FilterControllerOnlyNodes(brokerIDs, instance.Spec)
+		if err != nil {
+			// if we failed to filter out the controller-only nodes, there is no point to ask CC to perform the upscale because it will fail eventually
+			return stopWith(requeueWithError(log, fmt.Sprintf("failed to filter out controller-only nodes from the Kafka cluster, "+
+				"clusterName: %s, clusterNamespace: %s", instance.GetName(), instance.GetNamespace()), err))
+		}
+	}
+
+	unavailableBrokers, err := getUnavailableBrokers(ctx, scaler, brokerIDs)
+	if err != nil {
+		log.Error(err, "could not get unavailable brokers for upscale")
+		return stopWith(requeueAfter(DefaultRequeueAfterTimeInSec))
+	}
+	if len(unavailableBrokers) > 0 {
+		log.Info("requeue as broker(s) are not ready for upscale", "brokerIDs", unavailableBrokers)
+		// The CruiseControlOperation controller would retry a failed task anyway. Requeue
+		// until brokers come up, so that the KafkaCluster status does not show
+		// GracefulUpscaleCompletedWithError in the meantime.
+		return stopWith(requeueAfter(DefaultRequeueAfterTimeInSec))
+	}
+
+	if len(brokerIDs) != 0 {
+		cruiseControlOpRef, err := r.addBrokers(ctx, instance, ttl, brokerIDs)
+		if err != nil {
+			return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for upscale has failed, brokerIDs: %s", brokerIDs), err))
+		}
+
+		setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker), cruiseControlOpRef)
+	}
+	return nil, nil
+}
+
+func (r *CruiseControlTaskReconciler) scheduleRemoveBrokers(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
+	ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	var err error
+	brokerIDs := make([]string, 0)
+	// gather brokers that are marked for removal as a result of downscale operation
+	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker) {
+		brokerIDs = append(brokerIDs, task.BrokerID)
+	}
+
+	if instance.Spec.KRaftMode {
+		// In KRaft mode, CC has no information about the controller-only nodes, so a remove_broker
+		// request for one would fail in CC. Controller-only nodes are downscaled by deleting their
+		// pod directly (see reconcileKafkaPodDelete) and never receive a GracefulDownscaleRequired
+		// state, so this filter is defense-in-depth to keep the three broker-id CC operations
+		// (add_broker, remove_broker, rebalance) symmetric.
+		brokerIDs, err = util.FilterControllerOnlyNodesWithBrokerStates(brokerIDs, instance.Spec, instance.Status.BrokersState)
+		if err != nil {
+			return stopWith(requeueWithError(log, fmt.Sprintf("failed to filter out controller-only nodes from the Kafka cluster, "+
+				"clusterName: %s, clusterNamespace: %s", instance.GetName(), instance.GetNamespace()), err))
+		}
+	}
+
+	if len(brokerIDs) != 0 {
+		cruiseControlOpRef, err := r.removeBrokers(ctx, instance, ttl, brokerIDs)
+		if err != nil {
+			return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for downscale has failed, brokerIDs: %s", brokerIDs), err))
+		}
+
+		// map the CC broker removal operation with each broker status
+		setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker), cruiseControlOpRef)
+	}
+	return nil, nil
+}
+
+func (r *CruiseControlTaskReconciler) scheduleDiskRemoval(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
+	scaler scale.CruiseControlScaler, ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	brokerLogDirsToRemove := make(map[string][]string)
+	logDirsByBroker, err := scaler.LogDirsByBroker(ctx)
+	if err != nil {
+		return stopWith(requeueWithError(log, "failed to get list of brokerIdsToLogDirs per broker from Cruise Control", err))
+	}
+
+	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks) {
+		brokerID := task.BrokerID
+		volume := task.Volume
+		logDir := scale.LogDirOfMountPath(volume)
+		if !slices.Contains(logDirsByBroker[brokerID][scale.LogDirStateOnline], logDir) {
+			return stopWith(requeueWithError(log, fmt.Sprintf("volume %s not found for broker %s in CC online log dirs", volume, brokerID), errors.New("log dir not found")))
+		}
+		brokerLogDirsToRemove[brokerID] = append(brokerLogDirsToRemove[brokerID], logDir)
+	}
+
+	// create the cruise control operation
+	cruiseControlOpRef, err := r.removeDisks(ctx, instance, ttl, brokerLogDirsToRemove)
+	if err != nil {
+		return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for disk removal has failed, brokerID and brokerIdsToLogDirs: %s", brokerLogDirsToRemove), err))
+	}
+
+	setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks), cruiseControlOpRef)
+	return nil, nil
+}
+
+func (r *CruiseControlTaskReconciler) scheduleRebalance(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
+	scaler scale.CruiseControlScaler, ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	var err error
+	brokerIDs := make([]string, 0)
+	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance) {
+		brokerIDs = append(brokerIDs, task.BrokerID)
+	}
+
+	unavailableBrokerIDs, err := checkBrokerLogDirsAvailability(ctx, scaler, tasksAndStates)
+	if err != nil {
+		log.Error(err, "failed to get unavailable brokers at rebalance")
+		return stopWith(requeueAfter(DefaultRequeueAfterTimeInSec))
+	}
+
+	if len(unavailableBrokerIDs) > 0 {
+		log.Info("requeue as there are offline broker log dirs for rebalance", "brokerIDs", unavailableBrokerIDs)
+		// The CruiseControlOperation controller would retry a failed task anyway. Requeue
+		// until brokers with the new data logs come up, so that the KafkaCluster status does not show
+		// GracefulUpscaleCompletedWithError in the meantime.
+		return stopWith(requeueAfter(DefaultRequeueAfterTimeInSec))
+	}
+
+	allBrokerIDs := make([]string, 0, len(instance.Spec.Brokers))
+	for i := range instance.Spec.Brokers {
+		allBrokerIDs = append(allBrokerIDs, fmt.Sprint(instance.Spec.Brokers[i].Id))
+	}
+	// we can do rebalance between the broker's disks when JBOD capacity config is used
+	// this selector distinguishes the JBOD brokers from the non-JBOD brokers
+	// we need to search in all brokers to find out if there are any non-JBOD brokers because
+	// CC cannot do disk rebalance when at least one of the brokers has a non-JBOD capacity configuration
+	_, brokersNotJBOD, err := brokersJBODSelector(allBrokerIDs, instance.Spec.CruiseControlConfig.CapacityConfig)
+	if err != nil {
+		return stopWith(requeueWithError(log, "failed to determine which broker using JBOD or not JBOD capacity configuration at rebalance operation", err))
+	}
+
+	var filteredBrokerIDs []string
+	if instance.Spec.KRaftMode {
+		// Before it starts a disk rebalance, Cruise Control checks the nodes against the cluster metadata, which lists
+		// the controller-only nodes too. So it cannot rebalance the disks of controller-only nodes in KRaft mode yet.
+		filteredBrokerIDs, err = util.FilterControllerOnlyNodes(brokerIDs, instance.Spec)
+		if err != nil {
+			// if we failed to filter out the controller-only nodes, there is no point to ask CC to perform the disk re-balancing because it will fail eventually
+			return stopWith(requeueWithError(log, fmt.Sprintf("failed to filter out controller-only nodes from the Kafka cluster, "+
+				"clusterName: %s, clusterNamespace: %s", instance.GetName(), instance.GetNamespace()), err))
+		}
+
+		if len(filteredBrokerIDs) == 0 {
+			return stopWith(reconciled())
+		}
+	} else {
+		filteredBrokerIDs = brokerIDs
+	}
+
+	// when there is at least one non-JBOD broker in the kafka cluster CC cannot do the disk rebalance
+	cruiseControlOpRef, err := r.rebalanceDisks(ctx, instance, ttl, filteredBrokerIDs, len(brokersNotJBOD) == 0)
+	if err != nil {
+		return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing not JBOD disks has failed, brokerIDs: %s", brokerIDs), err))
+	}
+
+	setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance), cruiseControlOpRef)
+	return nil, nil
+}
+
+// stopWith returns the result of a reconcile that ends here.
+func stopWith(result ctrl.Result, err error) (*ctrl.Result, error) {
+	return &result, err
+}
+
+func setScheduled(tasks []*CruiseControlTask, ref corev1.LocalObjectReference) {
+	for _, task := range tasks {
+		task.SetCruiseControlOperationRef(ref)
+		task.SetStateScheduled()
+	}
 }
 
 func checkBrokerLogDirsAvailability(ctx context.Context, scaler scale.CruiseControlScaler, tasksAndStates *CruiseControlTasksAndStates) (unavailableBrokerIDs []string, err error) {
@@ -451,9 +460,10 @@ func (r *CruiseControlTaskReconciler) createCCOperation(
 		operation.Status.CurrentTask.Parameters[scale.ParamExcludeRemoved] = True
 	}
 
+	//nolint:exhaustive // add_broker and remove_broker take the default
 	switch operationType {
 	case banzaiv1alpha1.OperationRebalance:
-		operation.Status.CurrentTask.Parameters[scale.ParamDestbrokerIDs] = strings.Join(brokerIDs, ",")
+		operation.Status.CurrentTask.Parameters[scale.ParamDestbrokerIDs] = scale.JoinTargets(brokerIDs)
 		if isJBOD {
 			operation.Status.CurrentTask.Parameters[scale.ParamRebalanceDisk] = True
 		}
@@ -461,21 +471,16 @@ func (r *CruiseControlTaskReconciler) createCCOperation(
 		pairs := make([]string, 0, len(logDirsByBrokerID))
 		for brokerID, logDirs := range logDirsByBrokerID {
 			for _, logDir := range logDirs {
-				pair := fmt.Sprintf("%s-%s", brokerID, logDir)
-				pairs = append(pairs, pair)
+				pairs = append(pairs, scale.DiskTarget(brokerID, logDir))
 			}
 		}
-		operation.Status.CurrentTask.Parameters[scale.ParamBrokerIDAndLogDirs] = strings.Join(pairs, ",")
+		operation.Status.CurrentTask.Parameters[scale.ParamBrokerIDAndLogDirs] = scale.JoinTargets(pairs)
 	case banzaiv1alpha1.OperationStopExecution:
 		// No additional parameters needed for stop execution
-	case banzaiv1alpha1.OperationAddBroker:
-		operation.Status.CurrentTask.Parameters[scale.ParamBrokerID] = strings.Join(brokerIDs, ",")
-	case banzaiv1alpha1.OperationRemoveBroker:
-		operation.Status.CurrentTask.Parameters[scale.ParamBrokerID] = strings.Join(brokerIDs, ",")
 	case banzaiv1alpha1.OperationStatus:
 		// No additional parameters needed for status operation
 	default:
-		operation.Status.CurrentTask.Parameters[scale.ParamBrokerID] = strings.Join(brokerIDs, ",")
+		operation.Status.CurrentTask.Parameters[scale.ParamBrokerID] = scale.JoinTargets(brokerIDs)
 	}
 
 	if err := r.Status().Update(ctx, operation); err != nil {

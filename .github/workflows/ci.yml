@@ -183,6 +183,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # The first parent of the merge commit of a pull request is the base branch.
+          fetch-depth: 2
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -194,6 +197,24 @@ jobs:
 
       - name: Run unit tests
         run: make test-unit
+
+      - name: Compare the generated objects with the base branch
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          report="$RUNNER_TEMP/compare-generated"
+          if ! COMPARE_GENERATED_REPORT="$report" ./scripts/compare-generated.sh HEAD^1 > /dev/null; then
+            echo "::warning::Could not compare the generated objects with the base branch."
+          elif [ -s "$report/restart.txt" ]; then
+            echo "::warning::Brokers may restart at the upgrade. If so, add it to CHANGELOG.md."
+          fi
+          {
+            cat "$report/summary.txt"
+            echo
+            echo '````diff'
+            head -c 900000 "$report/diff.txt"
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   test-integration:
     name: Test (Kubernetes ${{ matrix.kubernetes-version }})

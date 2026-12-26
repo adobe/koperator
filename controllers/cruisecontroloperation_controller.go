@@ -173,7 +173,8 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		return requeueAfter(defaultRequeueIntervalInSeconds)
 	}
 
-	// Filtering out CruiseControlOperation by kafka cluster ref and state
+	// Filtering out CruiseControlOperation by kafka cluster ref and state. The cluster ref label alone selects them,
+	// as users can create operations too.
 	var ccOperationsKafkaClusterFiltered []*banzaiv1alpha1.CruiseControlOperation
 	for i := range ccOperationListClusterWide.Items {
 		operation := &ccOperationListClusterWide.Items[i]
@@ -398,16 +399,10 @@ func describesSubmittedTask(
 
 func (r *CruiseControlOperationReconciler) addFinalizer(ctx context.Context, currentCCOperation *banzaiv1alpha1.CruiseControlOperation) error {
 	// examine DeletionTimestamp to determine if object is under deletion
-	if currentCCOperation.DeletionTimestamp.IsZero() {
-		// The object is not being deleted, so if it does not have our finalizer,
-		// then lets add the finalizer and update the object. This is equivalent
-		// registering our finalizer.
-		if !controllerutil.ContainsFinalizer(currentCCOperation, ccOperationFinalizerGroup) {
-			controllerutil.AddFinalizer(currentCCOperation, ccOperationFinalizerGroup)
-			if err := r.Update(ctx, currentCCOperation); err != nil {
-				return err
-			}
-		}
+	// The object is not being deleted, so if it does not have our finalizer, add it and update the object.
+	// This is equivalent to registering our finalizer.
+	if currentCCOperation.DeletionTimestamp.IsZero() && controllerutil.AddFinalizer(currentCCOperation, ccOperationFinalizerGroup) {
+		return r.Update(ctx, currentCCOperation)
 	}
 	return nil
 }
@@ -415,6 +410,7 @@ func (r *CruiseControlOperationReconciler) addFinalizer(ctx context.Context, cur
 func (r *CruiseControlOperationReconciler) executeOperation(ctx context.Context, ccOperationExecution *banzaiv1alpha1.CruiseControlOperation) (*scale.Result, error) {
 	var cruseControlTaskResult *scale.Result
 	var err error
+	//nolint:exhaustive // the status operation is not supported, like an unknown one
 	switch ccOperationExecution.CurrentTaskOperation() {
 	case banzaiv1alpha1.OperationAddBroker:
 		cruseControlTaskResult, err = r.scaler.AddBrokersWithParams(ctx, ccOperationExecution.CurrentTaskParameters())
@@ -426,8 +422,6 @@ func (r *CruiseControlOperationReconciler) executeOperation(ctx context.Context,
 		cruseControlTaskResult, err = r.scaler.RemoveDisksWithParams(ctx, ccOperationExecution.CurrentTaskParameters())
 	case banzaiv1alpha1.OperationStopExecution:
 		cruseControlTaskResult, err = r.scaler.StopExecution(ctx)
-	case banzaiv1alpha1.OperationStatus:
-		err = errors.NewWithDetails("Cruise Control operation not supported", "name", ccOperationExecution.GetName(), "namespace", ccOperationExecution.GetNamespace(), "operation", ccOperationExecution.CurrentTaskOperation(), "parameters", ccOperationExecution.CurrentTaskParameters())
 	default:
 		err = errors.NewWithDetails("Cruise Control operation not supported", "name", ccOperationExecution.GetName(), "namespace", ccOperationExecution.GetNamespace(), "operation", ccOperationExecution.CurrentTaskOperation(), "parameters", ccOperationExecution.CurrentTaskParameters())
 	}
@@ -469,8 +463,8 @@ func staleRemoveDisksRetry(
 // removeDisksParamsCurrentlyOnline returns true if every (brokerID, logDir) pair encoded in the
 // brokerid_and_logdirs parameter is still reported online for that broker in logDirsByBroker.
 func removeDisksParamsCurrentlyOnline(params map[string]string, logDirsByBroker map[string]map[scale.LogDirState][]string) bool {
-	for _, pair := range strings.Split(params[scale.ParamBrokerIDAndLogDirs], ",") {
-		brokerID, logDir, ok := strings.Cut(pair, "-")
+	for _, pair := range scale.SplitTargets(params[scale.ParamBrokerIDAndLogDirs]) {
+		brokerID, logDir, ok := scale.CutDiskTarget(pair)
 		if !ok {
 			continue
 		}

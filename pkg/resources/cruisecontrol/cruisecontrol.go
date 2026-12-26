@@ -147,10 +147,10 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 func (r *Reconciler) ensureCCTopic(log logr.Logger) error {
 	genErr := generateCCTopic(r.KafkaCluster, r.Client, r.KafkaClientProvider, log.WithName("generateCCTopic"))
 	if genErr != nil {
-		updateErr := k8sutil.UpdateCRStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicNotReady, log)
+		updateErr := k8sutil.UpdateCruiseControlTopicStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicNotReady, log)
 		return errors.Combine(genErr, updateErr)
 	}
-	if statusErr := k8sutil.UpdateCRStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicReady, log); statusErr != nil {
+	if statusErr := k8sutil.UpdateCruiseControlTopicStatus(r.Client, r.KafkaCluster, v1beta1.CruiseControlTopicReady, log); statusErr != nil {
 		return errors.WrapIf(statusErr, "could not update CC topic status")
 	}
 	return nil

@@ -70,7 +70,7 @@ func TestRepeatedDrainsDoNotPileUp(t *testing.T) {
 			reconcile := func() {
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 				kafka := &dataKafka{assignments: kafkaclient.ReplicaAssignments{Live: []int32{0, 1, 2}, Assigned: map[int32]bool{1: true, 2: true}},
-					logDirs: map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {Replicas: 3}}}
+					logDirs: oneLogDir(3)}
 				r := New(c, c, cluster, kafka)
 				r.now = func() time.Time { return now }
 				scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))

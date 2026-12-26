@@ -18,6 +18,7 @@ package k8sutil
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -96,92 +97,137 @@ func generateBrokerConfigurationBackups(cluster *banzaicloudv1beta1.KafkaCluster
 	return needsUpdate, nil
 }
 
-// UpdateBrokerStatus updates the broker status with rack and configuration infos
-func UpdateBrokerStatus(c client.Client, brokerIDs []string, cluster *banzaicloudv1beta1.KafkaCluster, state interface{}, logger logr.Logger) error {
-	typeMeta := cluster.TypeMeta
+// statusErrors holds the messages of one status writer.
+type statusErrors struct {
+	write, read, writeAgain string
+}
 
-	generateBrokerState(brokerIDs, cluster, state)
-
-	err := c.Status().Update(context.Background(), cluster)
-	if apierrors.IsNotFound(err) {
-		err = c.Update(context.Background(), cluster)
-	}
-	if err != nil {
-		if !apierrors.IsConflict(err) {
-			return errors.WrapIff(err, "could not update Kafka broker(s) %s state", strings.Join(brokerIDs, ","))
-		}
-		err := c.Get(context.TODO(), types.NamespacedName{
-			Namespace: cluster.Namespace,
-			Name:      cluster.Name,
-		}, cluster)
-		if err != nil {
-			return errors.WrapIf(err, "could not get config for updating status")
-		}
-
-		generateBrokerState(brokerIDs, cluster, state)
-
-		err = c.Status().Update(context.Background(), cluster)
-		if apierrors.IsNotFound(err) {
-			err = c.Update(context.Background(), cluster)
-		}
-		if err != nil {
-			return errors.WrapIff(err, "could not update Kafka clusters broker(s) %s state", strings.Join(brokerIDs, ","))
-		}
-	}
+// writeStatus applies change to the cluster and writes its status, also if that changes nothing. It falls back to
+// Update if the status subresource is not found. After a conflict it reads the cluster again, applies change to what
+// it read and writes once more.
+func writeStatus(ctx context.Context, c client.Client, cluster *banzaicloudv1beta1.KafkaCluster,
+	change func(*banzaicloudv1beta1.KafkaCluster), msg statusErrors) error {
 	// update loses the typeMeta of the config that's used later when setting ownerrefs
+	typeMeta := cluster.TypeMeta
+	write := func() error {
+		change(cluster)
+		err := c.Status().Update(ctx, cluster)
+		if apierrors.IsNotFound(err) {
+			err = c.Update(ctx, cluster)
+		}
+		return err
+	}
+
+	err := write()
+	if apierrors.IsConflict(err) {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+			return errors.WrapIf(err, msg.read)
+		}
+		if err := write(); err != nil {
+			return errors.WrapIf(err, msg.writeAgain)
+		}
+	} else if err != nil {
+		return errors.WrapIf(err, msg.write)
+	}
 	cluster.TypeMeta = typeMeta
-	logger.V(1).Info("Broker status updated", "brokers", brokerIDs, "status", state)
 	return nil
 }
 
-func generateBrokerState(brokerIDs []string, cluster *banzaicloudv1beta1.KafkaCluster, state interface{}) {
+const readForStatusFailed = "could not get config for updating status"
+
+// BrokerChange is a change of the status of brokers. The Set functions build one.
+type BrokerChange struct {
+	// value is what the change sets, for the log.
+	value any
+	apply func(brokerID string, state *banzaicloudv1beta1.BrokerState)
+}
+
+func brokerChange[T any](value T, apply func(*banzaicloudv1beta1.BrokerState, T)) BrokerChange {
+	return BrokerChange{value: value, apply: func(_ string, state *banzaicloudv1beta1.BrokerState) { apply(state, value) }}
+}
+
+// SetExternalListenerConfigNames records the external listener configs that are in use.
+func SetExternalListenerConfigNames(names banzaicloudv1beta1.ExternalListenerConfigNames) BrokerChange {
+	return brokerChange(names, func(state *banzaicloudv1beta1.BrokerState, v banzaicloudv1beta1.ExternalListenerConfigNames) {
+		state.ExternalListenerConfigNames = v
+	})
+}
+
+// SetRackAwarenessState records the rack.
+func SetRackAwarenessState(rack banzaicloudv1beta1.RackAwarenessState) BrokerChange {
+	return brokerChange(rack, func(state *banzaicloudv1beta1.BrokerState, v banzaicloudv1beta1.RackAwarenessState) {
+		state.RackAwarenessState = v
+	})
+}
+
+// SetGracefulActionState replaces the graceful action state. Without VolumeStates the recorded ones are kept.
+func SetGracefulActionState(action banzaicloudv1beta1.GracefulActionState) BrokerChange {
+	return brokerChange(action, func(state *banzaicloudv1beta1.BrokerState, v banzaicloudv1beta1.GracefulActionState) {
+		updated := *v.DeepCopy()
+		if updated.VolumeStates == nil {
+			updated.VolumeStates = state.GracefulActionState.VolumeStates
+		}
+		state.GracefulActionState = updated
+	})
+}
+
+// SetVolumeStates merges the volume states of each broker, by broker ID, into the recorded ones.
+func SetVolumeStates(volumes map[string]map[string]banzaicloudv1beta1.VolumeState) BrokerChange {
+	return BrokerChange{value: volumes, apply: func(brokerID string, state *banzaicloudv1beta1.BrokerState) {
+		if state.GracefulActionState.VolumeStates == nil {
+			state.GracefulActionState.VolumeStates = make(map[string]banzaicloudv1beta1.VolumeState)
+		}
+		maps.Copy(state.GracefulActionState.VolumeStates, volumes[brokerID])
+	}}
+}
+
+// SetConfigurationState records whether the broker runs its configuration.
+func SetConfigurationState(configuration banzaicloudv1beta1.ConfigurationState) BrokerChange {
+	return brokerChange(configuration, func(state *banzaicloudv1beta1.BrokerState, v banzaicloudv1beta1.ConfigurationState) {
+		state.ConfigurationState = v
+	})
+}
+
+// SetPerBrokerConfigurationState records whether the broker runs its per-broker configuration.
+func SetPerBrokerConfigurationState(configuration banzaicloudv1beta1.PerBrokerConfigurationState) BrokerChange {
+	return brokerChange(configuration, func(state *banzaicloudv1beta1.BrokerState, v banzaicloudv1beta1.PerBrokerConfigurationState) {
+		state.PerBrokerConfigurationState = v
+	})
+}
+
+// SetKafkaVersion records the image and version of the broker.
+func SetKafkaVersion(version banzaicloudv1beta1.KafkaVersion) BrokerChange {
+	return brokerChange(version, func(state *banzaicloudv1beta1.BrokerState, v banzaicloudv1beta1.KafkaVersion) {
+		state.Image, state.Version = v.Image, v.Version
+	})
+}
+
+// UpdateBrokerStatus applies the change to the status of each of the brokers and writes it.
+func UpdateBrokerStatus(c client.Client, brokerIDs []string, cluster *banzaicloudv1beta1.KafkaCluster, change BrokerChange, logger logr.Logger) error {
+	ids := strings.Join(brokerIDs, ",")
+	err := writeStatus(context.Background(), c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
+		generateBrokerState(brokerIDs, cluster, change)
+	}, statusErrors{
+		write:      fmt.Sprintf("could not update Kafka broker(s) %s state", ids),
+		read:       readForStatusFailed,
+		writeAgain: fmt.Sprintf("could not update Kafka clusters broker(s) %s state", ids),
+	})
+	if err != nil {
+		return err
+	}
+	logger.V(1).Info("Broker status updated", "brokers", brokerIDs, "status", change.value)
+	return nil
+}
+
+func generateBrokerState(brokerIDs []string, cluster *banzaicloudv1beta1.KafkaCluster, change BrokerChange) {
 	brokersState := cluster.Status.BrokersState
 	if brokersState == nil {
 		brokersState = make(map[string]banzaicloudv1beta1.BrokerState, len(brokerIDs))
 	}
 
 	for _, brokerID := range brokerIDs {
-		brokerState, ok := brokersState[brokerID]
-		if !ok {
-			brokerState = banzaicloudv1beta1.BrokerState{}
-		}
-		switch s := state.(type) {
-		case banzaicloudv1beta1.ExternalListenerConfigNames:
-			brokerState.ExternalListenerConfigNames = s
-		case banzaicloudv1beta1.RackAwarenessState:
-			brokerState.RackAwarenessState = s
-		case banzaicloudv1beta1.GracefulActionState:
-			updated := *s.DeepCopy()
-			if updated.VolumeStates == nil {
-				updated.VolumeStates = brokerState.GracefulActionState.VolumeStates
-			}
-			brokerState.GracefulActionState = updated
-		case map[string]banzaicloudv1beta1.GracefulActionState:
-			state := s[brokerID]
-			brokerState.GracefulActionState = state
-		case banzaicloudv1beta1.ConfigurationState:
-			brokerState.ConfigurationState = s
-		case banzaicloudv1beta1.PerBrokerConfigurationState:
-			brokerState.PerBrokerConfigurationState = s
-		case map[string]banzaicloudv1beta1.VolumeState:
-			if brokerState.GracefulActionState.VolumeStates == nil {
-				brokerState.GracefulActionState.VolumeStates = make(map[string]banzaicloudv1beta1.VolumeState)
-			}
-			for mountPath, volumeState := range s {
-				brokerState.GracefulActionState.VolumeStates[mountPath] = volumeState
-			}
-		case map[string]map[string]banzaicloudv1beta1.VolumeState:
-			state := s[brokerID]
-			if brokerState.GracefulActionState.VolumeStates == nil {
-				brokerState.GracefulActionState.VolumeStates = make(map[string]banzaicloudv1beta1.VolumeState)
-			}
-			for mountPath, volumeState := range state {
-				brokerState.GracefulActionState.VolumeStates[mountPath] = volumeState
-			}
-		case banzaicloudv1beta1.KafkaVersion:
-			brokerState.Image = s.Image
-			brokerState.Version = s.Version
-		}
+		brokerState := brokersState[brokerID]
+		change.apply(brokerID, &brokerState)
 		brokersState[brokerID] = brokerState
 	}
 	cluster.Status.BrokersState = brokersState
@@ -189,149 +235,62 @@ func generateBrokerState(brokerIDs []string, cluster *banzaicloudv1beta1.KafkaCl
 
 // DeleteBrokerStatus deletes the given broker state from the CR
 func DeleteBrokerStatus(c client.Client, brokerID string, cluster *banzaicloudv1beta1.KafkaCluster, logger logr.Logger) error {
-	typeMeta := cluster.TypeMeta
-
-	brokerStatus := cluster.Status.BrokersState
-
-	delete(brokerStatus, brokerID)
-
-	cluster.Status.BrokersState = brokerStatus
-
-	err := c.Status().Update(context.Background(), cluster)
-	if apierrors.IsNotFound(err) {
-		err = c.Update(context.Background(), cluster)
-	}
+	err := writeStatus(context.Background(), c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
+		delete(cluster.Status.BrokersState, brokerID)
+	}, statusErrors{
+		write:      fmt.Sprintf("could not delete Kafka cluster broker %s state ", brokerID),
+		read:       readForStatusFailed,
+		writeAgain: fmt.Sprintf("could not delete Kafka clusters broker %s state ", brokerID),
+	})
 	if err != nil {
-		if !apierrors.IsConflict(err) {
-			return errors.WrapIff(err, "could not delete Kafka cluster broker %s state ", brokerID)
-		}
-		err := c.Get(context.TODO(), types.NamespacedName{
-			Namespace: cluster.Namespace,
-			Name:      cluster.Name,
-		}, cluster)
-		if err != nil {
-			return errors.WrapIf(err, "could not get config for updating status")
-		}
-		brokerStatus = cluster.Status.BrokersState
-
-		delete(brokerStatus, brokerID)
-
-		cluster.Status.BrokersState = brokerStatus
-		err = c.Status().Update(context.Background(), cluster)
-		if apierrors.IsNotFound(err) {
-			err = c.Update(context.Background(), cluster)
-		}
-		if err != nil {
-			return errors.WrapIff(err, "could not delete Kafka clusters broker %s state ", brokerID)
-		}
+		return err
 	}
-
-	// update loses the typeMeta of the config that's used later when setting ownerrefs
-	cluster.TypeMeta = typeMeta
 	logger.Info(fmt.Sprintf("Kafka broker %s state deleted", brokerID))
 	return nil
 }
 
 // DeleteVolumeStatus deletes the given volume state for the given broker from the CR
 func DeleteVolumeStatus(c client.Client, brokerID string, mountPath string, cluster *banzaicloudv1beta1.KafkaCluster, logger logr.Logger) error {
-	typeMeta := cluster.TypeMeta
-
-	brokerStatus := cluster.Status.BrokersState
-
-	if status, ok := brokerStatus[brokerID]; ok {
-		delete(status.GracefulActionState.VolumeStates, mountPath)
-	}
-
-	cluster.Status.BrokersState = brokerStatus
-
-	err := c.Status().Update(context.Background(), cluster)
-	if apierrors.IsNotFound(err) {
-		err = c.Update(context.Background(), cluster)
-	}
+	err := writeStatus(context.Background(), c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
+		delete(cluster.Status.BrokersState[brokerID].GracefulActionState.VolumeStates, mountPath)
+	}, statusErrors{
+		write:      fmt.Sprintf("could not delete Kafka cluster broker %s volume %s state ", brokerID, mountPath),
+		read:       readForStatusFailed,
+		writeAgain: fmt.Sprintf("could not delete Kafka clusters broker %s volume %s state ", brokerID, mountPath),
+	})
 	if err != nil {
-		if !apierrors.IsConflict(err) {
-			return errors.WrapIff(err, "could not delete Kafka cluster broker %s volume %s state ", brokerID, mountPath)
-		}
-		err := c.Get(context.TODO(), types.NamespacedName{
-			Namespace: cluster.Namespace,
-			Name:      cluster.Name,
-		}, cluster)
-		if err != nil {
-			return errors.WrapIf(err, "could not get config for updating status")
-		}
-		brokerStatus = cluster.Status.BrokersState
-
-		if status, ok := brokerStatus[brokerID]; ok {
-			delete(status.GracefulActionState.VolumeStates, mountPath)
-		}
-
-		cluster.Status.BrokersState = brokerStatus
-		err = c.Status().Update(context.Background(), cluster)
-		if apierrors.IsNotFound(err) {
-			err = c.Update(context.Background(), cluster)
-		}
-		if err != nil {
-			return errors.WrapIff(err, "could not delete Kafka clusters broker %s volume %s state ", brokerID, mountPath)
-		}
+		return err
 	}
-
-	// update loses the typeMeta of the config that's used later when setting ownerrefs
-	cluster.TypeMeta = typeMeta
 	logger.Info(fmt.Sprintf("Kafka broker %s volume %s state deleted", brokerID, mountPath))
 	return nil
 }
 
-// rollingUpgradeErrorCount is the state that UpdateCRStatus writes for the error count of the rolling upgrade.
-type rollingUpgradeErrorCount int
+// UpdateClusterState records the state of the cluster.
+func UpdateClusterState(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, state banzaicloudv1beta1.ClusterState, logger logr.Logger) error {
+	return updateCRStatus(c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
+		cluster.Status.State = state
+	}, state, logger)
+}
 
-// UpdateCRStatus updates the cluster state
-func UpdateCRStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, state interface{}, logger logr.Logger) error {
-	typeMeta := cluster.TypeMeta
+// UpdateCruiseControlTopicStatus records the status of the Cruise Control topic.
+func UpdateCruiseControlTopicStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, status banzaicloudv1beta1.CruiseControlTopicStatus, logger logr.Logger) error {
+	return updateCRStatus(c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
+		cluster.Status.CruiseControlTopicStatus = status
+	}, status, logger)
+}
 
-	switch s := state.(type) {
-	case banzaicloudv1beta1.ClusterState:
-		cluster.Status.State = s
-	case banzaicloudv1beta1.CruiseControlTopicStatus:
-		cluster.Status.CruiseControlTopicStatus = s
-	case rollingUpgradeErrorCount:
-		cluster.Status.RollingUpgrade.ErrorCount = int(s)
-	}
-
-	err := c.Status().Update(context.Background(), cluster)
-	if apierrors.IsNotFound(err) {
-		err = c.Update(context.Background(), cluster)
-	}
+// updateCRStatus writes a change of the cluster-wide status. logged is what the change sets.
+func updateCRStatus(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster,
+	change func(*banzaicloudv1beta1.KafkaCluster), logged any, logger logr.Logger) error {
+	err := writeStatus(context.Background(), c, cluster, change, statusErrors{
+		write:      "could not update CR state",
+		read:       readForStatusFailed,
+		writeAgain: "could not update CR state",
+	})
 	if err != nil {
-		if !apierrors.IsConflict(err) {
-			return errors.WrapIf(err, "could not update CR state")
-		}
-		err := c.Get(context.TODO(), types.NamespacedName{
-			Namespace: cluster.Namespace,
-			Name:      cluster.Name,
-		}, cluster)
-		if err != nil {
-			return errors.WrapIf(err, "could not get config for updating status")
-		}
-		switch s := state.(type) {
-		case banzaicloudv1beta1.ClusterState:
-			cluster.Status.State = s
-		case banzaicloudv1beta1.CruiseControlTopicStatus:
-			cluster.Status.CruiseControlTopicStatus = s
-		case rollingUpgradeErrorCount:
-			cluster.Status.RollingUpgrade.ErrorCount = int(s)
-		}
-
-		err = c.Status().Update(context.Background(), cluster)
-		if apierrors.IsNotFound(err) {
-			err = c.Update(context.Background(), cluster)
-		}
-		if err != nil {
-			return errors.WrapIf(err, "could not update CR state")
-		}
+		return err
 	}
-	// update loses the typeMeta of the config that's used later when setting ownerrefs
-	cluster.TypeMeta = typeMeta
-	logger.Info("CR status updated", "status", state)
+	logger.Info("CR status updated", "status", logged)
 	return nil
 }
 
@@ -361,85 +320,36 @@ func UpdateClusterStatus(ctx context.Context, c client.Client, cluster *banzaicl
 
 // UpdateRollingUpgradeState updates the state of the cluster with rolling upgrade info
 func UpdateRollingUpgradeState(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, time time.Time, logger logr.Logger) error {
-	typeMeta := cluster.TypeMeta
-
 	timeStamp := time.Format("2006-01-02 15:04:05")
-	cluster.Status.RollingUpgrade.LastSuccess = timeStamp
-
-	err := c.Status().Update(context.Background(), cluster)
-	if apierrors.IsNotFound(err) {
-		err = c.Update(context.Background(), cluster)
-	}
-	if err != nil {
-		if !apierrors.IsConflict(err) {
-			return errors.WrapIf(err, "could not update rolling upgrade state")
-		}
-		err := c.Get(context.TODO(), types.NamespacedName{
-			Namespace: cluster.Namespace,
-			Name:      cluster.Name,
-		}, cluster)
-		if err != nil {
-			return errors.WrapIf(err, "could not get config for updating status")
-		}
-
+	err := writeStatus(context.Background(), c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
 		cluster.Status.RollingUpgrade.LastSuccess = timeStamp
-
-		err = c.Status().Update(context.Background(), cluster)
-		if apierrors.IsNotFound(err) {
-			err = c.Update(context.Background(), cluster)
-		}
-		if err != nil {
-			return errors.WrapIf(err, "could not update rolling upgrade state")
-		}
+	}, statusErrors{
+		write:      "could not update rolling upgrade state",
+		read:       readForStatusFailed,
+		writeAgain: "could not update rolling upgrade state",
+	})
+	if err != nil {
+		return err
 	}
-	// update loses the typeMeta of the config that's used later when setting ownerrefs
-	cluster.TypeMeta = typeMeta
 	logger.Info("Rolling upgrade status updated", "status", timeStamp)
 	return nil
 }
 
 func UpdateListenerStatuses(ctx context.Context, c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, intListenerStatuses, extListenerStatuses map[string]banzaicloudv1beta1.ListenerStatusList) error {
-	logger := logr.FromContextOrDiscard(ctx)
-
-	typeMeta := cluster.TypeMeta
-
-	cluster.Status.ListenerStatuses = banzaicloudv1beta1.ListenerStatuses{
-		InternalListeners: intListenerStatuses,
-		ExternalListeners: extListenerStatuses,
-	}
-
-	err := c.Status().Update(ctx, cluster)
-	if apierrors.IsNotFound(err) {
-		err = c.Update(ctx, cluster)
-	}
-	if err != nil {
-		if !apierrors.IsConflict(err) {
-			return errors.WrapIf(err, "could not update listener status")
-		}
-		err := c.Get(ctx, types.NamespacedName{
-			Namespace: cluster.Namespace,
-			Name:      cluster.Name,
-		}, cluster)
-		if err != nil {
-			return errors.WrapIf(err, "could not get config for updating listener status")
-		}
-
+	err := writeStatus(ctx, c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
 		cluster.Status.ListenerStatuses = banzaicloudv1beta1.ListenerStatuses{
 			InternalListeners: intListenerStatuses,
 			ExternalListeners: extListenerStatuses,
 		}
-
-		err = c.Status().Update(ctx, cluster)
-		if apierrors.IsNotFound(err) {
-			err = c.Update(ctx, cluster)
-		}
-		if err != nil {
-			return errors.WrapIf(err, "could not update listener statuses")
-		}
+	}, statusErrors{
+		write:      "could not update listener status",
+		read:       "could not get config for updating listener status",
+		writeAgain: "could not update listener statuses",
+	})
+	if err != nil {
+		return err
 	}
-	// update loses the typeMeta of the config that's used later when setting ownerrefs
-	cluster.TypeMeta = typeMeta
-	logger.Info("updated listener statuses")
+	logr.FromContextOrDiscard(ctx).Info("updated listener statuses")
 	return nil
 }
 

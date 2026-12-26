@@ -157,6 +157,24 @@ func TestRemoveDisksParamsCurrentlyOnline(t *testing.T) {
 			expectedValid: false,
 		},
 		{
+			testName:      "an empty parameter names no log dir",
+			params:        map[string]string{scale.ParamBrokerIDAndLogDirs: ""},
+			expectedValid: true,
+		},
+		{
+			testName:      "a broker ID without a log dir is skipped",
+			params:        map[string]string{scale.ParamBrokerIDAndLogDirs: "0"},
+			expectedValid: true,
+		},
+		{
+			testName: "a log dir that contains a dash",
+			params:   map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs-2/kafka"},
+			logDirsByBroker: map[string]map[scale.LogDirState][]string{
+				"0": {scale.LogDirStateOnline: {"/kafka-logs-2/kafka"}},
+			},
+			expectedValid: true,
+		},
+		{
 			testName: "the broker is entirely absent from Cruise Control's current view",
 			params: map[string]string{
 				scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs2/kafka",

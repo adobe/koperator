@@ -68,6 +68,10 @@ help: ## Display this help.
 
 all: test manager ## Run 'test' and 'manager' targets.
 
+.PHONY: compare-generated
+compare-generated: ## Show how the generated Kubernetes objects differ from those of BASE=<commit or tag>.
+	./scripts/compare-generated.sh "$(BASE)"
+
 .PHONY: check
 check: test lint ## Run tests and linters
 

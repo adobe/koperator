@@ -31,6 +31,7 @@ limitations under the License.
 package tests
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -71,6 +72,9 @@ import (
 var k8sClient client.Client
 var csrClient *csrclient.CertificatesV1Client
 var testEnv *envtest.Environment
+
+// stopManager stops the manager and waits for it. The API server waits up to a minute for open watches when it stops.
+var stopManager func()
 var mockKafkaClients map[types.NamespacedName]kafkaclient.KafkaClient
 var cruiseControlOperationReconciler controllers.CruiseControlOperationReconciler
 var kafkaClusterCCReconciler controllers.CruiseControlTaskReconciler
@@ -163,7 +167,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 		KafkaClientProvider: kafkaclient.NewMockProvider(),
 	}
 
-	err = controllers.SetupKafkaClusterWithManager(mgr, true).Complete(&kafkaClusterReconciler)
+	err = controllers.SetupKafkaClusterWithManager(mgr, true, nil).Complete(&kafkaClusterReconciler)
 	Expect(err).NotTo(HaveOccurred())
 
 	kafkaTopicReconciler := &controllers.KafkaTopicReconciler{
@@ -212,10 +216,17 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	Expect(err).NotTo(HaveOccurred())
 
 	// +kubebuilder:scaffold:builder
+	mgrCtx, cancel := context.WithCancel(ctrl.SetupSignalHandler())
+	stopped := make(chan struct{})
+	stopManager = func() {
+		cancel()
+		<-stopped
+	}
 	go func() {
+		defer close(stopped)
 		defer GinkgoRecover()
 		ctrl.Log.Info("starting manager")
-		err = mgr.Start(ctrl.SetupSignalHandler())
+		err = mgr.Start(mgrCtx)
 		Expect(err).ToNot(HaveOccurred())
 	}()
 
@@ -245,6 +256,9 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 
 var _ = AfterSuite(func() {
 	By("tearing down the test environment")
+	if stopManager != nil {
+		stopManager()
+	}
 	err := testEnv.Stop()
 	Expect(err).ToNot(HaveOccurred())
 })

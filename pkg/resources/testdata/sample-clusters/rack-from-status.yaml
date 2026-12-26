@@ -1,0 +1,83 @@
+apiVersion: kafka.banzaicloud.io/v1beta1
+kind: KafkaCluster
+metadata:
+  name: kafka
+  namespace: kafka
+  uid: 00000000-0000-0000-0000-000000000001
+spec:
+  rollingUpgradeConfig:
+    failureThreshold: 1
+    concurrentBrokerRestartCountPerRack: 1
+  zkAddresses: ["zk:2181"]
+  headlessServiceEnabled: true
+  rackAwareness:
+    labels: [topology.kubernetes.io/zone]
+  cruiseControlConfig:
+    topicConfig:
+      partitions: 3
+      replicationFactor: 3
+    config: |
+      num.metric.fetchers=1
+    clusterConfig: |
+      {"min.insync.replicas": 2}
+  disruptionBudget:
+    create: true
+    budget: "1"
+  listenersConfig:
+    internalListeners:
+      - type: plaintext
+        name: internal
+        containerPort: 29092
+        usedForInnerBrokerCommunication: true
+    externalListeners:
+      - type: plaintext
+        name: external
+        containerPort: 9094
+        externalStartingPort: 32000
+        accessMethod: NodePort
+        hostnameOverride: kafka.example.com
+  brokerConfigGroups:
+    default:
+      storageConfigs:
+        - mountPath: /kafka-logs
+          pvcSpec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 10Gi
+        - mountPath: /kafka-logs2/
+          pvcSpec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 20Gi
+  brokers:
+    - id: 0
+      brokerConfigGroup: default
+    - id: 1
+      brokerConfigGroup: default
+    - id: 2
+      brokerConfigGroup: default
+      readOnlyConfig: |
+        num.io.threads=4
+status:
+  cruiseControlTopicStatus: CruiseControlTopicReady
+  brokersState:
+    "0":
+      rackAwarenessState: "broker.rack=rack-0\n"
+      version: "3.9.0"
+      configurationState: ConfigInSync
+      perBrokerConfigurationState: PerBrokerConfigInSync
+      gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded, volumeStates: {}}
+    "1":
+      rackAwarenessState: "broker.rack=rack-1\n"
+      version: "3.9.0"
+      configurationState: ConfigInSync
+      perBrokerConfigurationState: PerBrokerConfigInSync
+      gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded, volumeStates: {}}
+    "2":
+      rackAwarenessState: "broker.rack=rack-2\n"
+      version: "3.9.0"
+      configurationState: ConfigInSync
+      perBrokerConfigurationState: PerBrokerConfigInSync
+      gracefulActionState: {cruiseControlState: GracefulUpscaleSucceeded, volumeStates: {}}
