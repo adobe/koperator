@@ -98,6 +98,12 @@ ssl.client.auth=modified_value_4
 			DesiredConfigs: "listener.security.protocol.map=listener1:protocol1,listener2:protocol2",
 			Result:         true,
 		},
+		{
+			Description:    "a changed address does not restart a KRaft node",
+			CurrentConfigs: "node.id=1\nprocess.roles=broker\nadvertised.listeners=EXTERNAL://:31017",
+			DesiredConfigs: "node.id=1\nprocess.roles=broker\nadvertised.listeners=EXTERNAL://172.18.0.3:31017",
+			Result:         true,
+		},
 	}
 	logger := util.CreateLogger(false, false)
 	for i, testCase := range testCases {

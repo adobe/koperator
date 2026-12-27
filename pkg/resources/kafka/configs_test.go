@@ -17,6 +17,8 @@ package kafka
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 
 	"emperror.dev/errors"
@@ -83,6 +85,57 @@ func TestReconcilePerBrokerDynamicConfigReturnsStatusWriteFailure(t *testing.T) 
 				&corev1.ConfigMap{Data: map[string]string{kafka.ConfigPropertyName: ""}}, logr.Discard())
 
 			require.ErrorIs(t, err, writeErr)
+		})
+	}
+}
+
+// brokerConfigKafka records the per-broker config that is written.
+type brokerConfigKafka struct {
+	kafkaclient.KafkaClient
+	written map[string]*string
+}
+
+func (k *brokerConfigKafka) NewFromCluster(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	return k, func() {}, nil
+}
+
+func (k *brokerConfigKafka) DescribePerBrokerConfig(int32, []string) ([]kafkaclient.ConfigEntry, error) {
+	if k.written == nil {
+		return []kafkaclient.ConfigEntry{{Name: "max.connections", Value: "1"}}, nil
+	}
+	return nil, nil
+}
+
+func (k *brokerConfigKafka) AlterPerBrokerConfig(_ int32, config map[string]*string, _ bool) error {
+	k.written = config
+	return nil
+}
+
+func TestReconcilePerBrokerDynamicConfigAdvertisedListeners(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		node    string
+		written []string
+	}{
+		{"ZooKeeper", "broker.id=0", []string{"max.connections", "listeners", "advertised.listeners"}},
+		{"KRaft", "node.id=0\nprocess.roles=broker", []string{"max.connections", "listeners"}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			cluster := &v1beta1.KafkaCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+				Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{
+					"0": {PerBrokerConfigurationState: v1beta1.PerBrokerConfigOutOfSync},
+				}},
+			}
+			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).Build()
+			kClient := &brokerConfigKafka{}
+
+			err := New(c, c, cluster, kClient).reconcilePerBrokerDynamicConfig(0, &v1beta1.BrokerConfig{Config: "max.connections=2"},
+				&corev1.ConfigMap{Data: map[string]string{kafka.ConfigPropertyName: testCase.node +
+					"\nlisteners=INTERNAL://:29092\nadvertised.listeners=INTERNAL://kafka-0:29092"}}, logr.Discard())
+
+			require.NoError(t, err)
+			require.ElementsMatch(t, testCase.written, slices.Collect(maps.Keys(kClient.written)))
 		})
 	}
 }
