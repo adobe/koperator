@@ -63,7 +63,7 @@ jobs:
           IMAGE_VERSION: ${{ steps.kafka_version.outputs.kafka_version }}
         run: |
           set -euo pipefail
-          if [[ ! "$IMAGE_VERSION" =~ ^([0-9]+\.[0-9]+)-([0-9]+\.[0-9]+\.[0-9]+)(-rc[0-9]+)?(-jdk[0-9]+\.[0-9]+\.[0-9]+)?$ ]]; then
+          if [[ ! "$IMAGE_VERSION" =~ ^([0-9]+\.[0-9]+)-([0-9]+\.[0-9]+\.[0-9]+)(-rc[0-9]+)?(-jdk[0-9]+(\.[0-9]+){2,3})?$ ]]; then
             echo "::error::Expected kafka-<scala>-<kafka>[-rc<number>][-jdk<version>] release tag"
             exit 1
           fi

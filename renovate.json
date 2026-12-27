@@ -205,10 +205,9 @@
       "matchPackageNames": [
         "ghcr.io/adobe/koperator/kafka"
       ],
-      "matchCurrentValue": "/^\\d+\\.\\d+-\\d+\\.\\d+\\.\\d+(-jdk\\d+\\.\\d+\\.\\d+)?$/",
-      "allowedVersions": "/^\\d+\\.\\d+-3\\.\\d+\\.\\d+-jdk25\\.\\d+\\.\\d+$/",
-      "versioning": "regex:^(?<compatibility>\\d+\\.\\d+)-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-jdk(?<build>\\d+)\\.\\d+\\.(?<revision>\\d+))?$",
-      "description": "Tag format is <scala_version>-<kafka_version>[-jdk<jdk_version>]. Preserve the Scala compatibility prefix and compare Kafka major/minor/patch followed by JDK major/update. Only propose Kafka 3.x images on Java 25 LTS, independently of the Kafka 4.x migration. Existing Java 21 pins remain usable until a Java 25 image is published."
+      "matchCurrentValue": "/^\\d+\\.\\d+-\\d+\\.\\d+\\.\\d+(-jdk\\d+\\.\\d+\\.\\d+(\\.\\d+)?)?$/",
+      "versioning": "regex:^(?<compatibility>\\d+\\.\\d+-\\d+)\\.(?<major>\\d+)\\.(?<minor>\\d+)(?:-jdk(?<patch>\\d+)\\.\\d+\\.(?<build>\\d+)(?:\\.(?<revision>\\d+))?)?$",
+      "description": "Tag format is <scala_version>-<kafka_version>[-jdk<jdk_version>]. The JDK version has three or four numbers (21.0.12, 21.0.13.1). Renovate compares at most five numbers, so the Scala version and the Kafka major are the compatibility prefix, and Kafka minor/patch are followed by JDK major/update/patch. The prefix also keeps Kafka 3.x images on 3.x: Kafka 4.x is a migration."
     },
     {
       "groupName": "kafka docker images (major)",
