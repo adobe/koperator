@@ -254,8 +254,7 @@
         "authProxy": {
           "type": "object",
           "required": [
-            "image",
-            "serviceAccount"
+            "image"
           ],
           "properties": {
             "enabled": {
@@ -278,23 +277,6 @@
                   "type": "string"
                 },
                 "pullPolicy": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              }
-            },
-            "serviceAccount": {
-              "type": "object",
-              "properties": {
-                "create": {
-                  "type": [
-                    "boolean",
-                    "null"
-                  ]
-                },
-                "name": {
                   "type": [
                     "string",
                     "null"

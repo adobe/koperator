@@ -43,17 +43,6 @@ Compute operator deployment serviceAccountName key
 {{- end -}}
 
 {{/*
-Compute operator prometheus metrics auth proxy service account
-*/}}
-{{- define "operator.metricsAuthProxy.serviceAccountName" -}}
-{{- if .Values.prometheusMetrics.authProxy.serviceAccount.create -}}
-{{ default "default" .Values.prometheusMetrics.authProxy.serviceAccount.name }}
-{{- else -}}
-{{ default "default" .Values.prometheusMetrics.authProxy.serviceAccount.name }}
-{{- end -}}
-{{- end -}}
-
-{{/*
 Sidecar implementation details
 */}}
 {{- define "chart.additionalSidecars"}}
