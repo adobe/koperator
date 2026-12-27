@@ -183,8 +183,8 @@
       "matchPackageNames": [
         "apache/kafka"
       ],
-      "allowedVersions": ">=4.2.2 <4.3.0",
-      "description": "Keep distribution updates on the 4.2 line; later minor/major versions require separate validation."
+      "allowedVersions": ">=4.2.2 <4.4.0",
+      "description": "Keep distribution updates on 4.3 or older; later minor/major versions require separate validation."
     },
     {
       "matchCurrentValue": "/^\\d+\\.\\d+\\.\\d+-ado?be-\\d+$/",
