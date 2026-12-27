@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -123,36 +124,65 @@ func (k *kafkaClient) ListUserACLs() ([]ACL, error) {
 	return acls, nil
 }
 
-// DeleteUserACLs sends the existing topic DELETE filter for the given principal.
-func (k *kafkaClient) DeleteUserACLs(dn string, patternType v1alpha1.KafkaPatternType) error {
+// DeleteUserACLs deletes exactly the given ACLs, which have the format of KafkaUser status.acls.
+func (k *kafkaClient) DeleteUserACLs(acls []string) error {
 	req := kmsg.NewPtrDeleteACLsRequest()
-	req.Filters = []kmsg.DeleteACLsRequestFilter{{
-		Principal:           &dn,
-		ResourcePatternType: aclPatternType(patternType),
-		Operation:           kmsg.ACLOperationDelete,
-		ResourceType:        kmsg.ACLResourceTypeTopic,
-		PermissionType:      kmsg.ACLPermissionTypeAny,
-	}}
-	var result kmsg.DeleteACLsResponseResult
-	if err := k.retryACLControllerChange(func(ctx context.Context, broker *kgo.Broker) error {
+	var err error
+	if req.Filters, err = aclDeleteFilters(acls); err != nil || len(req.Filters) == 0 {
+		return err
+	}
+	err = k.retryACLControllerChange(func(ctx context.Context, broker *kgo.Broker) error {
 		resp, err := req.RequestWith(ctx, broker)
 		if err != nil {
 			return err
 		}
-		if len(resp.Results) != 1 {
-			return fmt.Errorf("received %d results for one ACL delete filter", len(resp.Results))
+		if len(resp.Results) != len(req.Filters) {
+			return fmt.Errorf("received %d results for %d ACL delete filters", len(resp.Results), len(req.Filters))
 		}
-		result = resp.Results[0]
-		return brokerResponseError(result.ErrorCode, result.ErrorMessage)
-	}); err != nil {
-		return err
-	}
-	for _, match := range result.MatchingACLs {
-		if err := brokerResponseError(match.ErrorCode, match.ErrorMessage); err != nil {
-			return err
+		for _, result := range resp.Results {
+			if err := brokerResponseError(result.ErrorCode, result.ErrorMessage); err != nil {
+				return err
+			}
+			for _, match := range result.MatchingACLs {
+				if err := brokerResponseError(match.ErrorCode, match.ErrorMessage); err != nil {
+					return err
+				}
+			}
 		}
+		return nil
+	})
+	// Without an authorizer, ACLs have no effect and Kafka refuses to delete them. Do not block the KafkaUser because of that.
+	if errors.Is(err, kerr.SecurityDisabled) {
+		log.Info("Kafka has no authorizer, so it did not delete the ACLs. ACLs from an earlier authorizer stay stored", "acls", acls)
+		return nil
 	}
-	return nil
+	return err
+}
+
+// userACL matches the ACLs that CreateUserACLs can create. The principal can contain commas.
+var userACL = regexp.MustCompile(`^(User:.+),(Topic|Group),(LITERAL|PREFIXED),(.+),(\w+),Allow,\*$`)
+
+// aclDeleteFilters skips ACLs that CreateUserACLs cannot create, such as the pattern type ANY: as a filter, it would also
+// match the ACLs of others.
+func aclDeleteFilters(acls []string) ([]kmsg.DeleteACLsRequestFilter, error) {
+	var filters []kmsg.DeleteACLsRequestFilter
+	for _, acl := range acls {
+		fields := userACL.FindStringSubmatch(acl)
+		if fields == nil {
+			continue
+		}
+		resourceType, typeErr := kmsg.ParseACLResourceType(fields[2])
+		patternType, patternErr := kmsg.ParseACLResourcePatternType(fields[3])
+		operation, operationErr := kmsg.ParseACLOperation(fields[5])
+		if err := errors.Join(typeErr, patternErr, operationErr); err != nil {
+			return nil, fmt.Errorf("parse ACL %q: %w", acl, err)
+		}
+		filters = append(filters, kmsg.DeleteACLsRequestFilter{
+			ResourceType: resourceType, ResourceName: &fields[4], ResourcePatternType: patternType,
+			Principal: &fields[1], Host: kmsg.StringPtr("*"), Operation: operation, PermissionType: kmsg.ACLPermissionTypeAllow,
+		})
+	}
+	return filters, nil
 }
 
 func (k *kafkaClient) retryACLControllerChange(request func(context.Context, *kgo.Broker) error) error {

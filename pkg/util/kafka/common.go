@@ -46,6 +46,9 @@ var PerBrokerConfigs = []string{
 // commonACLString is the raw representation of an ACL allowing Describe on a Topic
 var commonACLString = "User:%s,Topic,%s,%s,Describe,Allow,*"
 
+// describeConfigsACLString is the raw representation of an ACL allowing DescribeConfigs on a Topic
+var describeConfigsACLString = "User:%s,Topic,%s,%s,DescribeConfigs,Allow,*"
+
 // createACLString is the raw representation of an ACL allowing Create on a Topic
 var createACLString = "User:%s,Topic,%s,%s,Create,Allow,*"
 
@@ -67,9 +70,11 @@ func GrantsToACLStrings(dn string, grants []v1alpha1.UserTopicGrant) []string {
 			x.PatternType = v1alpha1.KafkaPatternTypeDefault
 		}
 		patternType := strings.ToUpper(string(x.PatternType))
-		cmn := fmt.Sprintf(commonACLString, dn, patternType, x.TopicName)
-		if !apiutil.StringSliceContains(acls, cmn) {
-			acls = append(acls, cmn)
+		for _, format := range []string{commonACLString, describeConfigsACLString} {
+			cmn := fmt.Sprintf(format, dn, patternType, x.TopicName)
+			if !apiutil.StringSliceContains(acls, cmn) {
+				acls = append(acls, cmn)
+			}
 		}
 		switch x.AccessType {
 		case v1alpha1.KafkaAccessTypeRead:

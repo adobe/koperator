@@ -156,11 +156,19 @@ func (m *mockKafkaClient) ListUserACLs() ([]ACL, error) {
 	return slices.Collect(maps.Keys(m.acls)), nil
 }
 
-func (m *mockKafkaClient) DeleteUserACLs(_ string, _ v1alpha1.KafkaPatternType) error {
+func (m *mockKafkaClient) DeleteUserACLs(acls []string) error {
+	filters, err := aclDeleteFilters(acls)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// The controller test fixture calls this method to reset the mock.
-	clear(m.acls)
+	for _, filter := range filters {
+		delete(m.acls, ACL{
+			ResourceType: filter.ResourceType.String(), ResourceName: *filter.ResourceName, PatternType: filter.ResourcePatternType.String(),
+			Principal: *filter.Principal, Host: *filter.Host, Operation: filter.Operation.String(), Permission: filter.PermissionType.String(),
+		})
+	}
 	return nil
 }
 
