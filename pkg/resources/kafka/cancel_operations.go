@@ -83,7 +83,7 @@ func (r *Reconciler) cancelAdditionOfRemovedBrokers(ctx context.Context, removed
 	for _, brokerID := range adding {
 		pod := removed[brokerID]
 		if slices.Contains(available, brokerID) ||
-			(pod != nil && (pod.DeletionTimestamp != nil || r.isRecoverableFailedBrokerPod(pod))) {
+			(pod != nil && (pod.DeletionTimestamp != nil || isBrokerPodFailed(pod))) {
 			drain = append(drain, brokerID)
 		} else {
 			// Unknown to Cruise Control: handled like a broker that waits for its add, which is removed once Kafka

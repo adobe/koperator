@@ -232,10 +232,10 @@ func logDirOfMount(kafkaClient kafkaclient.KafkaClient, brokerID, mountPath stri
 	return kafkaclient.LogDir{}, false, nil
 }
 
-// isBrokerAlive reports whether the broker has a ready pod and Kafka counts it as live. If Kafka cannot tell,
-// a broker with a ready pod is considered alive.
+// isBrokerAlive reports whether Kafka runs in the pod and counts the broker as live. If Kafka cannot tell, a broker that
+// runs is considered alive.
 func (d *dataCheck) isBrokerAlive(brokerID string, pod *corev1.Pod) bool {
-	if !isPodServing(pod) {
+	if !isKafkaRunning(pod) {
 		return false
 	}
 	alive := true
@@ -258,10 +258,10 @@ func (d *dataCheck) isDiskAlive(ctx context.Context, brokerID, mountPath string)
 	)); err != nil {
 		return false, errors.WrapIfWithDetails(err, "could not list pods of broker", "id", brokerID)
 	}
-	ready := slices.ContainsFunc(filterManagedBrokerPods(pods.Items, d.cluster), func(pod corev1.Pod) bool {
-		return isPodServing(&pod)
+	running := slices.ContainsFunc(filterManagedBrokerPods(pods.Items, d.cluster), func(pod corev1.Pod) bool {
+		return isKafkaRunning(&pod)
 	})
-	if !ready {
+	if !running {
 		return false, nil
 	}
 	alive := true

@@ -18,15 +18,12 @@ import (
 	"context"
 	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	apiutil "github.com/banzaicloud/koperator/api/util"
 	banzaiv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
@@ -78,7 +75,7 @@ func (r *Reconciler) collectBrokerPodStates(pods []corev1.Pod) brokerPodStates {
 		if !kafkautils.IsManagedByCluster(pod, r.KafkaCluster) {
 			continue
 		}
-		if r.isRecoverableFailedBrokerPod(pod) {
+		if isBrokerPodFailed(pod) {
 			states.failed[brokerID] = struct{}{}
 		} else if isNeverStartedPendingBrokerPod(pod) {
 			states.neverStartedPending[brokerID] = pod
@@ -90,32 +87,11 @@ func (r *Reconciler) collectBrokerPodStates(pods []corev1.Pod) brokerPodStates {
 	return states
 }
 
-// stoppedHelperBreaksServiceReachability reports whether a non-Ready broker Pod loses Service
-// reachability (per-broker Service without PublishNotReadyAddresses). Headless broker Pods set
-// Spec.Subdomain and stay reachable through their headless Service even when not Ready, regardless
-// of the cluster's current HeadlessServiceEnabled flag.
-//
-// Known edge case: a leaving broker keeps its existing per-broker Service as-is, so it does not
-// pick up a later spec.publishNotReadyAddresses change. If publishNotReadyAddresses is flipped from
-// false to true during removal and a helper container of that broker stops afterwards, this check
-// treats the broker as reachable even though its Service still drops not-Ready endpoints; removal
-// can stall until the Pod is deleted or publishNotReadyAddresses is reverted to false.
-func (r *Reconciler) stoppedHelperBreaksServiceReachability(pod *corev1.Pod) bool {
-	return pod.Spec.Subdomain == "" && !r.KafkaCluster.Spec.PublishNotReadyAddresses
-}
-
 // Broker pods use RestartPolicy: Never, so any PodFailed phase is terminal regardless of Reason.
 // Helper containers are excluded so a helper exit does not trigger immediate broker replacement.
 func isBrokerPodFailed(pod *corev1.Pod) bool {
 	return pod.Status.Phase == corev1.PodFailed ||
 		k8sutil.IsPodContainsTerminatedContainerByName(pod, kafkaContainerName)
-}
-
-func (r *Reconciler) isRecoverableFailedBrokerPod(pod *corev1.Pod) bool {
-	if isBrokerPodFailed(pod) {
-		return true
-	}
-	return r.stoppedHelperBreaksServiceReachability(pod) && k8sutil.IsPodContainsTerminatedOtherContainer(pod, kafkaContainerName)
 }
 
 func isNativeSidecarInitContainer(initContainers []corev1.Container, name string) bool {
@@ -229,7 +205,7 @@ func (r *Reconciler) classifyBrokerPodUpdate(log logr.Logger, desiredPod, curren
 		bypassBackoff: intentChanged || brokerState.ConfigurationState == banzaiv1beta1.ConfigOutOfSync,
 	}
 
-	if r.isRecoverableFailedBrokerPod(currentPod) {
+	if isBrokerPodFailed(currentPod) {
 		decision.action = brokerPodActionRecoverFailed
 		return decision
 	}
@@ -334,25 +310,6 @@ func (r *Reconciler) recoverBrokerPod(log logr.Logger, currentPod *corev1.Pod, d
 	if currentPod.DeletionTimestamp != nil {
 		return nil
 	}
-	if decision.stoppedHelper && r.KafkaCluster.Spec.KRaftMode {
-		podList := &corev1.PodList{}
-		matchingLabels := client.MatchingLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name))
-		if err := r.DirectClient.List(context.TODO(), podList,
-			client.ListOption(client.InNamespace(r.KafkaCluster.Namespace)),
-			client.ListOption(matchingLabels),
-		); err != nil {
-			return errors.WrapIf(err, "failed to list broker pods for KRaft controller quorum check")
-		}
-		if blockingControllers := r.controllersBlockingKRaftQuorum(filterManagedBrokerPods(podList.Items, r.KafkaCluster), currentPod); len(blockingControllers) > 0 {
-			log.Info("waiting for KRaft controllers to rejoin quorum before replacing broker pod",
-				banzaiv1beta1.BrokerIdLabelKey, brokerID,
-				"notReadyControllerBrokerIDs", strings.Join(blockingControllers, ","))
-			return errorfactory.BrokerRecoveryBackoff{
-				Err:          errors.New("KRaft controller quorum is not stable yet"),
-				RequeueAfter: 15 * time.Second,
-			}
-		}
-	}
 	if err := r.checkPodRecoveryBackoff(log, currentPod, brokerID, decision.bypassBackoff); err != nil {
 		return err
 	}
@@ -371,11 +328,7 @@ func (r *Reconciler) logBrokerPodUpdateReason(log logr.Logger, desiredType refle
 	case decision.podTainted:
 		log.Info("pod has tainted labels, deleting it")
 	case decision.stoppedHelper:
-		if decision.action == brokerPodActionRecoverFailed {
-			log.Info("helper container terminated, replacing broker pod")
-		} else {
-			log.Info("helper container terminated, scheduling rolling upgrade")
-		}
+		log.Info("helper container terminated, scheduling rolling upgrade")
 	case len(decision.patchBytes) > 0 && string(decision.patchBytes) != "{}":
 		log.Info("kafka pod spec changed")
 		log.V(1).Info("kafka pod spec patch", "patch", string(decision.patchBytes))

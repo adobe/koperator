@@ -119,6 +119,7 @@ func expectContourClusterIpAnycastSvc(ctx context.Context, kafkaCluster *v1beta1
 	}).Should(Succeed())
 
 	Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+	Expect(svc.Spec.PublishNotReadyAddresses).To(BeTrue())
 	Expect(svc.Spec.Ports).To(HaveLen(1))
 	Expect(svc.Spec.Ports[0].Port).To(Equal(*eListener.AnyCastPort))
 	Expect(svc.Spec.Ports[0].TargetPort).To(Equal(intstr.FromInt(int(eListener.ContainerPort))))
@@ -137,6 +138,7 @@ func expectContourClusterIpBrokerSvc(ctx context.Context, kafkaCluster *v1beta1.
 			return err
 		}).Should(Succeed())
 		Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+		Expect(svc.Spec.PublishNotReadyAddresses).To(BeTrue())
 		Expect(svc.Spec.Ports).To(HaveLen(1))
 		Expect(svc.Spec.Ports[0].Port).To(Equal(*eListener.AnyCastPort))
 		Expect(svc.Spec.Ports[0].TargetPort).To(Equal(intstr.FromInt(int(eListener.ContainerPort))))

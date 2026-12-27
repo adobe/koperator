@@ -251,3 +251,41 @@ func TestUnsetDataStateKeepsData(t *testing.T) {
 	var state dataState
 	require.Equal(t, dataUnknown, state)
 }
+
+// A broker that runs but has not opened its port, for example during a log recovery, can still hold data. It counts as
+// alive until Kafka says otherwise. A pod whose Kafka is ready while the pod is not has lost its node or a helper.
+func TestStartingBrokerIsNotDead(t *testing.T) {
+	t.Parallel()
+	cluster := newRecoveryTestCluster(0)
+	for _, tc := range []struct {
+		name   string
+		status corev1.ContainerStatus
+		want   bool
+	}{
+		{name: "starting", status: corev1.ContainerStatus{State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}, want: true},
+		{name: "exited", status: corev1.ContainerStatus{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}}},
+		{name: "node lost", status: corev1.ContainerStatus{Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.status.Name = kafkaContainerName
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "kafka-0", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "0")},
+				Status: corev1.PodStatus{
+					Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
+					ContainerStatuses: []corev1.ContainerStatus{tc.status},
+				},
+			}
+			setClusterControllerOwnerRef(pod, cluster)
+			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithObjects(pod).Build()
+			r := New(c, c, cluster, &dataKafka{
+				assignments: kafkaclient.ReplicaAssignments{Live: []int32{0}},
+				logDirs:     map[string]kafkaclient.LogDir{"/kafka-logs/kafka": {}},
+			})
+			require.Equal(t, tc.want, r.checks().isBrokerAlive("0", pod))
+			alive, err := r.checks().isDiskAlive(t.Context(), "0", "/kafka-logs")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, alive)
+		})
+	}
+}

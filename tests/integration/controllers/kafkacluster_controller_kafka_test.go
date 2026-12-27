@@ -65,6 +65,7 @@ func expectKafkaAllBrokerService(ctx context.Context, kafkaCluster *v1beta1.Kafk
 	Expect(service.Labels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
 
 	Expect(service.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+	Expect(service.Spec.PublishNotReadyAddresses).To(BeTrue())
 	Expect(service.Spec.SessionAffinity).To(Equal(corev1.ServiceAffinityNone))
 	Expect(service.Spec.Selector).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(service.Spec.Selector).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
@@ -352,6 +353,7 @@ func expectKafkaBrokerService(ctx context.Context, kafkaCluster *v1beta1.KafkaCl
 	Expect(service.Spec.Selector).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
 	Expect(service.Spec.Selector).To(HaveKeyWithValue(v1beta1.BrokerIdLabelKey, strconv.Itoa(int(broker.Id))))
 	Expect(service.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+	Expect(service.Spec.PublishNotReadyAddresses).To(BeTrue())
 }
 
 func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, broker v1beta1.Broker) {
@@ -397,7 +399,8 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 		Expect(container.ReadinessProbe).NotTo(BeNil())
 	} else {
 		Expect(container.LivenessProbe).To(BeNil())
-		Expect(container.ReadinessProbe).To(BeNil())
+		Expect(container.ReadinessProbe).NotTo(BeNil())
+		Expect(container.ReadinessProbe.TCPSocket).NotTo(BeNil())
 	}
 	getEnvName := func(c corev1.EnvVar) string { return c.Name }
 

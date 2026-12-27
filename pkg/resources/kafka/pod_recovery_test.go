@@ -189,7 +189,6 @@ func newKRaftQuorumTestCluster(headless bool, controllerIDs []int32, brokerOnlyI
 	cluster := newRecoveryTestCluster(allIDs...)
 	cluster.Spec.KRaftMode = true
 	cluster.Spec.HeadlessServiceEnabled = headless
-	cluster.Spec.PublishNotReadyAddresses = false
 	cluster.Spec.ListenersConfig.InternalListeners = append(cluster.Spec.ListenersConfig.InternalListeners, v1beta1.InternalListenerConfig{
 		CommonListenerSpec: v1beta1.CommonListenerSpec{
 			Name:          "controller",
@@ -2942,22 +2941,18 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	boolPtr := func(v bool) *bool { return &v }
-
 	tests := []struct {
-		name                     string
-		headless                 bool
-		podHeadless              *bool
-		publishNotReadyAddresses bool
-		restartPolicy            corev1.RestartPolicy
-		terminatedName           string
-		initExitZero             bool
-		exitCode                 int32
-		offlineReplicas          []int32
-		recoveryOnly             bool
-		wantDeleted              bool
-		wantRollingState         bool
-		wantRollingErr           bool
+		name             string
+		headless         bool
+		restartPolicy    corev1.RestartPolicy
+		terminatedName   string
+		initExitZero     bool
+		exitCode         int32
+		offlineReplicas  []int32
+		recoveryOnly     bool
+		wantDeleted      bool
+		wantRollingState bool
+		wantRollingErr   bool
 	}{
 		{
 			name:             "headless helper exit 0 with healthy cluster replaces through rolling upgrade",
@@ -3014,64 +3009,41 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 			wantRollingState: false,
 		},
 		{
-			name:                     "non-headless with PublishNotReadyAddresses helper exit 0 uses rolling upgrade",
-			headless:                 false,
-			publishNotReadyAddresses: true,
-			terminatedName:           "helper",
-			exitCode:                 0,
-			wantDeleted:              true,
-			wantRollingState:         true,
-		},
-		{
-			name:                     "non-headless with PublishNotReadyAddresses helper exit 1 is blocked when unhealthy",
-			headless:                 false,
-			publishNotReadyAddresses: true,
-			terminatedName:           "helper",
-			exitCode:                 1,
-			offlineReplicas:          []int32{0},
-			wantDeleted:              false,
-			wantRollingState:         true,
-			wantRollingErr:           true,
-		},
-		{
-			name:                     "non-headless with PublishNotReadyAddresses helper exit 1 during disk removal is not deleted",
-			headless:                 false,
-			publishNotReadyAddresses: true,
-			terminatedName:           "helper",
-			exitCode:                 1,
-			recoveryOnly:             true,
-			wantDeleted:              false,
-			wantRollingState:         false,
-		},
-		{
-			name:             "non-headless default helper exit 0 recovers immediately even when unhealthy and during disk removal",
+			name:             "non-headless helper exit 0 uses rolling upgrade",
 			headless:         false,
 			terminatedName:   "helper",
 			exitCode:         0,
-			offlineReplicas:  []int32{0},
-			recoveryOnly:     true,
 			wantDeleted:      true,
-			wantRollingState: false,
+			wantRollingState: true,
 		},
 		{
-			name:             "non-headless default helper exit 1 recovers immediately even when unhealthy and during disk removal",
+			name:             "non-headless helper exit 1 is blocked when unhealthy",
 			headless:         false,
 			terminatedName:   "helper",
 			exitCode:         1,
 			offlineReplicas:  []int32{0},
+			wantDeleted:      false,
+			wantRollingState: true,
+			wantRollingErr:   true,
+		},
+		{
+			name:             "non-headless helper exit 1 during disk removal is not deleted",
+			headless:         false,
+			terminatedName:   "helper",
+			exitCode:         1,
 			recoveryOnly:     true,
-			wantDeleted:      true,
+			wantDeleted:      false,
 			wantRollingState: false,
 		},
 		{
-			name:             "non-headless default completed init container exit 0 is untouched",
+			name:             "non-headless completed init container exit 0 is untouched",
 			headless:         false,
 			initExitZero:     true,
 			wantDeleted:      false,
 			wantRollingState: false,
 		},
 		{
-			name:             "non-headless default restartable helper with RestartPolicy Always is untouched",
+			name:             "non-headless restartable helper with RestartPolicy Always is untouched",
 			headless:         false,
 			restartPolicy:    corev1.RestartPolicyAlways,
 			terminatedName:   "helper",
@@ -3099,39 +3071,6 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 			wantDeleted:      true,
 			wantRollingState: false,
 		},
-		{
-			name:             "headless pod with stopped helper while HeadlessServiceEnabled is false uses rolling upgrade",
-			headless:         false,
-			podHeadless:      boolPtr(true),
-			terminatedName:   "helper",
-			exitCode:         0,
-			offlineReplicas:  []int32{0},
-			wantDeleted:      false,
-			wantRollingState: true,
-			wantRollingErr:   true,
-		},
-		{
-			name:             "headless pod with stopped helper while HeadlessServiceEnabled is false is not deleted in recoveryOnly",
-			headless:         false,
-			podHeadless:      boolPtr(true),
-			terminatedName:   "helper",
-			exitCode:         1,
-			offlineReplicas:  []int32{0},
-			recoveryOnly:     true,
-			wantDeleted:      false,
-			wantRollingState: false,
-		},
-		{
-			name:             "per-broker pod with stopped helper while HeadlessServiceEnabled is true recovers immediately",
-			headless:         true,
-			podHeadless:      boolPtr(false),
-			terminatedName:   "helper",
-			exitCode:         0,
-			offlineReplicas:  []int32{0},
-			recoveryOnly:     true,
-			wantDeleted:      true,
-			wantRollingState: false,
-		},
 	}
 
 	for _, tc := range tests {
@@ -3141,19 +3080,14 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 
 			cluster := newRecoveryTestCluster(0)
 			cluster.Spec.HeadlessServiceEnabled = tc.headless
-			cluster.Spec.PublishNotReadyAddresses = tc.publishNotReadyAddresses
 
 			restartPolicy := tc.restartPolicy
 			if restartPolicy == "" {
 				restartPolicy = corev1.RestartPolicyNever
 			}
 
-			podHeadless := tc.headless
-			if tc.podHeadless != nil {
-				podHeadless = *tc.podHeadless
-			}
 			var subdomain string
-			if podHeadless {
+			if tc.headless {
 				subdomain = fmt.Sprintf(kafkautils.HeadlessServiceTemplate, cluster.Name)
 			}
 
@@ -3334,16 +3268,16 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		require.NoError(t, staleCacheClient.Get(ctx, client.ObjectKeyFromObject(pod0), pod0))
 		require.NoError(t, staleCacheClient.Get(ctx, client.ObjectKeyFromObject(pod1), pod1))
 
-		r := New(staleCacheClient, directClient, cluster, &kafkaclient.MockedProvider{})
-		// Controller 0 is deleted immediately (non-headless fast path; controllers 1 and 2 count as Ready).
+		provider := &kafkaclient.MockedProvider{}
+		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
+		r := New(staleCacheClient, directClient, cluster, provider)
+		// Controllers 1 and 2 count as Ready.
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false))
 		require.True(t, apierrors.IsNotFound(directClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})))
 
 		// Even though staleCacheClient still lists pod0, DirectClient sees pod0 is missing, so controller 1 MUST block.
 		err := r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false)
-		var backoffErr errorfactory.BrokerRecoveryBackoff
-		require.ErrorAs(t, err, &backoffErr)
-		require.Equal(t, 15*time.Second, backoffErr.RequeueAfter)
+		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
 		require.NoError(t, directClient.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}))
 
 		// Once controller 0 returns Ready on DirectClient, controller 1 is replaced.
@@ -3356,7 +3290,7 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		require.True(t, apierrors.IsNotFound(directClient.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
 	})
 
-	t.Run("non-headless two controllers with stopped helpers and Kafka not Ready are both replaced", func(t *testing.T) {
+	t.Run("non-headless two controllers with stopped helpers and Kafka not Ready are replaced one after the other", func(t *testing.T) {
 		t.Parallel()
 		cluster := newKRaftCluster(false, []int32{0, 1, 2}, nil)
 		desired0, pod0 := makeControllerPod(cluster, "0", true, false, false, true, "ContainersNotReady")
@@ -3367,11 +3301,15 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 			WithStatusSubresource(cluster).
 			WithObjects(cluster, pod0, pod1, pod2).Build()
 
-		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+		provider := &kafkaclient.MockedProvider{}
+		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
+		r := New(c, c, cluster, provider)
+		// Controller 0 has already left the quorum, so its replacement does not wait for controller 1.
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false))
-		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false))
+		require.ErrorAs(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false),
+			&errorfactory.ReconcileRollingUpgrade{})
 		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}))
 	})
 
 	t.Run("non-headless controller with stopped helper blocks when another controller is terminating or missing", func(t *testing.T) {
@@ -3399,21 +3337,19 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 
 				r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 				err := r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false)
-				var backoffErr errorfactory.BrokerRecoveryBackoff
-				require.ErrorAs(t, err, &backoffErr)
-				require.Equal(t, 15*time.Second, backoffErr.RequeueAfter)
+				require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
 			})
 		}
 	})
 
-	t.Run("disk removal with quorum-blocked stopped-helper controller still recovers another failed broker", func(t *testing.T) {
+	t.Run("disk removal keeps a stopped-helper controller and still recovers another failed broker", func(t *testing.T) {
 		t.Parallel()
 		cluster := newKRaftCluster(false, []int32{0, 1, 2}, []int32{3})
 		// Trigger disk removal on broker 3 (draining /kafka-logs-1).
 		setVolumeState(cluster, "3", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
 
-		// Controller 0 has stopped helper (kafka Ready), controller 1 is missing -> controller 0 blocked by quorum.
+		// Controller 0 has a stopped helper (kafka Ready), which has to wait for the end of the disk removal.
 		_, pod0 := makeControllerPod(cluster, "0", true, false, true, true, "ContainersNotReady")
 		_, pod2 := makeControllerPod(cluster, "2", true, true, true, false, "")
 
@@ -3432,9 +3368,6 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		setClusterControllerOwnerRef(failedPod3, cluster)
 		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod3))
 
-		// Controller 1 Pod is intentionally omitted (missing -> blocks controller 0's quorum check),
-		// while controller 1 has its PVC so Reconcile can create its Pod, or better: make controller 1 terminating
-		// so Reconcile won't recreate it before checking controller 0!
 		_, pod1Terminating := makeControllerPod(cluster, "1", true, false, false, false, "ContainersNotReady")
 		now := metav1.Now()
 		pod1Terminating.DeletionTimestamp = &now
@@ -3460,13 +3393,10 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
-		var backoffErr errorfactory.BrokerRecoveryBackoff
-		require.ErrorAs(t, err, &backoffErr)
-		require.Equal(t, 15*time.Second, backoffErr.RequeueAfter)
 
-		// Controller 0 was NOT deleted because controller 1 is terminating/not Ready.
+		// Controller 0 was NOT deleted.
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
-		// Broker 3's failed Pod WAS deleted despite controller 0 waiting on quorum.
+		// Broker 3's failed Pod WAS deleted despite the disk removal.
 		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod3), &corev1.Pod{})))
 	})
 }
@@ -3543,9 +3473,7 @@ func TestBlockedKRaftControllerDoesNotBlockLaterFailedBrokerRecovery(t *testing.
 	}
 
 	err = r.Reconcile(logr.Discard())
-	var backoffErr errorfactory.BrokerRecoveryBackoff
-	require.ErrorAs(t, err, &backoffErr)
-	require.Equal(t, 15*time.Second, backoffErr.RequeueAfter)
+	require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
 
 	// Controller 0 was NOT deleted because controller 1 is terminating/not Ready.
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
@@ -3724,13 +3652,11 @@ func TestTerminatingStoppedHelperPodNotRedelectedOrBackedOff(t *testing.T) {
 	ctx := context.Background()
 
 	cases := []struct {
-		name                     string
-		headless                 bool
-		publishNotReadyAddresses bool
+		name     string
+		headless bool
 	}{
-		{name: "non-headless default", headless: false, publishNotReadyAddresses: false},
-		{name: "headless with ConcurrentBrokerRestartCountPerRack > 1", headless: true, publishNotReadyAddresses: false},
-		{name: "non-headless PublishNotReadyAddresses with ConcurrentBrokerRestartCountPerRack > 1", headless: false, publishNotReadyAddresses: true},
+		{name: "non-headless", headless: false},
+		{name: "headless", headless: true},
 	}
 
 	for _, tc := range cases {
@@ -3741,7 +3667,6 @@ func TestTerminatingStoppedHelperPodNotRedelectedOrBackedOff(t *testing.T) {
 
 			cluster := newRecoveryTestCluster(0)
 			cluster.Spec.HeadlessServiceEnabled = tc.headless
-			cluster.Spec.PublishNotReadyAddresses = tc.publishNotReadyAddresses
 			cluster.Spec.RollingUpgradeConfig.ConcurrentBrokerRestartCountPerRack = 2
 			cluster.Spec.CruiseControlConfig.Config = "hard.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal"
 

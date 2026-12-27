@@ -50,7 +50,7 @@ func (r *Reconciler) allBrokerService() runtime.Object {
 			SessionAffinity:          corev1.ServiceAffinityNone,
 			Selector:                 kafkautils.BrokerSelectorLabels(r.KafkaCluster),
 			Ports:                    usedPorts,
-			PublishNotReadyAddresses: r.KafkaCluster.Spec.PublishNotReadyAddresses,
+			PublishNotReadyAddresses: true,
 		},
 	}
 
