@@ -101,6 +101,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - A broker that is removed while it is dead, for example because its node is gone, is now drained. If it cannot be
   drained and may hold data, `status.retainedData` says so (#435).
 - Deleting a KRaft cluster with separate broker and controller pods shuts down the brokers before the controllers (#415).
+- In a KRaft cluster with separate controller pods, the `<cluster>-all-broker` Service and the shared Contour Service send
+  clients only to brokers. Before, connections to a controller were refused, also those of the operator and Cruise Control
+  when `headlessServiceEnabled` is `false` (#442).
 - Deleting a cluster no longer fails when its name and namespace together are longer than 62 characters (#415).
 - With the webhook, a `KafkaTopic` that is being deleted no longer hangs when its cluster cannot be looked up (#415).
 - Removing failed or terminating brokers no longer stalls while Cruise Control is unavailable.
