@@ -49,7 +49,10 @@ func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath
 			cluster.Spec.ReadOnlyConfig += "\n" + readOnlyConfig
 			manifest, err := yaml.Marshal(cluster)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(applyK8sResourceManifestFromString(kubectlOptions, string(manifest))).To(gomega.Succeed())
+			// The operator can be ready a moment before its Service routes to the webhook.
+			gomega.Eventually(func() error {
+				return applyK8sResourceManifestFromString(kubectlOptions, string(manifest))
+			}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 		}
 
 		ginkgo.By("Verifying the KafkaCluster state")
