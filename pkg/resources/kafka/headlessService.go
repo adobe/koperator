@@ -36,11 +36,7 @@ import (
 )
 
 func (r *Reconciler) headlessService() runtime.Object {
-	if r.KafkaCluster.Spec.KRaftMode {
-		return r.headlessServiceTemplate(kafkautils.HeadlessServiceTemplate, apiutil.LabelsForBroker(r.KafkaCluster.GetName()))
-	}
-
-	return r.headlessServiceTemplate(kafkautils.HeadlessServiceTemplate, apiutil.LabelsForKafka(r.KafkaCluster.GetName()))
+	return r.headlessServiceTemplate(kafkautils.HeadlessServiceTemplate, kafkautils.BrokerSelectorLabels(r.KafkaCluster))
 }
 
 func (r *Reconciler) headlessControllerService() runtime.Object {

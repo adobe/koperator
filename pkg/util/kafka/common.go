@@ -186,6 +186,15 @@ func GetClusterServiceFqdn(cluster *v1beta1.KafkaCluster) string {
 		GetClusterServiceDomainName(cluster))
 }
 
+// BrokerSelectorLabels returns the labels that select the pods that accept client connections. In KRaft mode this leaves
+// out the pods that are only controllers.
+func BrokerSelectorLabels(cluster *v1beta1.KafkaCluster) map[string]string {
+	if cluster.Spec.KRaftMode {
+		return apiutil.LabelsForBroker(cluster.Name)
+	}
+	return apiutil.LabelsForKafka(cluster.Name)
+}
+
 func GetBootstrapServers(cluster *v1beta1.KafkaCluster) (string, error) {
 	return getBootstrapServers(cluster, false)
 }

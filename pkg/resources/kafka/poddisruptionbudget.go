@@ -29,27 +29,21 @@ import (
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/pkg/resources/templates"
 	"github.com/banzaicloud/koperator/pkg/util"
+	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
 
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func (r *Reconciler) podDisruptionBudgetBrokers(log logr.Logger) (runtime.Object, error) {
-	var podSelectorLabels map[string]string
 	minAvailable, err := r.computeMinAvailable(log)
 
 	if err != nil {
 		return nil, err
 	}
 
-	if r.KafkaCluster.Spec.KRaftMode {
-		podSelectorLabels = apiutil.LabelsForBroker(r.KafkaCluster.Name)
-	} else {
-		podSelectorLabels = apiutil.LabelsForKafka(r.KafkaCluster.Name)
-	}
-
 	return r.podDisruptionBudget(fmt.Sprintf("%s-pdb", r.KafkaCluster.Name),
-		podSelectorLabels,
+		kafkautils.BrokerSelectorLabels(r.KafkaCluster),
 		minAvailable)
 }
 

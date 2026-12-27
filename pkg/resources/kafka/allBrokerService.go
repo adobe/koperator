@@ -48,7 +48,7 @@ func (r *Reconciler) allBrokerService() runtime.Object {
 		Spec: corev1.ServiceSpec{
 			Type:                     corev1.ServiceTypeClusterIP,
 			SessionAffinity:          corev1.ServiceAffinityNone,
-			Selector:                 apiutil.LabelsForKafka(r.KafkaCluster.GetName()),
+			Selector:                 kafkautils.BrokerSelectorLabels(r.KafkaCluster),
 			Ports:                    usedPorts,
 			PublishNotReadyAddresses: r.KafkaCluster.Spec.PublishNotReadyAddresses,
 		},

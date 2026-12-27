@@ -195,7 +195,7 @@ func (r *Reconciler) clusterService(_ logr.Logger, extListener v1beta1.ExternalL
 				labelsForContourIngress(r.KafkaCluster.Name, extListener.Name)),
 			extListener.GetServiceAnnotations(), r.KafkaCluster),
 		Spec: corev1.ServiceSpec{
-			Selector: apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name)),
+			Selector: kafka.BrokerSelectorLabels(r.KafkaCluster),
 			Type:     corev1.ServiceTypeClusterIP,
 			Ports: []corev1.ServicePort{{
 				Name:       "tcp-all-broker",
