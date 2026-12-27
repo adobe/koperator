@@ -28,6 +28,9 @@ import (
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 )
 
+// elrFeature is the Kafka feature for eligible leader replicas (KIP-966). Kafka 3.9 does not have it.
+const elrFeature = "eligible.leader.replicas.version"
+
 type ConfigEntry struct {
 	Name  string
 	Value string
@@ -39,6 +42,24 @@ func (k *kafkaClient) AlterClusterWideConfig(configChange map[string]*string, va
 
 func (k *kafkaClient) DescribeClusterWideConfig() ([]ConfigEntry, error) {
 	return k.describeBrokerConfig("", nil)
+}
+
+func (k *kafkaClient) IsELREnabled() (bool, error) {
+	ctx, cancel := k.requestContext()
+	defer cancel()
+	req := kmsg.NewPtrApiVersionsRequest()
+	req.ClientSoftwareName = clientID
+	req.ClientSoftwareVersion = "unknown" // Kafka rejects an empty version.
+	response, err := req.RequestWith(ctx, k.client)
+	if err != nil {
+		return false, err
+	}
+	if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(response.FinalizedFeatures, func(feature kmsg.ApiVersionsResponseFinalizedFeature) bool {
+		return feature.Name == elrFeature && feature.MaxVersionLevel > 0
+	}), nil
 }
 
 func (k *kafkaClient) AlterPerBrokerConfig(brokerID int32, configChange map[string]*string, validateOnly bool) error {

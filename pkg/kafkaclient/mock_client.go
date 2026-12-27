@@ -194,3 +194,5 @@ func (m *mockKafkaClient) AlterClusterWideConfig(_ map[string]*string, _ bool) e
 func (m *mockKafkaClient) DescribeClusterWideConfig() ([]ConfigEntry, error) {
 	return nil, nil
 }
+
+func (m *mockKafkaClient) IsELREnabled() (bool, error) { return false, nil }

@@ -132,6 +132,8 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - Broker pod label changes no longer need the `patch` permission on pods.
 - A missing permission to read `Nodes` is retried every 30 seconds, instead of leaving the cluster stalled after the
   permission is granted (#434).
+- A KRaft cluster on Kafka 4 with eligible leader replicas (ELR) no longer stays in `ClusterReconciling` when
+  `clusterWideConfig` has no `min.insync.replicas`: the operator keeps the value that Kafka set (#440).
 - Samples use the `topology.kubernetes.io` rack awareness labels, which current nodes have (#435).
 - The count of firing `rollingupgrade` alerts (`status.rollingUpgradeStatus.errorCount`) is no longer lost after a write
   conflict, which could let a rolling upgrade restart brokers in spite of them (#435).

@@ -83,6 +83,8 @@ type KafkaClient interface {
 
 	AlterClusterWideConfig(map[string]*string, bool) error
 	DescribeClusterWideConfig() ([]ConfigEntry, error)
+	// IsELREnabled reports whether the eligible leader replicas feature of Kafka 4 is on.
+	IsELREnabled() (bool, error)
 
 	Open(context.Context) error
 	Close() error

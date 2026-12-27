@@ -87,6 +87,85 @@ func TestReconcilePerBrokerDynamicConfigReturnsStatusWriteFailure(t *testing.T) 
 	}
 }
 
+// clusterConfigKafka records the cluster-wide config that is written.
+type clusterConfigKafka struct {
+	kafkaclient.KafkaClient
+	current  []kafkaclient.ConfigEntry
+	elr      bool
+	elrErr   error
+	elrCalls int
+	written  map[string]string
+}
+
+func (k *clusterConfigKafka) NewFromCluster(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	return k, func() {}, nil
+}
+
+func (k *clusterConfigKafka) DescribeClusterWideConfig() ([]kafkaclient.ConfigEntry, error) {
+	return k.current, nil
+}
+
+func (k *clusterConfigKafka) IsELREnabled() (bool, error) {
+	k.elrCalls++
+	return k.elr, k.elrErr
+}
+
+func (k *clusterConfigKafka) AlterClusterWideConfig(config map[string]*string, validateOnly bool) error {
+	if validateOnly {
+		return nil
+	}
+	k.written = make(map[string]string, len(config))
+	for name, value := range config {
+		k.written[name] = *value
+	}
+	return nil
+}
+
+func TestReconcileClusterWideDynamicConfigMinInsyncReplicas(t *testing.T) {
+	minInsyncReplicas := kafkaclient.ConfigEntry{Name: "min.insync.replicas", Value: "2"}
+	maxConnections := kafkaclient.ConfigEntry{Name: "max.connections", Value: "10"}
+	elrErr := errors.New("no answer")
+	testCases := []struct {
+		name     string
+		kRaft    bool
+		elr      bool
+		elrErr   error
+		current  []kafkaclient.ConfigEntry
+		desired  string
+		written  map[string]string // nil means that nothing is written
+		elrCalls int
+	}{
+		{name: "ZooKeeper removes it and does not ask for ELR", current: []kafkaclient.ConfigEntry{minInsyncReplicas},
+			written: map[string]string{}},
+		{name: "KRaft without ELR removes it", kRaft: true, current: []kafkaclient.ConfigEntry{minInsyncReplicas},
+			written: map[string]string{}, elrCalls: 1},
+		{name: "ELR keeps it", kRaft: true, elr: true, current: []kafkaclient.ConfigEntry{minInsyncReplicas}, elrCalls: 1},
+		{name: "ELR keeps it when another setting changes", kRaft: true, elr: true,
+			current: []kafkaclient.ConfigEntry{minInsyncReplicas, maxConnections}, desired: "max.connections=20",
+			written: map[string]string{"min.insync.replicas": "2", "max.connections": "20"}, elrCalls: 1},
+		{name: "the spec wins over ELR", kRaft: true, elr: true, current: []kafkaclient.ConfigEntry{minInsyncReplicas},
+			desired: "min.insync.replicas=1", written: map[string]string{"min.insync.replicas": "1"}},
+		{name: "KRaft does not ask for ELR when Kafka does not have it", kRaft: true, elr: true,
+			current: []kafkaclient.ConfigEntry{maxConnections}, written: map[string]string{}},
+		{name: "nothing is written when ELR is unknown", kRaft: true, elrErr: elrErr,
+			current: []kafkaclient.ConfigEntry{minInsyncReplicas}, elrCalls: 1},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			cluster := &v1beta1.KafkaCluster{Spec: v1beta1.KafkaClusterSpec{
+				KRaftMode: testCase.kRaft, ClusterWideConfig: testCase.desired,
+			}}
+			kClient := &clusterConfigKafka{current: testCase.current, elr: testCase.elr, elrErr: testCase.elrErr}
+
+			err := New(nil, nil, cluster, kClient).reconcileClusterWideDynamicConfig()
+
+			require.ErrorIs(t, err, testCase.elrErr)
+			require.Equal(t, testCase.written, kClient.written)
+			require.Equal(t, testCase.elrCalls, kClient.elrCalls)
+		})
+	}
+}
+
 func TestCollectNonIdenticalConfigsFromResponse(t *testing.T) {
 	testCases := []struct {
 		Description  string

@@ -104,6 +104,37 @@ func TestConfigReplacementRetriesLostReply(t *testing.T) {
 	}
 }
 
+func TestIsELREnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		features map[string]int16
+		enabled  bool
+	}{
+		{"feature unknown to Kafka", map[string]int16{"metadata.version": 21}, false},
+		{"feature off", map[string]int16{elrFeature: 0}, false},
+		{"feature on", map[string]int16{elrFeature: 1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := kfake.MustCluster(kfake.NumBrokers(1))
+			t.Cleanup(cluster.Close)
+			client := openTestClient(t, cluster)
+			cluster.ControlKey(int16(kmsg.ApiVersions), func(req kmsg.Request) (kmsg.Response, error, bool) {
+				cluster.KeepControl()
+				resp := req.ResponseKind().(*kmsg.ApiVersionsResponse)
+				for name, level := range tc.features {
+					feature := kmsg.NewApiVersionsResponseFinalizedFeature()
+					feature.Name, feature.MaxVersionLevel = name, level
+					resp.FinalizedFeatures = append(resp.FinalizedFeatures, feature)
+				}
+				return resp, nil, true
+			})
+			enabled, err := client.IsELREnabled()
+			require.NoError(t, err)
+			require.Equal(t, tc.enabled, enabled)
+		})
+	}
+}
+
 func TestDescribePerBrokerConfigWithEmptyKeys(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	t.Cleanup(cluster.Close)
