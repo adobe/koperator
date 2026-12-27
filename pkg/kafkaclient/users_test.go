@@ -30,22 +30,15 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
+	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
+	kafkautil "github.com/banzaicloud/koperator/pkg/util/kafka"
 )
 
-func TestCreateUserACLs(t *testing.T) {
-	// kfake uses the empty username for an unauthenticated connection.
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
-	var invalid errorfactory.InternalError
-	require.ErrorAs(t, client.CreateUserACLs("invalid", "literal", "CN=reader", "test-topic"), &invalid)
-	require.ErrorAs(t, client.CreateUserACLs("read", "invalid", "CN=reader", "test-topic"), &invalid)
-	require.ErrorIs(t, client.CreateUserACLs("read", "any", "CN=reader", "test-topic"), kerr.InvalidRequest)
-	require.ErrorIs(t, client.CreateUserACLs("read", "match", "CN=reader", "test-topic"), kerr.InvalidRequest)
-	require.NoError(t, client.CreateUserACLs("read", "", "CN=reader", "test-topic"))
-	require.NoError(t, client.CreateUserACLs("write", "prefixed", "CN=writer", "test-"))
+const testACL = "User:CN=reader,Topic,PREFIXED,test-,Read,Allow,*"
 
+func listAllACLs(t *testing.T, cluster *kfake.Cluster) []string {
+	t.Helper()
 	observer, err := kgo.NewClient(kgo.SeedBrokers(cluster.ListenAddrs()...))
 	require.NoError(t, err)
 	t.Cleanup(observer.Close)
@@ -64,6 +57,22 @@ func TestCreateUserACLs(t *testing.T) {
 				binding.Principal+"/"+binding.Host+"/"+binding.PermissionType.String()+"/"+binding.Operation.String())
 		}
 	}
+	return grants
+}
+
+func TestCreateUserACLs(t *testing.T) {
+	// kfake uses the empty username for an unauthenticated connection.
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
+	t.Cleanup(cluster.Close)
+	client := openTestClient(t, cluster)
+	var invalid errorfactory.InternalError
+	require.ErrorAs(t, client.CreateUserACLs("invalid", "literal", "CN=reader", "test-topic"), &invalid)
+	require.ErrorAs(t, client.CreateUserACLs("read", "invalid", "CN=reader", "test-topic"), &invalid)
+	require.ErrorIs(t, client.CreateUserACLs("read", "any", "CN=reader", "test-topic"), kerr.InvalidRequest)
+	require.ErrorIs(t, client.CreateUserACLs("read", "match", "CN=reader", "test-topic"), kerr.InvalidRequest)
+	require.NoError(t, client.CreateUserACLs("read", "", "CN=reader", "test-topic"))
+	require.NoError(t, client.CreateUserACLs("write", "prefixed", "CN=writer", "test-"))
+
 	require.ElementsMatch(t, []string{
 		"TOPIC/test-topic/LITERAL/User:CN=reader/*/ALLOW/DESCRIBE",
 		"TOPIC/test-topic/LITERAL/User:CN=reader/*/ALLOW/DESCRIBE_CONFIGS",
@@ -73,21 +82,58 @@ func TestCreateUserACLs(t *testing.T) {
 		"TOPIC/test-/PREFIXED/User:CN=writer/*/ALLOW/DESCRIBE_CONFIGS",
 		"TOPIC/test-/PREFIXED/User:CN=writer/*/ALLOW/WRITE",
 		"TOPIC/test-/PREFIXED/User:CN=writer/*/ALLOW/CREATE",
-	}, grants)
+	}, listAllACLs(t, cluster))
 }
 
-func TestDeleteUserACLsKeepsLegacyFilter(t *testing.T) {
+func TestDeleteUserACLsDeletesOnlyTheGivenACLs(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
+	t.Cleanup(cluster.Close)
+	client := openTestClient(t, cluster)
+	const dn = "CN=reader,O=team"
+	grant := v1alpha1.UserTopicGrant{TopicName: "test-topic", AccessType: v1alpha1.KafkaAccessTypeRead}
+	other := v1alpha1.UserTopicGrant{TopicName: "test-topic", AccessType: v1alpha1.KafkaAccessTypeWrite, PatternType: v1alpha1.KafkaPatternTypePrefixed}
+	require.NoError(t, client.CreateUserACLs(other.AccessType, other.PatternType, dn, other.TopicName))
+	require.NoError(t, client.CreateUserACLs(grant.AccessType, grant.PatternType, "CN=reader", grant.TopicName))
+	want := listAllACLs(t, cluster)
+	require.Len(t, want, 8)
+
+	require.NoError(t, client.CreateUserACLs(grant.AccessType, grant.PatternType, dn, grant.TopicName))
+	require.Len(t, listAllACLs(t, cluster), 12)
+	acls := kafkautil.GrantsToACLStrings(dn, []v1alpha1.UserTopicGrant{grant})
+	// Kafka refuses to create this one. As a filter, it would match the prefixed ACLs.
+	acls = append(acls, "User:"+dn+",Topic,ANY,test-topic,Write,Allow,*")
+	require.NoError(t, client.DeleteUserACLs(acls))
+	require.ElementsMatch(t, want, listAllACLs(t, cluster))
+}
+
+// The ACLs in the status come from another package. A format that aclDeleteFilters does not know would never be deleted.
+func TestACLDeleteFiltersMatchCreatedACLs(t *testing.T) {
+	for _, access := range []v1alpha1.KafkaAccessType{v1alpha1.KafkaAccessTypeRead, v1alpha1.KafkaAccessTypeWrite} {
+		for _, pattern := range []v1alpha1.KafkaPatternType{"", v1alpha1.KafkaPatternTypeLiteral, v1alpha1.KafkaPatternTypePrefixed} {
+			common, specific, err := userACLs(access, pattern, "CN=user", "topic")
+			require.NoError(t, err)
+			var want []kmsg.DeleteACLsRequestFilter
+			for _, acl := range append(common, specific...) {
+				want = append(want, kmsg.DeleteACLsRequestFilter{
+					ResourceType: acl.ResourceType, ResourceName: &acl.ResourceName, ResourcePatternType: acl.ResourcePatternType,
+					Principal: &acl.Principal, Host: &acl.Host, Operation: acl.Operation, PermissionType: acl.PermissionType,
+				})
+			}
+			grant := v1alpha1.UserTopicGrant{TopicName: "topic", AccessType: access, PatternType: pattern}
+			filters, err := aclDeleteFilters(kafkautil.GrantsToACLStrings("CN=user", []v1alpha1.UserTopicGrant{grant}))
+			require.NoError(t, err)
+			require.ElementsMatch(t, want, filters)
+		}
+	}
+}
+
+func TestDeleteUserACLsRetriesControllerChange(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	t.Cleanup(cluster.Close)
 	client := openTestClient(t, cluster)
-	filters := make(chan []kmsg.DeleteACLsRequestFilter, 2)
 	var requests atomic.Int32
 	cluster.ControlKey(int16(kmsg.DeleteACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
-		select {
-		case filters <- req.(*kmsg.DeleteACLsRequest).Filters:
-		default:
-		}
 		resp := req.ResponseKind().(*kmsg.DeleteACLsResponse)
 		resp.Results = []kmsg.DeleteACLsResponseResult{{}}
 		if requests.Add(1) == 1 {
@@ -95,14 +141,8 @@ func TestDeleteUserACLsKeepsLegacyFilter(t *testing.T) {
 		}
 		return resp, nil, true
 	})
-	require.NoError(t, client.DeleteUserACLs("CN=reader", "prefixed"))
+	require.NoError(t, client.DeleteUserACLs([]string{testACL}))
 	require.Equal(t, int32(2), requests.Load())
-	want := []kmsg.DeleteACLsRequestFilter{{
-		ResourceType: kmsg.ACLResourceTypeTopic, ResourcePatternType: kmsg.ACLResourcePatternTypePrefixed,
-		Principal: kmsg.StringPtr("CN=reader"), Operation: kmsg.ACLOperationDelete, PermissionType: kmsg.ACLPermissionTypeAny,
-	}}
-	require.Equal(t, want, <-filters)
-	require.Equal(t, want, <-filters)
 }
 
 func TestCreateUserACLsRetriesControllerChange(t *testing.T) {
@@ -255,8 +295,20 @@ func TestDeleteUserACLsDoesNotReplayLostReply(t *testing.T) {
 		resp.Results = []kmsg.DeleteACLsResponseResult{{}}
 		return resp, nil, true
 	})
-	require.Error(t, client.DeleteUserACLs("CN=reader", "prefixed"))
+	require.Error(t, client.DeleteUserACLs([]string{testACL}))
 	require.Equal(t, int32(1), requests.Load())
+}
+
+func TestDeleteUserACLsWithoutAuthorizer(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	client := openTestClient(t, cluster)
+	cluster.ControlKey(int16(kmsg.DeleteACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		resp := req.ResponseKind().(*kmsg.DeleteACLsResponse)
+		resp.Results = []kmsg.DeleteACLsResponseResult{{ErrorCode: kerr.SecurityDisabled.Code}}
+		return resp, nil, true
+	})
+	require.NoError(t, client.DeleteUserACLs([]string{testACL}))
 }
 
 func TestDeleteUserACLsReturnsMatchingACLError(t *testing.T) {
@@ -270,7 +322,7 @@ func TestDeleteUserACLsReturnsMatchingACLError(t *testing.T) {
 		}}
 		return resp, nil, true
 	})
-	require.ErrorIs(t, client.DeleteUserACLs("CN=reader", "prefixed"), kerr.UnknownServerError)
+	require.ErrorIs(t, client.DeleteUserACLs([]string{testACL}), kerr.UnknownServerError)
 }
 
 func TestCreateUserACLsRetriesOnlyRejectedBindings(t *testing.T) {
@@ -331,7 +383,7 @@ func TestACLWriteHasDeadlineSeparateFromControllerDiscovery(t *testing.T) {
 			}
 			return resp, nil, true
 		})
-		require.NoError(t, client.DeleteUserACLs("CN=reader", "prefixed"))
+		require.NoError(t, client.DeleteUserACLs([]string{testACL}))
 		require.Equal(t, int32(2), writes.Load())
 	})
 }

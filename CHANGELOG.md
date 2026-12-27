@@ -151,6 +151,10 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - With `prometheusMetrics.authProxy.enabled=true`, the auth proxy can check who scrapes the metrics. Before, its
   permissions went to an account that no pod used. That account and the `prometheusMetrics.authProxy.serviceAccount` values
   are removed: delete the values from your settings (#407).
+- Deleting a `KafkaUser`, or an entry of its `topicGrants`, now deletes the ACLs in Kafka. Before, they stayed, and the
+  user kept its access. ACLs that are left from before the upgrade stay: find them with `kafka-acls.sh --list` and delete
+  them by hand (#391).
+- `status.acls` of a `KafkaUser` also lists the `DescribeConfigs` ACLs, which the operator always created (#391).
 
 ### Security
 

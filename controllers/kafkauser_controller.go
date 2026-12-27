@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ import (
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
+	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/pki"
 	"github.com/banzaicloud/koperator/pkg/util"
 	kafkautil "github.com/banzaicloud/koperator/pkg/util/kafka"
@@ -233,10 +235,7 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 			default:
 				if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
 					reqLogger.Info("Kafka user marked for deletion before creating certificates")
-					if err = r.removeFinalizer(ctx, instance); err != nil {
-						return requeueWithError(reqLogger, "failed to remove finalizer from kafkauser", err)
-					}
-					return reconciled()
+					return r.checkFinalizers(ctx, cluster, instance, instance.Status.ACLs)
 				}
 				return requeueWithError(reqLogger, "failed to reconcile user secret", err)
 			}
@@ -259,7 +258,10 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 
 	// check if marked for deletion and remove kafka ACLs
 	if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
-		return r.checkFinalizers(ctx, cluster, instance, kafkaUser)
+		// The status that an older operator wrote does not have all ACLs of the grants.
+		grantACLs := kafkautil.GrantsToACLStrings(kafkaUser, instance.Spec.TopicGrants)
+		acls := append(withoutACLs(grantACLs, instance.Status.ACLs), instance.Status.ACLs...)
+		return r.checkFinalizers(ctx, cluster, instance, acls)
 	}
 
 	// ensure a kafkaCluster label
@@ -267,25 +269,20 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 		return requeueWithError(reqLogger, "failed to ensure kafkacluster label on user", err)
 	}
 
-	// If topic grants supplied, grab a broker connection and set ACLs
-	if len(instance.Spec.TopicGrants) > 0 {
-		broker, close, err := newKafkaFromCluster(ctx, r.Client, cluster)
-		if err != nil {
+	acls := kafkautil.GrantsToACLStrings(kafkaUser, instance.Spec.TopicGrants)
+	staleACLs := withoutACLs(instance.Status.ACLs, acls)
+
+	// Grab a broker connection if there are ACLs to set or to delete
+	var broker kafkaclient.KafkaClient
+	if len(acls) > 0 || len(staleACLs) > 0 {
+		var closeBroker func()
+		if broker, closeBroker, err = newKafkaFromCluster(ctx, r.Client, cluster); err != nil {
 			return checkBrokerConnectionError(reqLogger, err)
 		}
-		defer close()
-
-		// TODO (tinyzimmer): Should probably take this opportunity to see if we are removing any ACLs
-		for _, grant := range instance.Spec.TopicGrants {
-			reqLogger.Info(fmt.Sprintf("Ensuring %s ACLs for User: %s -> Topic: %s", grant.AccessType, kafkaUser, grant.TopicName))
-			// CreateUserACLs returns no error if the ACLs already exist
-			if err = broker.CreateUserACLs(grant.AccessType, grant.PatternType, kafkaUser, grant.TopicName); err != nil {
-				return requeueWithError(reqLogger, "failed to ensure ACLs for kafkauser", err)
-			}
-		}
+		defer closeBroker()
 	}
 
-	// ensure a finalizer for cleanup on deletion
+	// ensure a finalizer before the first ACL, so that a deletion always cleans up
 	if !apiutil.StringSliceContains(instance.GetFinalizers(), userFinalizer) {
 		r.addFinalizer(reqLogger, instance)
 		if instance, err = r.updateAndFetchLatest(ctx, instance); err != nil {
@@ -293,12 +290,33 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 		}
 	}
 
+	if broker != nil {
+		// Record the ACLs before they exist. Otherwise, nothing deletes them if this reconcile fails and the grant is removed.
+		if newACLs := withoutACLs(acls, instance.Status.ACLs); len(newACLs) > 0 {
+			instance.Status.ACLs = append(instance.Status.ACLs, newACLs...)
+			if err = r.Client.Status().Update(ctx, instance); err != nil {
+				return requeueWithError(reqLogger, "failed to record ACLs in kafkauser status", err)
+			}
+		}
+
+		var createErr error
+		for _, grant := range instance.Spec.TopicGrants {
+			reqLogger.Info(fmt.Sprintf("Ensuring %s ACLs for User: %s -> Topic: %s", grant.AccessType, kafkaUser, grant.TopicName))
+			// CreateUserACLs returns no error if the ACLs already exist
+			if createErr = broker.CreateUserACLs(grant.AccessType, grant.PatternType, kafkaUser, grant.TopicName); createErr != nil {
+				break
+			}
+		}
+		// A grant that Kafka refuses must not keep the access of a removed grant.
+		if err = errors.Combine(createErr, r.deleteACLs(ctx, broker, cluster, instance, staleACLs)); err != nil {
+			return requeueWithError(reqLogger, "failed to update ACLs for kafkauser", err)
+		}
+	}
+
 	// set user status
 	instance.Status = v1alpha1.KafkaUserStatus{
 		State: v1alpha1.UserStateCreated,
-	}
-	if len(instance.Spec.TopicGrants) > 0 {
-		instance.Status.ACLs = kafkautil.GrantsToACLStrings(kafkaUser, instance.Spec.TopicGrants)
+		ACLs:  acls,
 	}
 	if err := r.Client.Status().Update(ctx, instance); err != nil {
 		return requeueWithError(reqLogger, "failed to update kafkauser status", err)
@@ -326,16 +344,14 @@ func (r *KafkaUserReconciler) updateAndFetchLatest(ctx context.Context, user *v1
 	return user, nil
 }
 
-func (r *KafkaUserReconciler) checkFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster, instance *v1alpha1.KafkaUser, user string) (reconcile.Result, error) {
+func (r *KafkaUserReconciler) checkFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster, instance *v1alpha1.KafkaUser, acls []string) (reconcile.Result, error) {
 	reqLogger := logr.FromContextOrDiscard(ctx)
 	// run finalizers
 	var err error
 	if apiutil.StringSliceContains(instance.GetFinalizers(), userFinalizer) {
-		if len(instance.Spec.TopicGrants) > 0 {
-			for _, topicGrant := range instance.Spec.TopicGrants {
-				if err = r.finalizeKafkaUserACLs(ctx, reqLogger, cluster, user, topicGrant.PatternType); err != nil {
-					return requeueWithError(reqLogger, "failed to finalize kafkauser", err)
-				}
+		if len(acls) > 0 {
+			if err = r.finalizeKafkaUserACLs(ctx, reqLogger, cluster, instance, acls); err != nil {
+				return requeueWithError(reqLogger, "failed to finalize kafkauser", err)
 			}
 		}
 		// remove finalizer
@@ -352,22 +368,42 @@ func (r *KafkaUserReconciler) removeFinalizer(ctx context.Context, user *v1alpha
 	return err
 }
 
-func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, reqLogger logr.Logger, cluster *v1beta1.KafkaCluster, user string, patternType v1alpha1.KafkaPatternType) error {
+func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, reqLogger logr.Logger, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser, acls []string) error {
 	if k8sutil.IsMarkedForDeletion(cluster.ObjectMeta) {
 		reqLogger.Info("Cluster is being deleted, skipping ACL deletion")
 		return nil
 	}
-	var err error
-	reqLogger.Info("Deleting user ACLs from kafka")
 	broker, close, err := newKafkaFromCluster(ctx, r.Client, cluster)
 	if err != nil {
 		return err
 	}
 	defer close()
-	if err = broker.DeleteUserACLs(user, patternType); err != nil {
+	return r.deleteACLs(ctx, broker, cluster, user, acls)
+}
+
+// deleteACLs deletes ACLs of the user, but keeps those that another KafkaUser of the cluster has too. Users with the same
+// name in different namespaces have the same principal.
+func (r *KafkaUserReconciler) deleteACLs(ctx context.Context, broker kafkaclient.KafkaClient, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser, acls []string) error {
+	if len(acls) == 0 {
+		return nil
+	}
+	var users v1alpha1.KafkaUserList
+	if err := r.Client.List(ctx, &users, client.MatchingLabels{clusterRefLabel: clusterLabelString(cluster)}); err != nil {
 		return err
 	}
-	return nil
+	unshared := acls
+	for _, other := range users.Items {
+		if other.UID != user.UID && !k8sutil.IsMarkedForDeletion(other.ObjectMeta) {
+			unshared = withoutACLs(unshared, other.Status.ACLs)
+		}
+	}
+	logr.FromContextOrDiscard(ctx).Info("Deleting ACLs from Kafka", "acls", unshared, "keptForOtherUsers", withoutACLs(acls, unshared))
+	return broker.DeleteUserACLs(unshared)
+}
+
+// withoutACLs returns the ACLs that are not in remove.
+func withoutACLs(acls, remove []string) []string {
+	return slices.DeleteFunc(slices.Clone(acls), func(acl string) bool { return slices.Contains(remove, acl) })
 }
 
 func (r *KafkaUserReconciler) addFinalizer(reqLogger logr.Logger, user *v1alpha1.KafkaUser) {

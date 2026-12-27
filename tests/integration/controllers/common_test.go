@@ -192,9 +192,6 @@ func resetMockKafkaClient(kafkaCluster *banzaicloudv1beta1.KafkaCluster) {
 	for topicName := range topics {
 		_ = mockKafkaClient.DeleteTopic(topicName, false)
 	}
-
-	// delete all acls
-	_ = mockKafkaClient.DeleteUserACLs("", "")
 }
 
 func newScaleFactoryForCluster(

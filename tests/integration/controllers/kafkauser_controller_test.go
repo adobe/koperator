@@ -17,6 +17,7 @@ package tests
 
 import (
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -149,12 +151,63 @@ var _ = Describe("KafkaTopic", func() {
 
 		Expect(user.Status.ACLs).To(ConsistOf(
 			"User:CN=kafkauser-1,Topic,PREFIXED,test-topic-1,Describe,Allow,*",
+			"User:CN=kafkauser-1,Topic,PREFIXED,test-topic-1,DescribeConfigs,Allow,*",
 			"User:CN=kafkauser-1,Topic,PREFIXED,test-topic-1,Read,Allow,*",
 			"User:CN=kafkauser-1,Group,LITERAL,*,Read,Allow,*",
 			"User:CN=kafkauser-1,Topic,LITERAL,test-topic-2,Describe,Allow,*",
+			"User:CN=kafkauser-1,Topic,LITERAL,test-topic-2,DescribeConfigs,Allow,*",
 			"User:CN=kafkauser-1,Topic,LITERAL,test-topic-2,Create,Allow,*",
 			"User:CN=kafkauser-1,Topic,LITERAL,test-topic-2,Write,Allow,*",
 		))
+	})
+	It("deletes the ACLs of removed grants and of deleted users", func(ctx SpecContext) {
+		grant := func(topic string) v1alpha1.UserTopicGrant {
+			return v1alpha1.UserTopicGrant{TopicName: topic, AccessType: v1alpha1.KafkaAccessTypeRead}
+		}
+		otherNamespace := namespace + "-other"
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: otherNamespace}})).To(Succeed())
+		// Users with the same name have the same principal, so they share the ACLs of the topic "shared".
+		newUser := func(namespace string, grants ...v1alpha1.UserTopicGrant) *v1alpha1.KafkaUser {
+			user := &v1alpha1.KafkaUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "same-name", Namespace: namespace},
+				Spec: v1alpha1.KafkaUserSpec{
+					ClusterRef:  v1alpha1.ClusterReference{Namespace: kafkaCluster.Namespace, Name: kafkaClusterCRName},
+					TopicGrants: grants,
+					CreateCert:  util.BoolPointer(false),
+				},
+			}
+			Expect(k8sClient.Create(ctx, user)).To(Succeed())
+			Eventually(ctx, func() (v1alpha1.UserState, error) {
+				err := k8sClient.Get(ctx, client.ObjectKeyFromObject(user), user)
+				return user.Status.State, err
+			}, 5*time.Second, 100*time.Millisecond).Should(Equal(v1alpha1.UserStateCreated))
+			return user
+		}
+		user := newUser(namespace, grant("removed"), grant("kept"), grant("shared"))
+		other := newUser(otherNamespace, grant("shared"))
+
+		mockKafkaClient, _ := getMockedKafkaClientForCluster(kafkaCluster)
+		resources := func() ([]string, error) {
+			acls, err := mockKafkaClient.ListUserACLs()
+			var names []string
+			for _, acl := range acls {
+				if !slices.Contains(names, acl.ResourceName) {
+					names = append(names, acl.ResourceName)
+				}
+			}
+			return names, err
+		}
+		Expect(resources()).To(ConsistOf("removed", "kept", "shared", "*"))
+
+		user.Spec.TopicGrants = user.Spec.TopicGrants[1:]
+		Expect(k8sClient.Update(ctx, user)).To(Succeed())
+		Eventually(ctx, resources, 5*time.Second, 100*time.Millisecond).Should(ConsistOf("kept", "shared", "*"))
+
+		Expect(k8sClient.Delete(ctx, user)).To(Succeed())
+		Eventually(ctx, resources, 5*time.Second, 100*time.Millisecond).Should(ConsistOf("shared", "*"))
+
+		Expect(k8sClient.Delete(ctx, other)).To(Succeed())
+		Eventually(ctx, resources, 5*time.Second, 100*time.Millisecond).Should(BeEmpty())
 	})
 	It("k8s csr and belonging secret correctly", func(ctx SpecContext) {
 		userCRName := fmt.Sprintf("kafkauser-%v", count)
