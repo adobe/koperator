@@ -42,10 +42,7 @@ func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath
 			ginkgo.By("Deploying a KafkaCluster")
 			applyK8sResourceManifest(kubectlOptions, manifestPath)
 		default:
-			raw, err := os.ReadFile(manifestPath)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			var cluster v1beta1.KafkaCluster
-			gomega.Expect(yaml.Unmarshal(raw, &cluster)).To(gomega.Succeed())
+			cluster := readKafkaClusterManifest(manifestPath)
 			change(&cluster)
 			manifest, err := yaml.Marshal(cluster)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -68,6 +65,14 @@ func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath
 		err = waitK8sResourceCondition(kubectlOptions, "pod", "condition=Ready", defaultPodReadinessWaitTime, v1beta1.KafkaCRLabelKey+"="+kafkaClusterName+",app=kafka", "")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	})
+}
+
+func readKafkaClusterManifest(path string) v1beta1.KafkaCluster {
+	raw, err := os.ReadFile(path)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cluster v1beta1.KafkaCluster
+	gomega.Expect(yaml.Unmarshal(raw, &cluster)).To(gomega.Succeed())
+	return cluster
 }
 
 // requireCreatingZookeeperCluster creates a ZookeeperCluster and

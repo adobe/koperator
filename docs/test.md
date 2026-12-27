@@ -21,8 +21,10 @@ To run one scenario, set `E2E_SCENARIO`. For example, run `make test-e2e E2E_SCE
 | `tls` | Internal Kafka messaging with TLS and metrics |
 | `disk-removal` | Multi-disk removal and disk removal during a configuration change |
 | `batched-broker-removal` | One completed operation for two brokers, recovery of the remaining brokers, and deletion of the removed brokers' volume claims |
-| `kraft` | Internal messaging, metrics, their collection by Prometheus, Kafka admin operations, and normal broker exit before controller deletion in a split-role KRaft cluster |
+| `kraft` | Upgrade from Kafka 3.9 to 4.x, internal messaging, metrics, their collection by Prometheus, Kafka admin operations, and normal broker exit before controller deletion in a split-role KRaft cluster |
 | `namespaced` | Chart install with default values as a namespace admin, then create, scale, rolling upgrade, and broker crash recovery, with messaging through Envoy with TLS before and after |
+
+The `kraft` scenario creates its cluster on Kafka 3.9 and upgrades it to the image of the sample before its other checks. When upgrades from Kafka 3.9 are no longer supported, remove this part: the comment of `testKafkaUpgradeFromV39toV4` in [`tests/e2e/test_kafka_upgrade.go`](../tests/e2e/test_kafka_upgrade.go) says how.
 
 The `namespaced` scenario installs no dependencies, so it is not part of the full suite. It needs a cluster without the Koperator CRDs. It is the only scenario that adds a broker, so run it too after a change to scaling.
 

@@ -77,12 +77,15 @@ var zookeeperScenarios = []e2eScenario{
 var kraftScenarios = []e2eScenario{
 	{
 		name:     "kraft",
-		manifest: "../../config/samples/kraft/simplekafkacluster_kraft.yaml",
-		// Enable ACL administration on the plaintext test cluster.
+		manifest: kraftManifest,
 		change: func(cluster *v1beta1.KafkaCluster) {
+			// testKafkaUpgradeFromV39toV4 then upgrades to the image of the manifest.
+			cluster.Spec.ClusterImage = "ghcr.io/adobe/koperator/kafka:" + KafkaUpgradeFromVersion
+			// Enable ACL administration on the plaintext test cluster.
 			cluster.Spec.ReadOnlyConfig += "\nauthorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer\nsuper.users=User:ANONYMOUS\n"
 		},
 		register: func() {
+			testKafkaUpgradeFromV39toV4()
 			testProduceConsumeInternal()
 			testJmxExporter()
 			testPrometheusMetrics()

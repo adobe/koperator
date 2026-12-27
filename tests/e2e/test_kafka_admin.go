@@ -34,15 +34,8 @@ const kafkaAdminBrokerID = "100"
 
 func testKafkaAdmin() {
 	ginkgo.It("Reconciles topic, user and broker configuration against Kafka", func(ctx ginkgo.SpecContext) {
-		options, err := kubectlOptionsForCurrentContext()
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		options.Namespace = koperatorLocalHelmDescriptor.Namespace
-		selector := kafkaCRLabelKey + "=" + kafkaClusterName + "," + kafkaLabelSelectorBrokers + "," + v1beta1.BrokerIdLabelKey + "=" + kafkaAdminBrokerID
-		pod, err := runKubectlSilent(options, getAction, podsResource, "-l", selector, "-o", "jsonpath={.items[0].metadata.name}")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(pod).NotTo(gomega.BeEmpty())
-
-		broker := kafkaAdminBroker{options: options, pod: pod}
+		broker := newKafkaAdminBroker()
+		options := broker.options
 		const topic = "topic-test-admin"
 		checkKafkaTopicAdmin(ctx, broker, topic)
 		checkKafkaUserAdmin(ctx, broker, topic)
@@ -157,6 +150,17 @@ func checkKafkaBrokerAdmin(ctx context.Context, broker kafkaAdminBroker) {
 type kafkaAdminBroker struct {
 	options k8s.KubectlOptions
 	pod     string
+}
+
+func newKafkaAdminBroker() kafkaAdminBroker {
+	options, err := kubectlOptionsForCurrentContext()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	options.Namespace = koperatorLocalHelmDescriptor.Namespace
+	selector := kafkaCRLabelKey + "=" + kafkaClusterName + "," + kafkaLabelSelectorBrokers + "," + v1beta1.BrokerIdLabelKey + "=" + kafkaAdminBrokerID
+	pod, err := runKubectlSilent(options, getAction, podsResource, "-l", selector, "-o", "jsonpath={.items[0].metadata.name}")
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(pod).NotTo(gomega.BeEmpty())
+	return kafkaAdminBroker{options: options, pod: pod}
 }
 
 func (b kafkaAdminBroker) run(ctx context.Context, command string, args ...string) (string, error) {
