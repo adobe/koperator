@@ -68,6 +68,8 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # This job finishes first but compiles little. The jobs share one cache, so let a later job save it.
+          cache: false
 
       - name: Check Go modules dependency file integrity
         run: |
@@ -95,19 +97,11 @@ jobs:
             exit 1
           fi
 
-  build:
-    name: Build
+  lint:
+    name: Lint
     runs-on: ubuntu-26.04
-    needs: [test-unit, test-integration]
-    if: ${{ always() }}
 
     steps:
-      - name: Require successful unit and integration tests
-        env:
-          UNIT_RESULT: ${{ needs.test-unit.result }}
-          INTEGRATION_RESULT: ${{ needs.test-integration.result }}
-        run: test "$UNIT_RESULT" = success && test "$INTEGRATION_RESULT" = success
-
       - name: Checkout code
         uses: actions/checkout@v7
 
@@ -115,28 +109,41 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # Gives lint its own Go cache. The default key is shared with the other jobs,
+          # and their cache does not have the compiled linter.
+          cache-dependency-path: '**/go.sum'
 
-      - name: Clean Go module and build cache
-        run: |
-          # Clean any existing Go module and build cache to avoid conflicts
-          sudo rm -rf ~/go/pkg/mod || true
-          sudo rm -rf ~/.cache/go-build || true
-          mkdir -p ~/go/pkg/mod
-          mkdir -p ~/.cache/go-build
-          # Ensure proper permissions
-          chmod -R 755 ~/go/pkg/mod
-          chmod -R 755 ~/.cache/go-build
+      - name: Cache lint results
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ hashFiles('**/*.go', '.golangci.yml') }}
+          restore-keys: golangci-lint-
+
+      - name: Lint
+        run: make lint
+
+  licenses:
+    name: Licenses
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # Compiles little, see the integrity job.
+          cache: false
 
       - name: License cache
         uses: actions/cache/restore@v6
         with:
-          path: .licensei.cache
+          path: '**/.licensei.cache'
           key: ci-license-v1-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ci-license-v1-
-            license-v1-
-          enableCrossOsArchive: false
-          fail-on-cache-miss: false
+          restore-keys: ci-license-v1-
 
       - name: Download license information for dependencies
         env:
@@ -163,18 +170,10 @@ jobs:
           GOTEMPLATE_TEMPLATE_LOG_LEVEL: debug
         run: make license-header-check
 
-      - name: Build
-        run: |
-          make generate
-
-      - name: Lint
-        run: |
-          make lint
-
       - name: Save license cache
         uses: actions/cache/save@v6
         with:
-          path: .licensei.cache
+          path: '**/.licensei.cache'
           key: ci-license-v1-${{ hashFiles('**/go.sum') }}
 
   test-unit:
@@ -192,9 +191,6 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-
-      - name: Prepare and check Go source
-        run: make generate fmt vet
 
       - name: Run unit tests
         run: make test-unit
@@ -237,3 +233,40 @@ jobs:
 
       - name: Run integration tests
         run: make test-integration ENVTEST_K8S_VERSION=${{ matrix.kubernetes-version }}
+
+  build-operator:
+    name: Build operator
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # Compiles less than the test jobs, see the integrity job.
+          cache: false
+
+      - name: Build the binary
+        run: make build
+
+      - name: Build the image
+        run: make docker-build IMG=koperator:ci
+
+      - name: Check that the image runs the operator
+        run: docker run --rm koperator:ci --help 2>&1 | grep -e -enable-leader-election
+
+  # The required check of the branch protection: keep the name.
+  build:
+    name: Build
+    runs-on: ubuntu-26.04
+    needs: [build-operator, check-integrity, licenses, lint, test-unit, test-integration]
+    if: ${{ always() }}
+
+    steps:
+      - name: Require that all jobs succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'map_values(.result) | ., all(. == "success")' <<< "$NEEDS"

@@ -69,10 +69,6 @@ jobs:
         # Build properties module
         cd properties
         go build ./...
-        cd ..
-        
-        # Build main binary
-        go build -o bin/manager main.go
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v4

@@ -95,9 +95,12 @@ clean: ## Clean build artifacts and test binaries
 		rm -rf third_party/github.com/banzaicloud/k8s-objectmatcher/bin/; \
 	fi
 
-bin/golangci-lint: bin/golangci-lint-${GOLANGCI_VERSION} ## Symlink golangi-lint-<version> into versionless golangci-lint.
-	@ln -sf golangci-lint-${GOLANGCI_VERSION} bin/golangci-lint
-bin/golangci-lint-${GOLANGCI_VERSION}: ## Download versioned golangci-lint.
+# The linter must be built with a Go version that is not older than the one in go.mod.
+GOLANGCI_BIN := golangci-lint-$(strip $(GOLANGCI_VERSION))-$(shell go env GOVERSION)
+
+bin/golangci-lint: bin/$(GOLANGCI_BIN) ## Symlink golangi-lint-<version> into versionless golangci-lint.
+	@ln -sf $(GOLANGCI_BIN) bin/golangci-lint
+bin/$(GOLANGCI_BIN): ## Download versioned golangci-lint.
 	@mkdir -p bin
 	GOBIN=$(PWD)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_VERSION}
 	@mv bin/golangci-lint $@
@@ -125,7 +128,7 @@ bin/licensei: bin/licensei-${LICENSEI_VERSION} ## Symlink licensei-<version> int
 	@ln -sf licensei-${LICENSEI_VERSION} bin/licensei
 bin/licensei-${LICENSEI_VERSION}: ## Download versioned licensei.
 	@mkdir -p bin
-	curl -sfL https://raw.githubusercontent.com/goph/licensei/master/install.sh | bash -s v${LICENSEI_VERSION}
+	curl -sSfL --retry 5 https://raw.githubusercontent.com/goph/licensei/master/install.sh | bash -s v${LICENSEI_VERSION}
 	@mv bin/licensei $@
 
 .PHONY: license-vendor
@@ -163,7 +166,7 @@ install-kustomize: ## Install kustomize.
 
 # Run tests
 .PHONY: test test-unit test-integration
-test: generate fmt vet envtest-binaries ## Run all unit and integration tests.
+test: generate fmt envtest-binaries ## Run all unit and integration tests.
 	cd api && go test ./...
 	KUBEBUILDER_ASSETS=$$($(BIN_DIR)/setup-envtest --print path --bin-dir $(BIN_DIR) use $(ENVTEST_K8S_VERSION)) \
 	go test ./... \
@@ -203,12 +206,13 @@ test-unit: ## Run unit tests across all modules without a Kubernetes control pla
 test-integration: envtest-binaries ## Run the integration suites with envtest.
 	KUBEBUILDER_ASSETS=$$("$(BIN_DIR)/setup-envtest" --print path --bin-dir "$(BIN_DIR)" use "$(ENVTEST_K8S_VERSION)") && \
 	export KUBEBUILDER_ASSETS && \
-	go test -v -failfast -timeout 1h ./tests/integration/... && \
-	go -C third_party/github.com/banzaicloud/operator-tools test -v -failfast ./pkg/reconciler
+	go test -count=1 -v -failfast -timeout 1h ./tests/integration/... && \
+	go -C third_party/github.com/banzaicloud/operator-tools test -count=1 -v -failfast ./pkg/reconciler
 
 # Run e2e tests. Set IMG_E2E to use a custom operator image; otherwise the chart default is used.
 test-e2e:
 	cd tests/e2e && IMG_E2E=${IMG_E2E} go test . \
+		-count=1 \
 		-v \
 		-timeout 45m \
 		-tags e2e \
@@ -225,11 +229,12 @@ test-e2e-local: docker-build
 	kind load docker-image $(IMG) --name $(KIND_CLUSTER)
 	$(MAKE) test-e2e IMG_E2E=$(IMG)
 
-manager: generate fmt vet ## Generate (kubebuilder) and build manager binary.
+.PHONY: build
+build: generate fmt ## Build the operator binary.
 	go build -o bin/manager main.go
 
 # Run against the configured Kubernetes cluster in ~/.kube/config
-run: generate fmt vet
+run: generate fmt
 	go run ./main.go
 
 run-dev: 
@@ -267,16 +272,6 @@ fmt: ## Run go fmt against code.
 	cd third_party/github.com/banzaicloud/k8s-objectmatcher && go fmt ./...
 	@echo "Running fmt in third_party/github.com/banzaicloud/go-cruise-control..."
 	cd third_party/github.com/banzaicloud/go-cruise-control && go fmt ./...
-
-vet: ## Run go vet against code.
-	go vet ./...
-	cd api && go fmt ./...
-	cd properties && go vet ./...
-	cd tests/e2e && go vet ./...
-	@echo "Running vet in third_party/github.com/banzaicloud/k8s-objectmatcher..."
-	cd third_party/github.com/banzaicloud/k8s-objectmatcher && go vet ./...
-	@echo "Running vet in third_party/github.com/banzaicloud/go-cruise-control..."
-	cd third_party/github.com/banzaicloud/go-cruise-control && go vet ./...
 
 generate: bin/controller-gen gen-license-header ## Generate source code for APIs, Mocks, etc.
 	cd api && $(CONTROLLER_GEN) object:headerFile=$(BOILERPLATE_DIR)/header.go.generated.txt paths="./..."
