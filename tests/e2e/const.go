@@ -68,6 +68,8 @@ const (
 	kclPodCompletionTimeout                = 120 * time.Second // Must exceed kclConsumeTimeout: kcl exits on its own when that elapses, and only then is its output complete
 	kclPodDeletionTimeout                  = 120 * time.Second // Increased for kind environments
 	kclPodPhasePollInterval                = 2 * time.Second   // How often the one-shot kcl pod is polled for a terminal phase
+	downloadRetries                        = 12                // With downloadRetryInterval, about one minute
+	downloadRetryInterval                  = 5 * time.Second
 	zookeeperClusterCreateTimeout          = 10 * time.Minute  // Increased for kind environments
 	zookeeperClusterResourceCleanupTimeout = 180 * time.Second // Increased for kind environments
 	externalConsumerTimeout                = 120 * time.Second // Increased for kind environments

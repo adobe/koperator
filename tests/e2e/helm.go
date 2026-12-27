@@ -19,17 +19,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"emperror.dev/errors"
 	"github.com/gruntwork-io/terratest/modules/helm"
+	http_helper "github.com/gruntwork-io/terratest/modules/http-helper"
 	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/retry"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	"sigs.k8s.io/yaml"
 )
@@ -94,45 +95,46 @@ func (helmDescriptor *helmDescriptor) downloadAndInstallRemoteCRDs(kubectlOption
 		strings.TrimPrefix(helmDescriptor.ChartVersion, "v"),
 	)
 
-	ginkgo.By(fmt.Sprintf("Downloading CRD from %s", crdURL))
-
-	// Download the CRD content with retry logic
-	var resp *http.Response
-	var err error
-	maxRetries := 3
-	for i := 0; i < maxRetries; i++ {
-		ginkgo.By(fmt.Sprintf("Downloading attempt %d/%d", i+1, maxRetries))
-		resp, err = http.Get(crdURL)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			break
+	crdContent, err := retryDownload("Downloading CRD from "+crdURL, func() (string, error) {
+		status, body, err := http_helper.HTTPGetContextE(ginkgo.GinkgoT(), context.Background(), crdURL, nil)
+		if err == nil && status != http.StatusOK {
+			err = errors.Errorf("HTTP status %d", status)
 		}
-		if resp != nil {
-			resp.Body.Close()
-		}
-		if i < maxRetries-1 {
-			ginkgo.By(fmt.Sprintf("Download failed, retrying in 2 seconds... Error: %v", err))
-			time.Sleep(2 * time.Second)
-		}
-	}
-
+		return body, err
+	})
 	if err != nil {
-		return errors.WrapIfWithDetails(err, "downloading remote CRD failed after retries", "url", crdURL)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return errors.NewWithDetails("remote CRD download failed", "url", crdURL, "status", resp.StatusCode)
-	}
-
-	crdContent, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return errors.WrapIfWithDetails(err, "reading remote CRD content failed", "url", crdURL)
+		return errors.WrapIfWithDetails(err, "downloading remote CRD failed", "url", crdURL)
 	}
 
 	ginkgo.By("Installing downloaded CRD")
 
 	// Install the CRD
-	return installK8sCRD(kubectlOptions, crdContent, false)
+	return installK8sCRD(kubectlOptions, []byte(crdContent), false)
+}
+
+// retryDownload repeats a failed download for about one minute, because servers can be unavailable for a short time.
+func retryDownload(description string, download func() (string, error)) (string, error) {
+	return retry.DoWithRetryContextE(ginkgo.GinkgoT(), context.Background(), description, downloadRetries, downloadRetryInterval, download)
+}
+
+// pullChart downloads the remote chart to dir and returns the path of its archive. It is separate from the installation,
+// so that only a failed download is repeated.
+func (helmDescriptor *helmDescriptor) pullChart(dir string) (string, error) {
+	args := []string{helmDescriptor.ChartName, "--version", helmDescriptor.ChartVersion, "--destination", dir}
+	if helmDescriptor.Repository != "" {
+		args = append(args, "--repo", helmDescriptor.Repository)
+	}
+	if _, err := retryDownload("Downloading Helm chart "+helmDescriptor.ChartName, func() (string, error) {
+		return helm.RunHelmCommandAndGetOutputContextE(ginkgo.GinkgoT(), context.Background(), &helm.Options{}, "pull", args...)
+	}); err != nil {
+		return "", errors.WrapIfWithDetails(err, "downloading Helm chart failed", "chart", helmDescriptor.ChartName)
+	}
+
+	archives, err := filepath.Glob(filepath.Join(dir, "*.tgz"))
+	if err != nil || len(archives) != 1 {
+		return "", errors.Errorf("expected one chart archive in %s, got %v (%v)", dir, archives, err)
+	}
+	return archives[0], nil
 }
 
 // installHelmChart checks whether the specified named Helm release exists in
@@ -249,12 +251,17 @@ func (helmDescriptor *helmDescriptor) installHelmChart(kubectlOptions k8s.Kubect
 			fixedArguments = append(fixedArguments, "--debug")
 		}
 
-		helmChartNameOrLocalPath := helmDescriptor.ChartName
+		chartPath := helmDescriptor.Repository
+		if helmDescriptor.IsRemote() {
+			chartDir, err := os.MkdirTemp("", "chart-")
+			if err != nil {
+				return errors.WrapIf(err, "creating chart directory failed")
+			}
+			defer os.RemoveAll(chartDir)
 
-		if !helmDescriptor.IsRemote() {
-			helmChartNameOrLocalPath = helmDescriptor.Repository
-		} else if helmDescriptor.Repository != "" { // && helmDescriptor.IsRemote() {
-			fixedArguments = append([]string{"--repo", helmDescriptor.Repository}, fixedArguments...)
+			if chartPath, err = helmDescriptor.pullChart(chartDir); err != nil {
+				return err
+			}
 		}
 
 		helm.InstallContext(
@@ -268,7 +275,7 @@ func (helmDescriptor *helmDescriptor) installHelmChart(kubectlOptions k8s.Kubect
 					installAction: append(fixedArguments, helmDescriptor.HelmExtraArguments[installAction]...),
 				},
 			},
-			helmChartNameOrLocalPath,
+			chartPath,
 			helmDescriptor.ReleaseName,
 		)
 	}

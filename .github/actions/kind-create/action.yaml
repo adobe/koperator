@@ -81,7 +81,16 @@ runs:
     id: cloud-provider-kind
     run: |
       echo "Install cloud-provider-kind"
-      go install sigs.k8s.io/cloud-provider-kind@v0.12.0 # renovate: datasource=go depName=sigs.k8s.io/cloud-provider-kind
+      # The Go proxy can fail for a short time: try for about one minute.
+      attempt=1
+      until
+        go install sigs.k8s.io/cloud-provider-kind@v0.12.0 # renovate: datasource=go depName=sigs.k8s.io/cloud-provider-kind
+      do
+        [ "$attempt" -le 12 ] || exit 1
+        echo "::warning::Installing cloud-provider-kind failed (attempt ${attempt}), next try in 5s"
+        attempt=$((attempt + 1))
+        sleep 5
+      done
       kubectl label node e2e-kind-control-plane node.kubernetes.io/exclude-from-external-load-balancers- 
       ~/go/bin/cloud-provider-kind &
     shell: bash
