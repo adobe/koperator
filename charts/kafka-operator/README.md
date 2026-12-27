@@ -183,12 +183,10 @@ The command removes all the Kubernetes components associated with the chart and 
 | operator.serviceAccount.name | string | `"kafka-operator"` | ServiceAccount used by the operator pod |
 | operator.verboseLogging | bool | `false` | Enable verbose logging |
 | podSecurityContext | object | `{}` | Pod Security Context See https://kubernetes.io/docs/tasks/configure-pod-container/security-context/ |
-| prometheusMetrics.authProxy.enabled | bool | `false` | If true, use auth proxy for Prometheus metrics. Needs cluster-admin to install. |
+| prometheusMetrics.authProxy.enabled | bool | `false` | If true, use auth proxy for Prometheus metrics. Needs cluster-admin to install. The plain HTTP port of the pod stays open, also for the PodMonitor: restrict it with a `NetworkPolicy`. |
 | prometheusMetrics.authProxy.image.pullPolicy | string | `"IfNotPresent"` | Auth proxy container image pull policy |
 | prometheusMetrics.authProxy.image.repository | string | `"quay.io/brancz/kube-rbac-proxy"` | Auth proxy container image repository |
 | prometheusMetrics.authProxy.image.tag | string | `"v0.23.1"` | Auth proxy container image tag |
-| prometheusMetrics.authProxy.serviceAccount.create | bool | `true` | If true, create the service account (see `prometheusMetrics.authProxy.serviceAccount.name`) used by prometheus auth proxy |
-| prometheusMetrics.authProxy.serviceAccount.name | string | `"kafka-operator-authproxy"` | ServiceAccount used by prometheus auth proxy |
 | prometheusMetrics.enabled | bool | `true` | If true, use direct access for Prometheus metrics |
 | prometheusMetrics.podMonitor.enabled | bool | `false` | If true, create a PodMonitor for Prometheus metrics |
 | prometheusMetrics.podMonitor.interval | string | `"30s"` |  |

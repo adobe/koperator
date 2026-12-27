@@ -148,6 +148,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - Setting a chart value that is required to `null` fails with an error that names it, and `null` for `healthProbes`,
   `contour.enabled` and `certManager.enabled` means the default. With `webhook.certs.generate=false`, the error names
   the missing certificate value (#366).
+- With `prometheusMetrics.authProxy.enabled=true`, the auth proxy can check who scrapes the metrics. Before, its
+  permissions went to an account that no pod used. That account and the `prometheusMetrics.authProxy.serviceAccount` values
+  are removed: delete the values from your settings (#407).
 
 ### Security
 

@@ -72,6 +72,11 @@ render prometheusMetrics.authProxy.enabled=true
 expect "$rbac_objects" "$cluster_scoped"
 expect "subjectaccessreviews tokenreviews" "$cluster_resources"
 
+# The proxy runs in the operator pod, so its permissions must go to the account of that pod.
+render prometheusMetrics.authProxy.enabled=true operator.serviceAccount.create=false operator.serviceAccount.name=custom
+expect "custom" 'select(.kind == "ClusterRoleBinding") | .subjects[].name'
+expect "custom" 'select(.kind == "Deployment") | .spec.template.spec.serviceAccountName'
+
 render rbac.nodeAccess.enabled=true
 expect "$rbac_objects" "$cluster_scoped"
 expect "nodes" "$cluster_resources"

@@ -95,7 +95,7 @@ prometheusMetrics: # @schema required
   # -- If true, use direct access for Prometheus metrics
   enabled: true
   authProxy: # @schema required
-    # -- If true, use auth proxy for Prometheus metrics. Needs cluster-admin to install.
+    # -- If true, use auth proxy for Prometheus metrics. Needs cluster-admin to install. The plain HTTP port of the pod stays open, also for the PodMonitor: restrict it with a `NetworkPolicy`.
     enabled: false
     image: # @schema required
       # -- Auth proxy container image repository
@@ -104,11 +104,6 @@ prometheusMetrics: # @schema required
       tag: v0.23.1 # @schema required
       # -- Auth proxy container image pull policy
       pullPolicy: IfNotPresent
-    serviceAccount: # @schema required
-      # -- If true, create the service account (see `prometheusMetrics.authProxy.serviceAccount.name`) used by prometheus auth proxy
-      create: true
-      # -- ServiceAccount used by prometheus auth proxy
-      name: kafka-operator-authproxy
   podMonitor: # @schema required
     # -- If true, create a PodMonitor for Prometheus metrics
     enabled: false
