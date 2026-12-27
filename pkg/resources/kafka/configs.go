@@ -55,7 +55,12 @@ func (r *Reconciler) reconcilePerBrokerDynamicConfig(brokerId int32, brokerConfi
 	if err != nil {
 		return errors.WrapIf(err, "could not parse broker configuration from configmap")
 	}
+	_, kRaft := configsFromConfigMap.Get(kafka.KafkaConfigProcessRoles)
 	for _, perBrokerConfig := range kafka.PerBrokerConfigs {
+		// A KRaft broker cannot change its advertised listeners at runtime. It uses a new address after its next restart.
+		if kRaft && perBrokerConfig == kafka.KafkaConfigAdvertisedListeners {
+			continue
+		}
 		if configProperty, ok := configsFromConfigMap.Get(perBrokerConfig); ok {
 			fullPerBrokerConfig.Put(configProperty)
 		}
