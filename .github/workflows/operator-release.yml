@@ -56,7 +56,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-        id: go
+          cache: false
 
       - name: Clean Go module cache for reproducible builds
         run: |
@@ -64,16 +64,8 @@ jobs:
           sudo rm -rf ~/go/pkg/mod || true
           sudo rm -rf ~/.cache/go-build || true
 
-      - name: Set up Go for root
-        run: |
-          sudo ln -sf `which go` `sudo which go` || true
-          sudo go version
-      - name: get go version
-        run: go version
-      - name: Gofmt and License checks
+      - name: Run tests and linters
         run: make check
-      - name: unit tests
-        run: make test
 
   build-operator:
     runs-on: ubuntu-latest

@@ -39,11 +39,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Clean workspace
-        run: |
-          # Remove any existing go.work files to ensure clean module resolution
-          rm -f go.work go.work.sum
-
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -53,18 +48,6 @@ jobs:
         uses: azure/setup-helm@v5
         with:
           version: '4.3.3' # renovate: datasource=github-releases depName=helm/helm
-
-      - name: Clean Go module cache
-        run: |
-          # Clean any existing Go module cache to avoid conflicts
-          # Use sudo to handle permission issues and force removal
-          sudo rm -rf ~/go/pkg/mod || true
-          sudo rm -rf ~/.cache/go-build || true
-          mkdir -p ~/go/pkg/mod
-          mkdir -p ~/.cache/go-build
-          # Ensure proper permissions
-          chmod -R 755 ~/go/pkg/mod
-          chmod -R 755 ~/.cache/go-build
 
       # Enable Tmate Session to debug the E2E Kind Cluster
       # Only activates when re-running the workflow in debug mode
@@ -112,17 +95,12 @@ jobs:
       - name: Run namespaced install E2E test
         env:
            KUBECONFIG: ${{ steps.setup-kind.outputs.kubeconfig }}
-        run: |
-          rm -f go.work go.work.sum
-          E2E_SCENARIO=namespaced IMG_E2E=$REPOSITORY:$GITHUB_SHA make test-e2e
+        run: E2E_SCENARIO=namespaced IMG_E2E=$REPOSITORY:$GITHUB_SHA make test-e2e
 
       - name: Run E2E tests
         env:
            KUBECONFIG: ${{ steps.setup-kind.outputs.kubeconfig }}
-        run: |
-          # Clean any existing go.work files to avoid workspace conflicts
-          rm -f go.work go.work.sum
-          IMG_E2E=$REPOSITORY:$GITHUB_SHA make test-e2e
+        run: IMG_E2E=$REPOSITORY:$GITHUB_SHA make test-e2e
 
       # Dump cluster diagnostics on failure so e2e failures (e.g. a dependency Helm
       # install that times out under `--rollback-on-failure`) are debuggable from the job log

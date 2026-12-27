@@ -103,6 +103,7 @@ make check               # Run tests and linters
 make generate            # Generate deepcopy, CRDs, and RBAC
 make manifests           # Generate Kubernetes manifests
 make tidy                # Run go mod tidy on all modules
+make build               # Build the operator binary, bin/manager
 make docker-build        # Build operator image
 make install             # Install CRDs to cluster
 make deploy              # Deploy operator to cluster
