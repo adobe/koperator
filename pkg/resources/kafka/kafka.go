@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/util/flowcontrol"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
@@ -114,6 +115,7 @@ type Reconciler struct {
 	kafkaClientProvider        kafkaclient.Provider
 	CruiseControlScalerFactory func(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster) (scale.CruiseControlScaler, error)
 	podRecoveryBackoff         *PodRecoveryBackoff
+	diskDrainBackoff           *flowcontrol.Backoff
 	now                        func() time.Time
 	pass                       passState
 }
@@ -129,6 +131,7 @@ func New(client client.Client, directClient client.Reader, cluster *banzaiv1beta
 		kafkaClientProvider:        kafkaClientProvider,
 		CruiseControlScalerFactory: scale.ScaleFactoryFn(),
 		podRecoveryBackoff:         NewPodRecoveryBackoff(),
+		diskDrainBackoff:           NewDiskDrainBackoff(),
 		now:                        time.Now,
 	}
 }
@@ -136,6 +139,12 @@ func New(client client.Client, directClient client.Reader, cluster *banzaiv1beta
 // WithPodRecoveryBackoff configures per-broker backoff for repeated failed pod replacements.
 func (r *Reconciler) WithPodRecoveryBackoff(backoff *PodRecoveryBackoff) *Reconciler {
 	r.podRecoveryBackoff = backoff
+	return r
+}
+
+// WithDiskDrainBackoff configures the backoff for repeated drains of a disk.
+func (r *Reconciler) WithDiskDrainBackoff(backoff *flowcontrol.Backoff) *Reconciler {
+	r.diskDrainBackoff = backoff
 	return r
 }
 
@@ -1979,21 +1988,26 @@ func (r *Reconciler) handleDiskRemoval(ctx context.Context, pvcs []corev1.Persis
 // keeps the disk. If it then records a new removal in volumes, the reconcile has to wait for it.
 func (r *Reconciler) finishDiskRemoval(ctx context.Context, pvc *corev1.PersistentVolumeClaim, brokerId, mountPath string,
 	ref *corev1.LocalObjectReference, volumes map[string]banzaiv1beta1.VolumeState, log logr.Logger) (bool, error) {
+	drainID := strings.Join([]string{string(r.KafkaCluster.UID), brokerId, mountPath}, "/")
 	state, reason := r.checks().logDirData(brokerId, mountPath)
 	if state != dataEmpty {
 		r.retain(log, brokerId, mountPath, reason)
 		if state != dataPresent {
 			return false, nil
 		}
-		mayStart, err := r.mayStartNewDrain(ctx, ref, drainRepeatBackoff)
+		// The broker listed its replicas, so it is serving and another drain can do better.
+		r.diskDrainBackoff.GC()
+		mayStart, err := r.mayStartNewDrain(ctx, ref, max(drainRetryBackoff, r.diskDrainBackoff.Get(drainID)))
 		if err != nil || !mayStart {
 			return false, err
 		}
+		r.diskDrainBackoff.Next(drainID, r.now())
 		volumes[mountPath] = banzaiv1beta1.VolumeState{CruiseControlVolumeState: banzaiv1beta1.GracefulDiskRemovalRequired}
 		r.pass.replacedDiskDrains = append(r.pass.replacedDiskDrains,
 			scale.DiskTarget(brokerId, scale.LogDirOfMountPath(mountPath)))
 		return true, nil
 	}
+	r.diskDrainBackoff.DeleteEntry(drainID)
 	if err := r.deleteControlledBrokerPVC(ctx, pvc, brokerId, log); err != nil {
 		return false, errorfactory.New(errorfactory.APIFailure{}, err, "deleting resource failed", "kind", reflect.TypeOf(pvc))
 	}

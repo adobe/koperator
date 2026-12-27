@@ -41,6 +41,9 @@ The operator deletes the data of a removed broker or disk only after Kafka confi
 cannot be asked, or does not give a complete answer, the data is kept and checked again. The operator needs `Describe`
 permission on all topics to see them.
 
+If replicas are left on a removed disk, the operator starts another removal after 30 seconds. It waits twice as long each
+time, up to 5 minutes. `status.retainedData` says why the disk is kept.
+
 - To give up the data of a broker or disk that cannot come back, delete its `PersistentVolumeClaim`. The operator then
   finishes the removal.
 - A removal whose `CruiseControlOperation` was deleted does not count as done: the operator creates a new one. To stop a

@@ -30,6 +30,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/flowcontrol"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
@@ -44,12 +45,18 @@ import (
 const (
 	// drainRetryBackoff separates a finished drain that left replicas behind from the next one.
 	drainRetryBackoff = 30 * time.Second
-	// drainRepeatBackoff is the wait while another drain is unlikely to do better: for a broker that is not serving,
-	// and for a disk.
+	// drainRepeatBackoff is the wait for a broker that is not serving, as another drain is unlikely to do better, and
+	// the longest wait for a disk.
 	drainRepeatBackoff = 5 * time.Minute
 	// retainedDataRequeue is how soon a kept broker or disk is checked again.
 	retainedDataRequeue = 20 * time.Second
 )
+
+// NewDiskDrainBackoff returns the waits before a disk is drained again, after the first one of drainRetryBackoff: each
+// is twice as long, up to drainRepeatBackoff. It has to outlive a reconcile to count the drains.
+func NewDiskDrainBackoff() *flowcontrol.Backoff {
+	return flowcontrol.NewBackOff(2*drainRetryBackoff, drainRepeatBackoff)
+}
 
 // passState is what one reconcile collects about broker data. Reconcile resets it, as a Reconciler can run again.
 type passState struct {

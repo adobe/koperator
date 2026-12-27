@@ -167,11 +167,22 @@ func brokerConfigMapsLogDirsExcludePath(kubectlOptions k8s.KubectlOptions, clust
 		}
 		for _, d := range logDirs {
 			if slices.Contains(path, d) {
+				logRetainedData(kubectlOptions, clusterName)
 				return false, nil
 			}
 		}
 	}
 	return true, nil
+}
+
+// logRetainedData prints why the operator keeps the data of removed brokers and disks, if it keeps any.
+func logRetainedData(kubectlOptions k8s.KubectlOptions, clusterName string) {
+	output, err := runKubectlSilent(kubectlOptions, "get", kafkaKind, clusterName, "-o", "jsonpath={.status.retainedData}")
+	if err != nil {
+		ginkgo.By(fmt.Sprintf("could not read status.retainedData: %v", err))
+	} else if output != "" {
+		ginkgo.By("status.retainedData: " + output)
+	}
 }
 
 // getBrokerConfigMapLogDirs returns the log.dirs value from the broker ConfigMap's broker-config data,
