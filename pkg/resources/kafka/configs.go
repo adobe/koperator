@@ -143,6 +143,12 @@ func (r *Reconciler) reconcileClusterWideDynamicConfig() error {
 		return errors.WrapIf(err, "could not parse cluster-wide broker config")
 	}
 
+	if r.KafkaCluster.Spec.KRaftMode {
+		if err := keepELRMinInsyncReplicas(kClient, currentClusterWideConfig, parsedClusterWideConfig); err != nil {
+			return err
+		}
+	}
+
 	if !currentClusterWideConfig.Equal(parsedClusterWideConfig) {
 		err = kClient.AlterClusterWideConfig(util.ConvertPropertiesToMapStringPointer(parsedClusterWideConfig), true)
 		if err != nil {
@@ -155,6 +161,26 @@ func (r *Reconciler) reconcileClusterWideDynamicConfig() error {
 		}
 	}
 
+	return nil
+}
+
+// keepELRMinInsyncReplicas adds the current min.insync.replicas to the desired config if only Kafka has it and ELR is on.
+// Kafka 4 then sets it by itself and refuses to remove it. Without ELR, it is removed like any other setting.
+func keepELRMinInsyncReplicas(kClient kafkaclient.KafkaClient, current, desired *properties.Properties) error {
+	minInsyncReplicas, found := current.Get(kafka.KafkaConfigMinInsyncReplicas)
+	if !found {
+		return nil
+	}
+	if _, configured := desired.Get(kafka.KafkaConfigMinInsyncReplicas); configured {
+		return nil
+	}
+	elrEnabled, err := kClient.IsELREnabled()
+	if err != nil {
+		return errors.WrapIf(err, "could not check whether eligible leader replicas are enabled")
+	}
+	if elrEnabled {
+		desired.Put(minInsyncReplicas)
+	}
 	return nil
 }
 

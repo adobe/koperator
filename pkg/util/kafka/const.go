@@ -20,7 +20,8 @@ const ConfigPropertyName = "broker-config"
 
 // used for Kafka configurations
 const (
-	KafkaConfigSuperUsers = "super.users"
+	KafkaConfigSuperUsers        = "super.users"
+	KafkaConfigMinInsyncReplicas = "min.insync.replicas"
 
 	KafkaConfigBoostrapServers  = "bootstrap.servers"
 	KafkaConfigZooKeeperConnect = "zookeeper.connect"
