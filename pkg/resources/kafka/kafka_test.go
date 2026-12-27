@@ -1812,6 +1812,7 @@ func execPvcTest(t *testing.T, testCases []PvcTestCase) {
 				logDirs[util.StorageConfigKafkaMountPath(pvc.Annotations["mountPath"])] = kafkaclient.LogDir{}
 			}
 			r := Reconciler{
+				diskDrainBackoff:    NewDiskDrainBackoff(),
 				kafkaClientProvider: &dataKafka{logDirs: logDirs},
 				now:                 time.Now,
 				Reconciler: resources.Reconciler{

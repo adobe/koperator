@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/flowcontrol"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -107,6 +108,8 @@ type KafkaClusterReconciler struct {
 	events                  problemEvents
 	podRecoveryBackoffOnce  sync.Once
 	podRecoveryBackoffState *kafka.PodRecoveryBackoff
+	diskDrainBackoffOnce    sync.Once
+	diskDrainBackoffState   *flowcontrol.Backoff
 }
 
 func (r *KafkaClusterReconciler) podRecoveryBackoff() *kafka.PodRecoveryBackoff {
@@ -116,6 +119,11 @@ func (r *KafkaClusterReconciler) podRecoveryBackoff() *kafka.PodRecoveryBackoff 
 		}
 	})
 	return r.podRecoveryBackoffState
+}
+
+func (r *KafkaClusterReconciler) diskDrainBackoff() *flowcontrol.Backoff {
+	r.diskDrainBackoffOnce.Do(func() { r.diskDrainBackoffState = kafka.NewDiskDrainBackoff() })
+	return r.diskDrainBackoffState
 }
 
 // Reconcile reads that state of the cluster for a KafkaCluster object and makes changes based on the state read
@@ -196,7 +204,8 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		contouringress.New(r.Client, instance),
 		kafkamonitoring.New(r.Client, instance),
 		cruisecontrolmonitoring.New(r.Client, instance),
-		kafka.New(r.Client, r.DirectClient, instance, r.KafkaClientProvider).WithPodRecoveryBackoff(r.podRecoveryBackoff()),
+		kafka.New(r.Client, r.DirectClient, instance, r.KafkaClientProvider).
+			WithPodRecoveryBackoff(r.podRecoveryBackoff()).WithDiskDrainBackoff(r.diskDrainBackoff()),
 		ccReconciler,
 	}
 

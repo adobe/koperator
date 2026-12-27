@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -742,6 +743,65 @@ func TestRecordRetainedData(t *testing.T) {
 	require.Equal(t, want, record(false, broker, disk, disk))
 	require.Equal(t, want[1:], record(true), "unfinished checks keep the entries of brokers outside the spec")
 	require.Empty(t, record(false))
+}
+
+// A disk that still holds replicas after its removal is drained again. The wait grows each time, until the disk is empty.
+func TestDiskWithReplicasLeftIsDrainedAgainWithBackoff(t *testing.T) {
+	t.Parallel()
+	const mount = "/kafka-logs"
+	ctx := context.Background()
+	clock := clocktesting.NewFakeClock(time.Now().Truncate(time.Second))
+	backoff := NewDiskDrainBackoff()
+	backoff.Clock = clock
+
+	cluster := newRecoveryTestCluster(0)
+	pvc := makeBoundTestPVC(t, cluster, "storage-0", "0", mount)
+	setClusterControllerOwnerRef(pvc, cluster)
+	kafka := &dataKafka{logDirs: oneLogDir(2)}
+	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster, pvc).Build()
+
+	// reconcile returns whether another drain is started, after a drain that finished at the given time.
+	reconcile := func(finished time.Time) bool {
+		operation := &v1alpha1.CruiseControlOperation{
+			ObjectMeta: metav1.ObjectMeta{Name: "remove", Namespace: cluster.Namespace},
+			Status: v1alpha1.CruiseControlOperationStatus{CurrentTask: &v1alpha1.CruiseControlTask{
+				Operation: v1alpha1.OperationRemoveDisks, State: v1beta1.CruiseControlTaskCompleted,
+				Finished: &metav1.Time{Time: finished},
+			}},
+		}
+		require.NoError(t, client.IgnoreNotFound(c.Delete(ctx, operation.DeepCopy())))
+		require.NoError(t, c.Create(ctx, operation))
+		cluster.Status.BrokersState = map[string]v1beta1.BrokerState{"0": {GracefulActionState: v1beta1.GracefulActionState{
+			VolumeStates: map[string]v1beta1.VolumeState{mount: {
+				CruiseControlVolumeState:        v1beta1.GracefulDiskRemovalSucceeded,
+				CruiseControlOperationReference: &corev1.LocalObjectReference{Name: operation.Name},
+			}},
+		}}}
+		// Every reconcile has a new Reconciler, only the backoff stays.
+		r := New(c, c, cluster, kafka).WithDiskDrainBackoff(backoff)
+		r.now = clock.Now
+		volumes, pending, err := r.handleDiskRemoval(ctx, []corev1.PersistentVolumeClaim{*pvc}, nil, "0", logr.Discard())
+		require.NoError(t, err)
+		require.Equal(t, pending, volumes[mount].CruiseControlVolumeState == v1beta1.GracefulDiskRemovalRequired)
+		return pending
+	}
+
+	for _, wait := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+		finished := clock.Now()
+		clock.Step(wait - time.Second)
+		require.False(t, reconcile(finished), "too early, wait %s", wait)
+		clock.Step(time.Second)
+		require.True(t, reconcile(finished), "wait %s", wait)
+	}
+
+	kafka.logDirs = oneLogDir(0)
+	require.False(t, reconcile(clock.Now()))
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{})))
+
+	kafka.logDirs = oneLogDir(2)
+	finished := clock.Now()
+	clock.Step(30 * time.Second)
+	require.True(t, reconcile(finished), "an empty disk starts the backoff again")
 }
 
 // The operator writes a disk target without the trailing slash of the mount path. Both places that rebuild a target
