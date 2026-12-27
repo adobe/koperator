@@ -365,6 +365,10 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 
 	reorderedBrokers := reorderBrokers(podStates.existing, brokerPodsForRecoveryCheck, podStates.stoppedHelper, boundPersistentVolumeClaims, r.KafkaCluster.Spec.Brokers, r.KafkaCluster.Status.BrokersState, controllerID, log)
 
+	if err := r.publishNotReadyBrokers(ctx, result.recoveryOnly()); err != nil {
+		return err
+	}
+
 	brokerStatus, err := r.reconcileBrokers(ctx, log, reorderedBrokers, podStates, pendingBrokersForRecovery, brokerInputs{
 		quorumVoters:                    quorumVoters,
 		quorumBootstrapServers:          quorumBootstrapServers,
@@ -1082,7 +1086,7 @@ func (r *Reconciler) markBrokersPendingGracefulDownscale(ctx context.Context, po
 		}
 		inCC := ccErr == nil && slices.Contains(availableBrokers, candidate.brokerID)
 		failedOrTerminatingUpscaled := candidate.pod != nil && candidate.ccState == banzaiv1beta1.GracefulUpscaleSucceeded &&
-			(r.isRecoverableFailedBrokerPod(candidate.pod) || candidate.pod.DeletionTimestamp != nil)
+			(isBrokerPodFailed(candidate.pod) || candidate.pod.DeletionTimestamp != nil)
 		if inCC || failedOrTerminatingUpscaled {
 			brokersPendingGracefulDownscale = append(brokersPendingGracefulDownscale, candidate.brokerID)
 		}

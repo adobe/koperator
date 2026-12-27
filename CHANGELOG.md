@@ -20,6 +20,10 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   say why. See [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#435).
 - `Warning` events on the `KafkaCluster`: `DataRetained`, `CruiseControlOperationFailing`, `NodeAccessForbidden` and
   `EmptyBrokerList` (#435), and `BrokerShutdownWaitExpired` (#415).
+- Broker pods without the KRaft controller role have a readiness check: they are ready once Kafka accepts connections.
+  A broker whose log recovery takes more than 5 minutes shows as down until it is done. The upgrade restarts each of
+  these pods once. See
+  [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#443).
 - Failed broker pods, and `Pending` ones that never started and are tainted or outdated, are replaced, with a backoff
   of up to 5 minutes between repeated replacements.
 
@@ -69,6 +73,8 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - **Breaking:** Deleting a KRaft cluster without `zkAddresses` no longer deletes its topics in Kafka. Do not use orphan
   deletion for such a cluster before the upgrade: an older operator can delete the topics. See
   [Deleting a cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md#deleting-a-cluster) (#415).
+- All Services of the brokers now publish brokers that are not ready, so that a readiness check never cuts off a broker
+  that still works. This includes the NodePort and Contour Services, and cannot be turned off (#443).
 - An empty `operator.namespaces` still watches all namespaces, but the chart no longer grants read access to the
   `Namespace` objects, which the operator does not need (#415).
 - Upgrading from 0.31.0 or older restarts every broker once, because the start script in the pod changed in 0.32.0, and
@@ -88,6 +94,11 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - Samples with `rackAwareness` use `RackAwareDistributionGoal`. If you add it to a running cluster, replicas move
   between zones; add it to `self.healing.goals` too if you set that, or Cruise Control does not start (#435).
 - Samples detect uneven replica and disk load (`ReplicaDistributionGoal`, `DiskUsageDistributionGoal`) (#435).
+
+### Deprecated
+
+- `spec.publishNotReadyAddresses` is ignored: the value is always `true`, because no other broker can answer for the
+  partitions that a broker leads. Remove it from your manifests. A later release removes the field (#443).
 
 ### Fixed
 

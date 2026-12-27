@@ -102,6 +102,15 @@ func isPodServing(pod *corev1.Pod) bool {
 	return pod != nil && pod.DeletionTimestamp == nil && isPodReady(pod)
 }
 
+// isKafkaRunning reports whether Kafka may still use its disks: the pod is serving, or Kafka runs but has not opened its
+// port yet, for example during a log recovery. Ask Kafka about such a broker before you call it dead.
+func isKafkaRunning(pod *corev1.Pod) bool {
+	return isPodServing(pod) || (pod != nil && pod.DeletionTimestamp == nil &&
+		slices.ContainsFunc(pod.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool {
+			return s.Name == kafkaContainerName && s.State.Running != nil && !s.Ready
+		}))
+}
+
 // noDataLeft reports whether the data of a broker is already gone, so that there is nothing left to protect.
 // A dead broker reaches this state when its PVCs are deleted by hand. pod is nil if the broker has no pod.
 func (r *Reconciler) noDataLeft(ctx context.Context, brokerID string, pod *corev1.Pod) (bool, error) {

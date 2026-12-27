@@ -262,6 +262,7 @@ var _ = Describe("KafkaClusterNodeportExternalAccess", Ordered, Serial, func() {
 			}))
 
 			Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeNodePort))
+			Expect(svc.Spec.PublishNotReadyAddresses).To(BeTrue())
 			Expect(svc.Spec.Selector).To(Equal(map[string]string{
 				v1beta1.AppLabelKey:      "kafka",
 				v1beta1.BrokerIdLabelKey: "0",

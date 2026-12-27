@@ -110,6 +110,8 @@ type KafkaClusterReconciler struct {
 	podRecoveryBackoffState *kafka.PodRecoveryBackoff
 	diskDrainBackoffOnce    sync.Once
 	diskDrainBackoffState   *flowcontrol.Backoff
+	// ignoredFieldLogged holds the UIDs of the clusters for which the deprecated field was logged.
+	ignoredFieldLogged sync.Map
 }
 
 func (r *KafkaClusterReconciler) podRecoveryBackoff() *kafka.PodRecoveryBackoff {
@@ -170,6 +172,14 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 
 	if instance, err = r.ensureFinalizers(ctx, instance); err != nil {
 		return requeueWithError(log, "failed to ensure finalizers on kafkacluster instance", err)
+	}
+
+	if instance.Spec.PublishNotReadyAddresses { //nolint:staticcheck // the only use left of the deprecated field
+		if _, logged := r.ignoredFieldLogged.LoadOrStore(instance.UID, true); !logged {
+			log.Info("spec.publishNotReadyAddresses is deprecated and ignored, you can remove it from the KafkaCluster. " +
+				"For safety, the value is always true: a failing readiness check must not cut off a broker that still works, " +
+				"because no other broker can answer for the partitions that it leads")
+		}
 	}
 
 	// The CRD rejects an empty list, but an older CRD does not and the webhook is off by default. Reconciling it

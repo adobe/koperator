@@ -19,9 +19,11 @@ import (
 	"testing"
 
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/require"
 	"gotest.tools/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/resources"
@@ -368,6 +370,41 @@ func TestAddDynamicKRaftQuorumFormatEnv(t *testing.T) {
 			if !reflect.DeepEqual(pod.Spec.Containers[0].Env, test.expectedEnvVars) {
 				t.Error("Expected:", test.expectedEnvVars, "Got:", pod.Spec.Containers[0].Env)
 			}
+		})
+	}
+}
+
+// A broker is ready once its port is open. Nodes with the controller role keep their quorum check.
+func TestBrokerReadinessCheck(t *testing.T) {
+	t.Parallel()
+	listeners := v1beta1.ListenersConfig{InternalListeners: []v1beta1.InternalListenerConfig{
+		{CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "controller", ContainerPort: 29093}, UsedForControllerCommunication: true},
+		{CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "internal", ContainerPort: 29092, UsedForInnerBrokerCommunication: true}},
+	}}
+	for _, tc := range []struct {
+		name      string
+		kRaft     bool
+		roles     []string
+		wantCheck bool
+	}{
+		{name: "ZooKeeper", wantCheck: true},
+		{name: "KRaft broker", kRaft: true, roles: []string{"broker"}, wantCheck: true},
+		{name: "KRaft controller", kRaft: true, roles: []string{"controller"}},
+		{name: "KRaft combined", kRaft: true, roles: []string{"controller", "broker"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := &v1beta1.KafkaCluster{Spec: v1beta1.KafkaClusterSpec{KRaftMode: tc.kRaft, ListenersConfig: listeners}}
+			r := &Reconciler{Reconciler: resources.Reconciler{KafkaCluster: cluster}}
+			kafka := r.pod(0, &v1beta1.BrokerConfig{Roles: tc.roles}, nil, -1, false, false, logr.Discard()).(*corev1.Pod).Spec.Containers[0]
+
+			require.NotNil(t, kafka.ReadinessProbe)
+			if !tc.wantCheck {
+				require.NotNil(t, kafka.ReadinessProbe.Exec)
+				return
+			}
+			require.Equal(t, &corev1.TCPSocketAction{Port: intstr.FromInt32(29092)}, kafka.ReadinessProbe.TCPSocket)
+			require.Nil(t, kafka.LivenessProbe)
 		})
 	}
 }

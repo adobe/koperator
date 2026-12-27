@@ -40,6 +40,7 @@ import (
 	controllerMocks "github.com/banzaicloud/koperator/internal/testutil/scalemocks"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
+	"github.com/banzaicloud/koperator/pkg/resources"
 	"github.com/banzaicloud/koperator/pkg/scale"
 	"github.com/banzaicloud/koperator/pkg/util"
 	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
@@ -1258,7 +1259,9 @@ func TestHeadlessRemovedBrokerWithStoppedHelperNotRestored(t *testing.T) {
 		"removed broker in headless mode with only a stopped helper must not be restored or deleted")
 }
 
-func TestLeavingBrokerStoppedHelperUsesPodSubdomainNotClusterFlag(t *testing.T) {
+// A leaving broker with a stopped helper keeps running and stays in its Service, so that Cruise Control can drain it.
+// The Service can come from an older operator version, which did not publish brokers that are not ready.
+func TestLeavingBrokerWithStoppedHelperStaysReachable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
@@ -1267,21 +1270,21 @@ func TestLeavingBrokerStoppedHelperUsesPodSubdomainNotClusterFlag(t *testing.T) 
 		headlessServiceEnabled bool
 		podSubdomain           string
 		advertisedListeners    string
-		wantDeleted            bool
 	}{
 		{
-			name:                   "headless leaving pod with stopped helper while HeadlessServiceEnabled is false is not deleted",
+			name:                   "headless pod while HeadlessServiceEnabled is false",
 			headlessServiceEnabled: false,
 			podSubdomain:           "test-cluster-headless",
 			advertisedListeners:    "INTERNAL://test-cluster-1.test-cluster-headless.kafka.svc.cluster.local:29092",
-			wantDeleted:            false,
 		},
 		{
-			name:                   "per-broker leaving pod with stopped helper while HeadlessServiceEnabled is true is deleted directly",
+			name:                   "pod with its own Service while HeadlessServiceEnabled is true",
 			headlessServiceEnabled: true,
-			podSubdomain:           "",
 			advertisedListeners:    "INTERNAL://test-cluster-1.kafka.svc.cluster.local:29092",
-			wantDeleted:            true,
+		},
+		{
+			name:                "pod with its own Service",
+			advertisedListeners: "INTERNAL://test-cluster-1.kafka.svc.cluster.local:29092",
 		},
 	}
 
@@ -1290,7 +1293,6 @@ func TestLeavingBrokerStoppedHelperUsesPodSubdomainNotClusterFlag(t *testing.T) 
 			t.Parallel()
 			cluster, _, healthyPod0, baseObjs := newLeavingBrokerClusterFixture(t, func(cluster *v1beta1.KafkaCluster) {
 				cluster.Spec.HeadlessServiceEnabled = tc.headlessServiceEnabled
-				cluster.Spec.PublishNotReadyAddresses = false
 			})
 
 			cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nadvertised.listeners="+tc.advertisedListeners+"\nlog.dirs=/kafka-logs-0/kafka\n")
@@ -1321,17 +1323,19 @@ func TestLeavingBrokerStoppedHelperUsesPodSubdomainNotClusterFlag(t *testing.T) 
 			setClusterControllerOwnerRef(stoppedHelperPod1, cluster)
 			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(stoppedHelperPod1))
 
-			r, c := newLeavingBrokerReconciler(t, cluster, healthyPod0, append(baseObjs, cm1, stoppedHelperPod1)...)
+			oldService := (&Reconciler{Reconciler: resources.Reconciler{KafkaCluster: cluster}}).service(1, nil)
+			oldService.Spec.PublishNotReadyAddresses = false
+			setClusterControllerOwnerRef(oldService, cluster)
+
+			r, c := newLeavingBrokerReconciler(t, cluster, healthyPod0, append(baseObjs, cm1, stoppedHelperPod1, oldService)...)
 			require.NoError(t, r.Reconcile(logr.Discard()))
 
 			var gotPod1 corev1.Pod
-			getErr := c.Get(ctx, client.ObjectKeyFromObject(stoppedHelperPod1), &gotPod1)
-			if tc.wantDeleted {
-				require.True(t, apierrors.IsNotFound(getErr), "per-broker leaving pod with stopped helper must be deleted directly even when HeadlessServiceEnabled is true")
-			} else {
-				require.NoError(t, getErr, "headless leaving pod with stopped helper must not be deleted directly when HeadlessServiceEnabled is false")
-				require.Equal(t, stoppedHelperPod1.UID, gotPod1.UID)
-			}
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(stoppedHelperPod1), &gotPod1), "the pod must not be deleted")
+			require.Equal(t, stoppedHelperPod1.UID, gotPod1.UID)
+			var gotService corev1.Service
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(oldService), &gotService))
+			require.True(t, gotService.Spec.PublishNotReadyAddresses)
 		})
 	}
 }

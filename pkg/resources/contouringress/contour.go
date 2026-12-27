@@ -174,7 +174,8 @@ func (r *Reconciler) brokerService(_ logr.Logger, id int32, extListener v1beta1.
 				Protocol:   corev1.ProtocolTCP,
 			},
 			},
-			ExternalTrafficPolicy: extListener.ExternalTrafficPolicy,
+			ExternalTrafficPolicy:    extListener.ExternalTrafficPolicy,
+			PublishNotReadyAddresses: true,
 		},
 	}
 
@@ -204,7 +205,8 @@ func (r *Reconciler) clusterService(_ logr.Logger, extListener v1beta1.ExternalL
 				Protocol:   corev1.ProtocolTCP,
 			},
 			},
-			ExternalTrafficPolicy: extListener.ExternalTrafficPolicy,
+			ExternalTrafficPolicy:    extListener.ExternalTrafficPolicy,
+			PublishNotReadyAddresses: true,
 		},
 	}
 

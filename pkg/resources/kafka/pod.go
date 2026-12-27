@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/banzaicloud/koperator/api/assets"
 	apiutil "github.com/banzaicloud/koperator/api/util"
@@ -134,6 +135,17 @@ fi`},
 			PeriodSeconds:       15,
 			TimeoutSeconds:      10,
 			FailureThreshold:    6,
+		}
+	} else if port, err := kafkautils.GetBrokerContainerPort(r.KafkaCluster); err != nil {
+		log.Error(err, "broker has no readiness check", v1beta1.BrokerIdLabelKey, id)
+	} else {
+		// Kafka opens this port once it is registered (ZooKeeper) or ready to be unfenced (KRaft). There is no liveness
+		// check: it could kill a broker during a long log recovery.
+		kafkaContainer.ReadinessProbe = &corev1.Probe{
+			ProbeHandler:     corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(port)}},
+			PeriodSeconds:    5,
+			TimeoutSeconds:   5,
+			FailureThreshold: 6,
 		}
 	}
 

@@ -148,14 +148,12 @@ type KafkaClusterSpec struct {
 	// +optional
 	KRaftMode              bool `json:"kRaft"`
 	HeadlessServiceEnabled bool `json:"headlessServiceEnabled"`
-	// PublishNotReadyAddresses controls whether the non-headless broker Services
-	// (kafka-{id} and kafka-all-broker) include the pod IP in their endpoints even
-	// when the pod fails its readiness probe.
-	// Enable this when using a custom readiness sidecar that checks Under-Replicated
-	// Partitions (URP) combined with a PodDisruptionBudget, so that brokers continue
-	// serving existing partition traffic while the PDB holds eviction.
-	// Headless services always publish not-ready addresses regardless of this field.
-	// +kubebuilder:default=false
+	// PublishNotReadyAddresses is ignored: the Services of the brokers always publish brokers that are not ready.
+	// Clients and other brokers must reach each broker at its own address, because no other broker can answer for the
+	// partitions that it leads. If a Service dropped a broker whose readiness check fails, for example the check of a
+	// sidecar, a broker that still works would be cut off and its partitions would become unavailable.
+	//
+	// Deprecated: remove it from your manifests. A later release removes this field.
 	// +optional
 	PublishNotReadyAddresses bool `json:"publishNotReadyAddresses,omitempty"`
 	// localDebugEnabled is used to decide whether to create a separate loadbalancer services for the

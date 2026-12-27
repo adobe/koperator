@@ -12,6 +12,11 @@
 `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData` say which. Under-replicated partitions
 alone do not count. A new broker pod has five minutes to become ready before it counts as down.
 
+A broker pod is ready when its Kafka port accepts connections, and a pod with the KRaft controller role when it has
+joined the quorum. Kafka opens the port after its log recovery, so a broker whose recovery takes more than five minutes
+shows as down until it is done. Only pods with the controller role have a liveness check, so it is not restarted. The
+Services of the brokers also publish brokers that are not ready, so a failing check never cuts off one that still works.
+
 An operation with `errorPolicy: ignore` does not count once it has failed. That ends when its time to live deletes it
 and the task is created again.
 

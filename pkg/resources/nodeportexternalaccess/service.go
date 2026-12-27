@@ -53,7 +53,8 @@ func (r *Reconciler) service(_ logr.Logger, id int32,
 				Protocol:   corev1.ProtocolTCP,
 			},
 			},
-			ExternalTrafficPolicy: extListener.ExternalTrafficPolicy,
+			ExternalTrafficPolicy:    extListener.ExternalTrafficPolicy,
+			PublishNotReadyAddresses: true,
 		},
 	}
 	if nodePortExternalIP, ok := brokerConfig.NodePortExternalIP[extListener.Name]; ok && nodePortExternalIP != "" {

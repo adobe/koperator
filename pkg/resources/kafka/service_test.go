@@ -21,11 +21,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"go.uber.org/mock/gomock"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/resources"
 	mocks "github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
 	"github.com/banzaicloud/koperator/pkg/util"
@@ -97,49 +99,15 @@ func TestService(t *testing.T) {
 		expectedService *corev1.Service
 	}{
 		{
-			testName: "ClusterIP service with publishNotReadyAddresses disabled (default)",
+			testName: "ClusterIP service",
 			r: &Reconciler{
 				Reconciler: resources.Reconciler{
 					KafkaCluster: &v1beta1.KafkaCluster{
 						ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
 						Spec: v1beta1.KafkaClusterSpec{
-							LocalDebugEnabled:        false,
-							KRaftMode:                false,
-							PublishNotReadyAddresses: false,
-							ListenersConfig:          baseListeners,
-						},
-					},
-				},
-			},
-			expectedService: &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "kafka-1",
-					Namespace:       "kafka",
-					Labels:          map[string]string{"app": "kafka", "brokerId": "1", "kafka_cr": "kafka"},
-					Annotations:     map[string]string{},
-					OwnerReferences: baseOwnerRef,
-				},
-				Spec: corev1.ServiceSpec{
-					Type:                     corev1.ServiceTypeClusterIP,
-					SessionAffinity:          corev1.ServiceAffinityNone,
-					Selector:                 apiutil.MergeLabels(apiutil.LabelsForKafka("kafka"), map[string]string{v1beta1.BrokerIdLabelKey: "1"}),
-					Ports:                    basePorts,
-					ClusterIP:                "",
-					PublishNotReadyAddresses: false,
-				},
-			},
-		},
-		{
-			testName: "ClusterIP service with publishNotReadyAddresses enabled (URP sidecar mode)",
-			r: &Reconciler{
-				Reconciler: resources.Reconciler{
-					KafkaCluster: &v1beta1.KafkaCluster{
-						ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
-						Spec: v1beta1.KafkaClusterSpec{
-							LocalDebugEnabled:        false,
-							KRaftMode:                false,
-							PublishNotReadyAddresses: true,
-							ListenersConfig:          baseListeners,
+							LocalDebugEnabled: false,
+							KRaftMode:         false,
+							ListenersConfig:   baseListeners,
 						},
 					},
 				},
@@ -169,10 +137,9 @@ func TestService(t *testing.T) {
 					KafkaCluster: &v1beta1.KafkaCluster{
 						ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
 						Spec: v1beta1.KafkaClusterSpec{
-							LocalDebugEnabled:        true,
-							KRaftMode:                false,
-							PublishNotReadyAddresses: false,
-							ListenersConfig:          baseListeners,
+							LocalDebugEnabled: true,
+							KRaftMode:         false,
+							ListenersConfig:   baseListeners,
 						},
 					},
 				},
@@ -191,7 +158,7 @@ func TestService(t *testing.T) {
 					Selector:                 apiutil.MergeLabels(apiutil.LabelsForKafka("kafka"), map[string]string{v1beta1.BrokerIdLabelKey: "1"}),
 					Ports:                    basePorts,
 					ClusterIP:                "",
-					PublishNotReadyAddresses: false,
+					PublishNotReadyAddresses: true,
 				},
 			},
 		},
@@ -208,5 +175,36 @@ func TestService(t *testing.T) {
 
 			require.Equal(t, test.expectedService, actualService)
 		})
+	}
+}
+
+// The brokers in the spec get the change from the reconcile of their Service, unless the pass only recovers pods.
+func TestPublishNotReadyBrokers(t *testing.T) {
+	t.Parallel()
+	cluster := newRecoveryTestCluster(0)
+	service := func(name, brokerID string, owned bool) *corev1.Service {
+		svc := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cluster.Namespace, Labels: apiutil.LabelsForKafka(cluster.Name)},
+			Spec:       corev1.ServiceSpec{Selector: map[string]string{v1beta1.BrokerIdLabelKey: brokerID}},
+		}
+		if owned {
+			setClusterControllerOwnerRef(svc, cluster)
+		}
+		return svc
+	}
+
+	for _, recoveryOnly := range []bool{false, true} {
+		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithObjects(
+			service("in-spec", "0", true), service("leaving", "1", true), service("of-user", "1", false)).Build()
+		r := New(c, c, cluster, kafkaclient.NewMockProvider())
+		require.NoError(t, r.publishNotReadyBrokers(t.Context(), recoveryOnly))
+
+		got := map[string]bool{}
+		var services corev1.ServiceList
+		require.NoError(t, c.List(t.Context(), &services))
+		for _, svc := range services.Items {
+			got[svc.Name] = svc.Spec.PublishNotReadyAddresses
+		}
+		require.Equal(t, map[string]bool{"in-spec": recoveryOnly, "leaving": true, "of-user": false}, got)
 	}
 }
