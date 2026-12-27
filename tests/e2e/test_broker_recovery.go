@@ -46,16 +46,25 @@ func testBrokerRecovery(brokerID string) {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "%s", output)
 
 		ginkgo.By("waiting for the operator to replace the failed Pod promptly")
-		var replacement string
 		gomega.Eventually(ctx, func(g gomega.Gomega) {
 			pods, err := k8s.ListPodsContextE(ginkgo.GinkgoT(), ctx, &options, listOptions)
 			g.Expect(err).NotTo(gomega.HaveOccurred())
 			g.Expect(pods).To(gomega.HaveLen(1))
 			g.Expect(pods[0].UID).NotTo(gomega.Equal(broker.UID), "original Pod %s is %s", broker.Name, pods[0].Status.Phase)
-			replacement = pods[0].Name
 		}, defaultDeletionTimeout, 2*time.Second).Should(gomega.Succeed())
 
-		ginkgo.By("waiting for the replacement Pod to become Ready")
-		gomega.Expect(waitK8sResourceCondition(options, podsResource, "condition=Ready", defaultPodReadinessWaitTime, "", replacement)).To(gomega.Succeed())
+		// ZooKeeper keeps the registration of the crashed broker until its session expires, 18 seconds by default. A new
+		// broker that starts before that exits, and the operator replaces its Pod again. Broker Pods have no readiness
+		// probe, so they are Ready before that. Kafka opens its port only after it is registered.
+		ginkgo.By("waiting for the new broker to accept connections")
+		gomega.Eventually(ctx, func(g gomega.Gomega) {
+			pods, err := k8s.ListPodsContextE(ginkgo.GinkgoT(), ctx, &options, listOptions)
+			g.Expect(err).NotTo(gomega.HaveOccurred())
+			g.Expect(pods).To(gomega.HaveLen(1))
+			g.Expect(pods[0].UID).NotTo(gomega.Equal(broker.UID))
+			output, err := k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), ctx, &options,
+				"exec", pods[0].Name, "-c", "kafka", "--", "bash", "-c", "</dev/tcp/localhost/29092")
+			g.Expect(err).NotTo(gomega.HaveOccurred(), "%s", output)
+		}, defaultPodReadinessWaitTime, 2*time.Second).Should(gomega.Succeed())
 	})
 }
