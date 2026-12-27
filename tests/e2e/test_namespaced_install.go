@@ -37,6 +37,7 @@ const (
 	tenantUser          = "installer"
 	tenantAdminManifest = "../../config/samples/rbac/namespaced-installer.yaml"
 	koperatorChartCRDs  = "../../charts/kafka-operator/crds"
+	kraftManifest       = "../../config/samples/kraft/simplekafkacluster_kraft.yaml"
 )
 
 // testNamespacedInstall installs the chart with its default values as a user who only has rights in
@@ -108,7 +109,7 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 		})
 
 		requireEnvoyCertificateAndHostnames(tenant, 100, 101, 102)
-		requireCreatingKafkaCluster(tenant, "../../config/samples/kraft/simplekafkacluster_kraft.yaml", addEnvoyListener)
+		requireCreatingKafkaCluster(tenant, kraftManifest, addEnvoyListener)
 		requireMessagesThroughEnvoy(tenant, 100, 101, 102)
 
 		testKRaftBrokerScaling()

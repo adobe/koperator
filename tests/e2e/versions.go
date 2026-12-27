@@ -32,4 +32,9 @@ const (
 
 	// KclVersion is the version of the kcl Kafka CLI image used by the internal produce/consume helpers
 	KclVersion = "v0.20.0" // renovate: datasource=docker depName=ghcr.io/twmb/kcl
+
+	// KafkaUpgradeFromVersion is the tag of the Kafka image that testKafkaUpgradeFromV39toV4 upgrades from. It is fixed on
+	// purpose and not updated by Renovate: the test always upgrades from Kafka 3.9 to the image of the sample, which
+	// Renovate updates.
+	KafkaUpgradeFromVersion = "2.13-3.9.2-jdk21.0.13.1"
 )
