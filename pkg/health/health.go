@@ -189,10 +189,12 @@ func (c *Checker) Evaluate(ctx context.Context, cluster *v1beta1.KafkaCluster) (
 }
 
 type node struct {
-	id       int32
-	isBroker bool
-	ready    bool
-	// starting is set for a node whose pod is new, or that never had one.
+	id           int32
+	isBroker     bool
+	isController bool
+	ready        bool
+	// starting is set for a node whose pod is new, or that never had one. A rolling upgrade also counts a pod that it
+	// has just deleted.
 	starting bool
 	// wasDown is set for a node that the status reports as down.
 	wasDown bool
@@ -203,6 +205,8 @@ type node struct {
 // judge returns the nodes that are down, sorted, whether one that is not up is still starting, and how much longer a
 // node that was down has to stay ready until it counts as up.
 func judge(nodes []node, answer kafkaAnswer) (down []int32, starting bool, recoversIn time.Duration) {
+	var startingControllers []int32
+	controllerDown := false
 	for _, node := range nodes {
 		listed := answer.err != nil || !node.isBroker || slices.Contains(answer.listed, node.id)
 		up := node.ready && listed
@@ -217,9 +221,17 @@ func judge(nodes []node, answer kafkaAnswer) (down []int32, starting bool, recov
 		case up:
 		case node.starting:
 			starting = true
+			if node.isController {
+				startingControllers = append(startingControllers, node.id)
+			}
 		default:
 			down = append(down, node.id)
+			controllerDown = controllerDown || node.isController
 		}
+	}
+	// Together they can be the reason for a lost quorum.
+	if controllerDown {
+		down = append(down, startingControllers...)
 	}
 	slices.Sort(down)
 	return down, starting, recoversIn
@@ -238,18 +250,18 @@ func (c *Checker) nodes(ctx context.Context, cluster *v1beta1.KafkaCluster) ([]n
 		podsByID[id] = append(podsByID[id], &pods.Items[i])
 	}
 
+	rolling := cluster.Status.State == v1beta1.KafkaClusterRollingUpgrading
 	var nodes []node
-	add := func(id int32, isBroker bool) {
-		key := strconv.Itoa(int(id))
-		n := node{id: id, isBroker: isBroker}
+	add := func(n node, inSpec bool) {
+		key := strconv.Itoa(int(n.id))
 		if len(podsByID[key]) == 0 {
-			// The image is recorded once the node has had a pod.
-			n.starting = cluster.Status.BrokersState[key].Image == ""
+			// The image is recorded once the node has had a pod. In a rolling upgrade, the new pod may not be visible yet.
+			n.starting = cluster.Status.BrokersState[key].Image == "" || (rolling && inSpec)
 		}
 		for _, pod := range podsByID[key] {
 			if since, ready := readySince(pod); ready {
 				n.ready, n.recoversIn = true, recoveryPeriod-time.Since(since)
-			} else if isStarting(pod) {
+			} else if isStarting(pod) || (rolling && inSpec && isStopping(pod)) {
 				n.starting = true
 			}
 		}
@@ -268,8 +280,13 @@ func (c *Checker) nodes(ctx context.Context, cluster *v1beta1.KafkaCluster) ([]n
 		if err != nil {
 			return nil, fmt.Errorf("could not get the config of broker %d: %w", broker.Id, err)
 		}
+		n := node{id: broker.Id, isBroker: true}
 		// Every node is a broker in ZooKeeper mode, where the roles are not set.
-		add(broker.Id, !cluster.Spec.KRaftMode || (config != nil && config.IsBrokerNode()))
+		if cluster.Spec.KRaftMode {
+			n.isBroker = config != nil && config.IsBrokerNode()
+			n.isController = config != nil && config.IsControllerNode()
+		}
+		add(n, true)
 	}
 	for key, state := range cluster.Status.BrokersState {
 		ccState := state.GracefulActionState.CruiseControlState
@@ -280,11 +297,11 @@ func (c *Checker) nodes(ctx context.Context, cluster *v1beta1.KafkaCluster) ([]n
 		if err != nil {
 			continue
 		}
-		add(int32(id), false)
+		add(node{id: int32(id)}, false)
 	}
 	// A broker that was down stays down until it has recovered, however new its pod is. A rolling upgrade restarts
 	// healthy brokers, and must not wait for this.
-	if was := cluster.Status.Degraded; was != nil && cluster.Status.State != v1beta1.KafkaClusterRollingUpgrading {
+	if was := cluster.Status.Degraded; was != nil && !rolling {
 		for i := range nodes {
 			if slices.Contains(was.BrokersDown, nodes[i].id) {
 				nodes[i].wasDown, nodes[i].starting = true, false
@@ -315,6 +332,11 @@ func isStarting(pod *corev1.Pod) bool {
 		func(s corev1.ContainerStatus) bool {
 			return s.RestartCount > 0 || (s.State.Terminated != nil && s.State.Terminated.ExitCode != 0)
 		})
+}
+
+// isStopping reports whether the pod is being deleted and still has time to stop.
+func isStopping(pod *corev1.Pod) bool {
+	return pod.DeletionTimestamp != nil && time.Now().Before(pod.DeletionTimestamp.Time)
 }
 
 // askKafka reports a problem only if a second look a moment later still shows one, as leader elections and
@@ -387,6 +409,10 @@ func (c *Checker) retryState(ctx context.Context, cluster *v1beta1.KafkaCluster)
 
 	for i := range operations.Items {
 		operation := &operations.Items[i]
+		if operation.CurrentTaskOperation() == v1alpha1.OperationStatus {
+			// A question for the state of Cruise Control. If it fails, the next one is a new operation.
+			continue
+		}
 		failed := operation.CurrentTaskState() == v1beta1.CruiseControlTaskCompletedWithError || operation.Status.RetryCount > 0
 		if operation.CurrentTask() == nil || !failed || operation.IsFinished() || operation.DeletionTimestamp != nil {
 			continue

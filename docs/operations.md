@@ -10,7 +10,9 @@
 - data was kept because it could not be proven unused.
 
 `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData` say which. Under-replicated partitions
-alone do not count. A new broker pod has five minutes to become ready before it counts as down.
+alone do not count. A new broker pod has five minutes to become ready before it counts as down. A rolling upgrade stays
+`ClusterRollingUpgrading` until its last pod is ready. If that pod counts as down, or a partition has no leader while it
+restarts, the state is `ClusterDegraded` until this is over.
 
 A broker pod is ready when its Kafka port accepts connections, and a pod with the KRaft controller role when it has
 joined the quorum. Kafka opens the port after its log recovery, so a broker whose recovery takes more than five minutes

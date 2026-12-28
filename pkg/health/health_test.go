@@ -79,6 +79,13 @@ func restarted(p *corev1.Pod) {
 	p.Status.ContainerStatuses = []corev1.ContainerStatus{{RestartCount: 1}}
 }
 
+func stopping(end time.Duration) podOption {
+	return func(p *corev1.Pod) {
+		at := metav1.NewTime(time.Now().Add(end))
+		p.DeletionTimestamp, p.Finalizers = &at, []string{"test/kept"}
+	}
+}
+
 func brokerPod(id string, options ...podOption) *corev1.Pod {
 	labels := apiutil.LabelsForKafka("kafka")
 	labels[v1beta1.BrokerIdLabelKey] = id
@@ -123,14 +130,15 @@ func TestEvaluate(t *testing.T) {
 	healthy := func() []client.Object { return []client.Object{brokerPod("0"), brokerPod("1")} }
 	down := errors.New("connection refused")
 
-	testCases := []struct {
+	type testCase struct {
 		name     string
 		cluster  func(*v1beta1.KafkaCluster)
 		pods     []client.Object
 		answers  []answer
 		degraded *v1beta1.DegradedState
 		starting bool
-	}{
+	}
+	testCases := []testCase{
 		{name: "healthy", pods: healthy()},
 		{name: "leaderless partitions", pods: healthy(), answers: []answer{{leaderless: 3, listed: []int32{0, 1}}},
 			degraded: &v1beta1.DegradedState{OfflinePartitionCount: 3}},
@@ -175,6 +183,36 @@ func TestEvaluate(t *testing.T) {
 					GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleSucceeded}}
 			}},
 	}
+	rolling := func(c *v1beta1.KafkaCluster) { c.Status.State = v1beta1.KafkaClusterRollingUpgrading }
+	testCases = append(testCases, []testCase{
+		{name: "rolling upgrade: pod that stops", cluster: rolling, starting: true,
+			pods: []client.Object{brokerPod("0"), brokerPod("1", stopping(time.Minute))}},
+		{name: "rolling upgrade: new pod not visible yet", cluster: rolling, starting: true, pods: []client.Object{brokerPod("0")}},
+		{name: "rolling upgrade: pod that does not stop in time", cluster: rolling,
+			pods:     []client.Object{brokerPod("0"), brokerPod("1", stopping(-time.Minute))},
+			degraded: &v1beta1.DegradedState{BrokersDown: []int32{1}}},
+		{name: "rolling upgrade: pod that crashes", cluster: rolling,
+			pods:     []client.Object{brokerPod("0"), brokerPod("1", young, notReady, restarted)},
+			degraded: &v1beta1.DegradedState{BrokersDown: []int32{1}}},
+		{name: "rolling upgrade: draining broker without a pod", pods: healthy(),
+			cluster: func(c *v1beta1.KafkaCluster) {
+				rolling(c)
+				c.Status.BrokersState["2"] = v1beta1.BrokerState{Image: "kafka",
+					GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleRunning}}
+			},
+			degraded: &v1beta1.DegradedState{BrokersDown: []int32{2}}},
+		{name: "pod that stops", pods: []client.Object{brokerPod("0"), brokerPod("1", stopping(time.Minute))},
+			degraded: &v1beta1.DegradedState{BrokersDown: []int32{1}}},
+		{name: "one controller down and one starting", starting: true, answers: []answer{{err: down}},
+			pods: []client.Object{brokerPod("0", notReady), brokerPod("1", young, notReady), brokerPod("2", young, notReady)},
+			cluster: func(c *v1beta1.KafkaCluster) {
+				c.Spec.KRaftMode = true
+				c.Spec.Brokers[0].BrokerConfig.Roles = []string{"controller"}
+				c.Spec.Brokers[1].BrokerConfig.Roles = []string{"controller"}
+				c.Spec.Brokers = append(c.Spec.Brokers, v1beta1.Broker{Id: 2, BrokerConfig: &v1beta1.BrokerConfig{Roles: []string{"broker"}}})
+			},
+			degraded: &v1beta1.DegradedState{BrokersDown: []int32{0, 1}, KafkaError: kafkaUnreachable}},
+	}...)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			cluster := testCluster()
@@ -279,9 +317,12 @@ func TestStates(t *testing.T) {
 	require.Equal(t, bad, healthy.StateAfterReconcile(kept))
 }
 
-func TestEvaluateSkipsAnOperationWithoutATask(t *testing.T) {
+func TestEvaluateSkipsOperationsThatAreNotRetried(t *testing.T) {
 	t.Parallel()
 	c := checker(t, &scriptedKafka{answers: []answer{allListed}}, brokerPod("0"), brokerPod("1"),
+		operation("status", time.Now(), func(o *v1alpha1.CruiseControlOperation) {
+			o.Status.CurrentTask.Operation = v1alpha1.OperationStatus
+		}),
 		operation("no-task", time.Now(), func(o *v1alpha1.CruiseControlOperation) {
 			o.Status.CurrentTask = nil
 			o.Status.RetryCount = 1
