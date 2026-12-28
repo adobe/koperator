@@ -53,6 +53,7 @@ The operator records a `Warning` event on the `KafkaCluster` for problems that n
 | `NodeAccessForbidden` | The operator is not allowed to read `Nodes`. See [rack awareness]({{< relref "/docs/rackawareness/index.md#enable-rack-awareness" >}}). |
 | `EmptyBrokerList` | `spec.brokers` is empty, so the operator changes nothing. See [Empty broker list](#empty-broker-list). |
 | `BrokerShutdownWaitExpired` | A broker pod did not exit in time while the cluster was being deleted. See [Order of the shutdown](#shutdown-order). |
+| `JVMOptionIgnored` | The JVM options contain another DNS cache time, which the operator replaces. See [Address cache of the brokers](#dns-cache). |
 
 ```bash
 kubectl get events -n kafka --field-selector involvedObject.kind=KafkaCluster,type=Warning
@@ -69,12 +70,16 @@ The state is `ClusterRollingUpgrading` until the last pod is ready. If that pod 
 
 ### Address cache of the brokers {#dns-cache}
 
-A pod gets a new IP address when it restarts. By default, brokers and controllers cache the address of another pod for 5 seconds, so that they find it again quickly. A longer time can stop writes during a rolling upgrade.
+A pod gets a new IP address when it restarts. Brokers and controllers cache the address of another pod for 5 seconds, so that they find it again quickly. A longer time can stop writes during a rolling upgrade.
 
-`kafkaJvmPerfOpts` in a broker configuration replaces all default options of the JVM, also this one. If you set it, keep `-Dsun.net.inetaddr.ttl=5`. These are the default options:
+The operator sets this time with the JVM option `-Dsun.net.inetaddr.ttl=5`. It replaces another value in `kafkaJvmPerfOpts` or `KAFKA_JVM_PERFORMANCE_OPTS`, and records the event `JVMOptionIgnored`. If `KAFKA_JVM_PERFORMANCE_OPTS` comes from a `Secret` or `ConfigMap` with `valueFrom`, the operator cannot change it, so add the option there yourself.
+
+To use another time, append it to `KAFKA_OPTS` in the broker configuration. Keep the `+` in the name and the space at the start of the value. Without the `+`, you replace the value of the operator and turn off the metrics exporter.
 
 ```yaml
-kafkaJvmPerfOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.net.inetaddr.ttl=5"
+envs:
+  - name: KAFKA_OPTS+
+    value: " -Dsun.net.inetaddr.ttl=10"
 ```
 
 ### Failed broker pods {#failed-pods}

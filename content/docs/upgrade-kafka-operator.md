@@ -95,7 +95,7 @@ The leader election `Lease` is now named `<fullname>-leader-election`, and no lo
 
 ### Broker and Envoy restarts {#restarts}
 
-The upgrade restarts each broker and controller pod once, because the pods get a readiness check and a shorter DNS cache. Writes can still stop for up to a minute during this restart, but not in later rolling upgrades. If you set `kafkaJvmPerfOpts`, add `-Dsun.net.inetaddr.ttl=5` to it before you upgrade. See [Address cache of the brokers]({{< relref "/docs/operations.md#dns-cache" >}}).
+The upgrade restarts each broker and controller pod once, because the pods get a readiness check and a shorter DNS cache. Writes can still stop for up to a minute during this restart, but not in later rolling upgrades. If `KAFKA_JVM_PERFORMANCE_OPTS` comes from a `Secret` or `ConfigMap`, add `-Dsun.net.inetaddr.ttl=5` there before you upgrade. See [Address cache of the brokers]({{< relref "/docs/operations.md#dns-cache" >}}).
 
 If you upgrade from a release older than 0.34.0, Envoy also restarts once, because its configuration changed in 0.34.0.
 
