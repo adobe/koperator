@@ -107,7 +107,7 @@ func TestGetAffinity(t *testing.T) {
 func Test_generateEnvConfig(t *testing.T) {
 	expected := []corev1.EnvVar{
 		{Name: "KAFKA_HEAP_OPTS", Value: "-Xmx2G -Xms2G"},
-		{Name: "KAFKA_JVM_PERFORMANCE_OPTS", Value: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.net.inetaddr.ttl=60"},
+		{Name: "KAFKA_JVM_PERFORMANCE_OPTS", Value: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.net.inetaddr.ttl=5"},
 		{Name: "a", Value: "global"},
 		{Name: "b", Value: "group"},
 		{Name: "c", Value: "broker"},
@@ -188,6 +188,66 @@ func Test_generateEnvConfig(t *testing.T) {
 	if !reflect.DeepEqual(result, expected) {
 		t.Error("Expected:", expected, "Got:", result)
 	}
+}
+
+func TestDNSCacheTTLIsAlwaysSet(t *testing.T) {
+	const name = "KAFKA_JVM_PERFORMANCE_OPTS"
+	defaults := (&v1beta1.BrokerConfig{}).GetKafkaPerfJvmOpts() + " -Dsun.net.inetaddr.ttl=5"
+	fromSecret := &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Key: "opts"}}
+	for testName, test := range map[string]struct {
+		config   v1beta1.BrokerConfig
+		expected corev1.EnvVar
+		ignored  bool
+	}{
+		"defaults":  {expected: corev1.EnvVar{Value: defaults}},
+		"empty env": {config: v1beta1.BrokerConfig{Envs: []corev1.EnvVar{{Name: name}}}, expected: corev1.EnvVar{Value: defaults}},
+		"own options": {
+			config:   v1beta1.BrokerConfig{KafkaJVMPerfOpts: "-server  -Da=b"},
+			expected: corev1.EnvVar{Value: "-server -Da=b -Dsun.net.inetaddr.ttl=5"},
+		},
+		"same value": {
+			config:   v1beta1.BrokerConfig{KafkaJVMPerfOpts: "-Dsun.net.inetaddr.ttl=5 -Da=b"},
+			expected: corev1.EnvVar{Value: "-Da=b -Dsun.net.inetaddr.ttl=5"},
+		},
+		"other values": {
+			config:   v1beta1.BrokerConfig{KafkaJVMPerfOpts: "-Dsun.net.inetaddr.ttl=60 -Dsun.net.inetaddr.negative.ttl=1 -Dsun.net.inetaddr.ttl=50"},
+			expected: corev1.EnvVar{Value: "-Dsun.net.inetaddr.negative.ttl=1 -Dsun.net.inetaddr.ttl=5"},
+			ignored:  true,
+		},
+		"other value in the env": {
+			config: v1beta1.BrokerConfig{Envs: []corev1.EnvVar{
+				{Name: name, Value: "-server"}, {Name: name + "+", Value: " -Dsun.net.inetaddr.ttl=60"}}},
+			expected: corev1.EnvVar{Value: "-server -Dsun.net.inetaddr.ttl=5"},
+			ignored:  true,
+		},
+		"env from a secret": {
+			config:   v1beta1.BrokerConfig{Envs: []corev1.EnvVar{{Name: name, ValueFrom: fromSecret}}},
+			expected: corev1.EnvVar{ValueFrom: fromSecret},
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			test.expected.Name = name
+			found := corev1.EnvVar{}
+			for _, env := range generateEnvConfig(&test.config, nil) {
+				if env.Name == name {
+					found = env
+				}
+			}
+			assert.DeepEqual(t, found, test.expected)
+
+			cluster := &v1beta1.KafkaCluster{Spec: v1beta1.KafkaClusterSpec{
+				Brokers:            []v1beta1.Broker{{Id: 1}, {Id: 2, BrokerConfigGroup: "group"}},
+				BrokerConfigGroups: map[string]v1beta1.BrokerConfig{"group": test.config},
+			}}
+			assert.Equal(t, IgnoresDNSCacheTTL(cluster), test.ignored)
+		})
+	}
+
+	// KAFKA_OPTS comes last on the command line, so a value there wins. The operator leaves it alone.
+	envs := generateEnvConfig(
+		&v1beta1.BrokerConfig{Envs: []corev1.EnvVar{{Name: "KAFKA_OPTS+", Value: " -Dsun.net.inetaddr.ttl=10"}}},
+		[]corev1.EnvVar{{Name: "KAFKA_OPTS", Value: "-javaagent:a"}})
+	assert.Equal(t, envs[len(envs)-1].Value, "-javaagent:a -Dsun.net.inetaddr.ttl=10")
 }
 
 func TestGenerateEnvConfigLogging(t *testing.T) {

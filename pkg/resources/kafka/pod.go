@@ -18,6 +18,7 @@ package kafka
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -633,6 +634,43 @@ func generateVolumeMountForClientSSLCerts() corev1.VolumeMount {
 	}
 }
 
+const (
+	jvmPerformanceOptsEnv = "KAFKA_JVM_PERFORMANCE_OPTS"
+
+	// A restarted pod has a new address. Java keeps the old one for this time, and until then the other brokers and
+	// controllers cannot reach the pod.
+	dnsCacheTTLOption  = "-Dsun.net.inetaddr.ttl="
+	dnsCacheTTLSeconds = "5"
+)
+
+// withDNSCacheTTL replaces the DNS cache time in the JVM options. Kafka puts KAFKA_OPTS after these options, so a value
+// there still wins.
+func withDNSCacheTTL(jvmOpts string) string {
+	options := slices.DeleteFunc(strings.Fields(jvmOpts), func(option string) bool {
+		return strings.HasPrefix(option, dnsCacheTTLOption)
+	})
+	return strings.Join(append(options, dnsCacheTTLOption+dnsCacheTTLSeconds), " ")
+}
+
+// IgnoresDNSCacheTTL reports whether the JVM options of a broker have a DNS cache time that withDNSCacheTTL replaces.
+func IgnoresDNSCacheTTL(cluster *v1beta1.KafkaCluster) bool {
+	return slices.ContainsFunc(cluster.Spec.Brokers, func(broker v1beta1.Broker) bool {
+		brokerConfig, err := broker.GetBrokerConfig(cluster.Spec)
+		if err != nil || brokerConfig == nil {
+			return false
+		}
+		jvmOpts := brokerConfig.KafkaJVMPerfOpts
+		for _, env := range brokerConfig.Envs {
+			if strings.Trim(env.Name, " +") == jvmPerformanceOptsEnv {
+				jvmOpts += " " + env.Value
+			}
+		}
+		return slices.ContainsFunc(strings.Fields(jvmOpts), func(option string) bool {
+			return strings.HasPrefix(option, dnsCacheTTLOption) && option != dnsCacheTTLOption+dnsCacheTTLSeconds
+		})
+	})
+}
+
 func generateEnvConfig(brokerConfig *v1beta1.BrokerConfig, defaultEnvVars []corev1.EnvVar) []corev1.EnvVar {
 	envs := map[string]corev1.EnvVar{}
 
@@ -689,12 +727,15 @@ func generateEnvConfig(brokerConfig *v1beta1.BrokerConfig, defaultEnvVars []core
 		}
 	}
 
-	if _, ok := envs["KAFKA_JVM_PERFORMANCE_OPTS"]; !ok || brokerConfig.KafkaJVMPerfOpts != "" {
-		envs["KAFKA_JVM_PERFORMANCE_OPTS"] = corev1.EnvVar{
-			Name:  "KAFKA_JVM_PERFORMANCE_OPTS",
-			Value: brokerConfig.GetKafkaPerfJvmOpts(),
-		}
+	jvmOpts := envs[jvmPerformanceOptsEnv]
+	if brokerConfig.KafkaJVMPerfOpts != "" || jvmOpts.Value == "" && jvmOpts.ValueFrom == nil {
+		jvmOpts = corev1.EnvVar{Name: jvmPerformanceOptsEnv, Value: brokerConfig.GetKafkaPerfJvmOpts()}
 	}
+	if jvmOpts.ValueFrom == nil { // the operator cannot see a value from a Secret or ConfigMap
+		jvmOpts.Value = withDNSCacheTTL(jvmOpts.Value)
+	}
+	envs[jvmPerformanceOptsEnv] = jvmOpts
+
 	// Sort map values by key to avoid diff in sequence
 	keys := make([]string, 0, len(envs))
 

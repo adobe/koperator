@@ -23,7 +23,8 @@ and the task is created again.
 In `ClusterDegraded`, alert actions still add and resize volumes and add brokers, but remove no broker.
 
 The operator records a `Warning` event on the `KafkaCluster` when data is kept, an operation is paused or keeps failing,
-access to `Nodes` is forbidden, `spec.brokers` is empty, or a broker does not exit while the cluster is being deleted.
+access to `Nodes` is forbidden, `spec.brokers` is empty, a broker does not exit while the cluster is being deleted, or
+a DNS cache time in the JVM options is ignored.
 
 Helm does not upgrade CRDs. Without the new `KafkaCluster` CRD, the fields that say why are dropped. The state still
 works, except for kept data: `retainedData` is dropped, so kept data alone does not show as degraded.

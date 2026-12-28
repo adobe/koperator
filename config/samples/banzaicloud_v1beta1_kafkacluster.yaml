@@ -216,7 +216,7 @@ spec:
         # kafkaHeapOpts specifies the jvm heap size for the broker
         #kafkaHeapOpts: "-Xmx4G -Xms4G"
         # kafkaJvmPerfOpts specifies the jvm performance configs for the broker
-        #kafkaJvmPerfOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.net.inetaddr.ttl=60"
+        #kafkaJvmPerfOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true"
         # storageConfigs specifies the broker log related configs
         storageConfigs:
           # mountPath will be used in kafka config log.dirs so it must be unique

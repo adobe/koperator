@@ -191,6 +191,14 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 	}
 	r.events.set(r.Recorder, instance, eventEmptyBrokerList, eventEmptyBrokerListMessage, "")
 
+	ignoredOption := ""
+	if kafka.IgnoresDNSCacheTTL(instance) {
+		ignoredOption = "sun.net.inetaddr.ttl"
+	}
+	if r.events.set(r.Recorder, instance, eventJVMOptionIgnored, eventJVMOptionIgnoredMessage, ignoredOption) {
+		log.Info(eventJVMOptionIgnoredMessage) // Kubernetes deletes events after an hour
+	}
+
 	retained := slices.Clone(instance.Status.RetainedData)
 	defer func() {
 		if keptMoreData(retained, instance.Status.RetainedData) && r.Recorder != nil {
