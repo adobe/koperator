@@ -105,6 +105,11 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - `status.rollingUpgradeStatus.lastSuccess` is set when the last pod of a rolling upgrade is ready and the cluster is
   healthy. Before, it was set when the last pod was deleted (#454).
 - The KRaft samples use Kafka 4.2.2 with Java 25. The default image is still Kafka 3.9.2 (#440).
+- The default Cruise Control image is `adobe/cruise-control:3.1.0-adbe-20261229`. It finds a restarted broker after 5
+  seconds instead of 60, and has a setting for `min.insync.replicas` of its sample topics, which the samples now use. The
+  brokers copy their metrics reporter from this image, so they restart if you change it. If you set
+  `cruise.control.metrics.topic.min.insync.replicas`, it now also changes an existing topic: do not set it to 2 if the
+  topic has only two replicas (#454).
 - Samples detect uneven replica and disk load (`ReplicaDistributionGoal`, `DiskUsageDistributionGoal`) (#435).
 
 ### Deprecated
