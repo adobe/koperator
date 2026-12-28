@@ -55,6 +55,10 @@ helm template kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --ve
   | kubectl apply -f -
 ```
 
+**All watched namespaces of one operator must trust each other.** A `KafkaTopic` or `KafkaUser` can name a
+`KafkaCluster` in any of them, so an owner can give a user access to the Kafka cluster of another owner. Install one
+operator for each owner if they do not trust each other.
+
 The operator skips a watched namespace while it cannot list and watch every resource type that it uses there. It
 logs `skipping namespace` with the missing permissions, and serves the other namespaces. It does not start when it
 has access to none. It checks the access only when it starts.

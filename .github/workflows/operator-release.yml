@@ -140,18 +140,15 @@ jobs:
           registry_password: ${{ secrets.GITHUB_TOKEN }}
           update_dependencies: 'true'
 
-  sync-release-docs:
-    # The steps above only bump version references in the ephemeral checkout
-    # used to package the chart - they're never committed back to git, so
-    # main keeps referring to whichever tag was last bumped by hand. This
-    # job closes that gap for canonical dated releases by opening a PR
-    # against main (direct pushes are blocked by branch protection).
+  compare-generated:
+    # A job of its own: it runs code of two releases, so it gets no write permission and no secret.
     runs-on: ubuntu-latest
     needs: [prepare, release-helm]
     if: needs.prepare.outputs.is_canonical == 'true'
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+    outputs:
+      previous: ${{ steps.compare.outputs.previous }}
     steps:
       # The comparison runs on the release tag itself: main can already be ahead of it.
       - name: Checkout the release tag
@@ -171,6 +168,33 @@ jobs:
           previous=$(git tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v tag="$TAG" '$0 == tag { print last; exit } { last = $0 }')
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           COMPARE_GENERATED_REPORT="$RUNNER_TEMP/compare-generated" ./scripts/compare-generated.sh "$previous" > /dev/null
+      - name: Upload the comparison
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compare-generated
+          path: ${{ runner.temp }}/compare-generated
+
+  sync-release-docs:
+    # The steps above only bump version references in the ephemeral checkout
+    # used to package the chart - they're never committed back to git, so
+    # main keeps referring to whichever tag was last bumped by hand. This
+    # job closes that gap for canonical dated releases by opening a PR
+    # against main (direct pushes are blocked by branch protection).
+    runs-on: ubuntu-latest
+    needs: [prepare, release-helm, compare-generated]
+    # Also without a comparison: the body of the PR then says so.
+    if: ${{ !cancelled() && needs.release-helm.result == 'success' && needs.prepare.outputs.is_canonical == 'true' }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Download the comparison
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: compare-generated
+          path: ${{ runner.temp }}/compare-generated
       - name: Checkout main
         uses: actions/checkout@v7
         with:
@@ -181,7 +205,7 @@ jobs:
         continue-on-error: true
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          PREVIOUS: ${{ steps.compare.outputs.previous }}
+          PREVIOUS: ${{ needs.compare-generated.outputs.previous }}
         run: |
           restart="$RUNNER_TEMP/compare-generated/restart.txt"
           if [ -s "$restart" ]; then
@@ -190,7 +214,7 @@ jobs:
       - name: Write the body of the release PR
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          PREVIOUS: ${{ steps.compare.outputs.previous }}
+          PREVIOUS: ${{ needs.compare-generated.outputs.previous }}
         run: |
           report="$RUNNER_TEMP/compare-generated"
           {

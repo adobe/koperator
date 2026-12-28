@@ -74,13 +74,16 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 			kubectl(admin, "create", "rolebinding", tenantUser, "--clusterrole=admin",
 				"--serviceaccount="+tenantNamespace+":"+tenantUser)
 
-			token := strings.TrimSpace(kubectl(admin, "create", "token", tenantUser, "--duration=2h"))
+			// Not with kubectl: it logs the output, and these are credentials.
+			token, err := runKubectlSilent(admin, "create", "token", tenantUser, "--duration=2h")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			raw, err := runKubectlSilent(admin, "config", "view", "--raw", "--minify", "--flatten", "-o", "json")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var config map[string]any
-			raw := kubectl(admin, "config", "view", "--raw", "--minify", "--flatten", "-o", "json")
 			gomega.Expect(json.Unmarshal([]byte(raw), &config)).To(gomega.Succeed())
 			users, ok := config["users"].([]any)
 			gomega.Expect(ok).To(gomega.BeTrue())
-			users[0].(map[string]any)["user"] = map[string]any{"token": token}
+			users[0].(map[string]any)["user"] = map[string]any{"token": strings.TrimSpace(token)}
 			restricted, err := json.Marshal(config)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(os.WriteFile(tenantKubeconfig, restricted, 0o600)).To(gomega.Succeed())
