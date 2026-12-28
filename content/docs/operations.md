@@ -74,12 +74,12 @@ A pod gets a new IP address when it restarts. Brokers and controllers cache the 
 
 The operator sets this time with the JVM option `-Dsun.net.inetaddr.ttl=5`. It replaces another value in `kafkaJvmPerfOpts` or `KAFKA_JVM_PERFORMANCE_OPTS`, and records the event `JVMOptionIgnored`. If `KAFKA_JVM_PERFORMANCE_OPTS` comes from a `Secret` or `ConfigMap` with `valueFrom`, the operator cannot change it, so add the option there yourself.
 
-To use another time, append it to `KAFKA_OPTS` in the broker configuration. Keep the `+` in the name and the space at the start of the value. Without the `+`, you replace the value of the operator and turn off the metrics exporter.
+To use another time, set the option in `KAFKA_OPTS` in the broker configuration:
 
 ```yaml
 envs:
-  - name: KAFKA_OPTS+
-    value: " -Dsun.net.inetaddr.ttl=10"
+  - name: KAFKA_OPTS
+    value: "-Dsun.net.inetaddr.ttl=10"
 ```
 
 ### Failed broker pods {#failed-pods}
@@ -165,6 +165,6 @@ Do not use two copies with `min.insync.replicas=2`. Kafka then refuses the metri
 These settings apply only when a topic is created. To change `min.insync.replicas` of an existing topic, run this command in a broker pod:
 
 ```bash
-env KAFKA_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> --alter --topic <topic> \
-  --add-config min.insync.replicas=1
+env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> \
+  --alter --topic <topic> --add-config min.insync.replicas=1
 ```

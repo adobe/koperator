@@ -81,10 +81,10 @@ The leader election `Lease` is now named `<fullname>-leader-election`, and no lo
 - `ClusterRunning` now means that the cluster is healthy. An unhealthy cluster is `ClusterDegraded`, so automation that waits for `ClusterRunning` now waits for health. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 - Deleting a KRaft cluster without `zkAddresses` no longer deletes its topics in Kafka. See [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
 - The data of a removed broker or disk is deleted only after Kafka confirms that it holds no replicas. Deleting the `CruiseControlOperation` of a removal, or setting `errorPolicy: ignore` on it, no longer leads to the deletion of that data. See [Remove brokers and disks]({{< relref "/docs/operations.md#remove-brokers-and-disks" >}}).
-- In KRaft mode, the operator unregisters a removed broker from Kafka. Brokers that you removed before the upgrade stay registered, which can block a later upgrade of the Kafka feature versions. For each of them, run this command in a broker pod:
+- In KRaft mode, the operator unregisters a removed broker from Kafka. Brokers that you removed before the upgrade stay registered, which can block a later upgrade of the Kafka feature versions. After the upgrade, run this command in a broker pod for each of them:
 
     ```bash
-    env KAFKA_OPTS= /opt/kafka/bin/kafka-cluster.sh unregister --bootstrap-server <address> --id <broker ID>
+    env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-cluster.sh unregister --bootstrap-server <address> --id <broker ID>
     ```
 
 - Deleting a `KafkaUser`, or an entry of its `topicGrants`, now deletes the ACLs in Kafka. ACLs that are left from before the upgrade stay, and give access. See [Delete a user or a grant]({{< relref "/docs/ssl.md#delete-user" >}}).
@@ -95,7 +95,13 @@ The leader election `Lease` is now named `<fullname>-leader-election`, and no lo
 
 ### Broker and Envoy restarts {#restarts}
 
-The upgrade restarts each broker and controller pod once, because the pods get a readiness check and a shorter DNS cache. Writes can still stop for up to a minute during this restart, but not in later rolling upgrades. If `KAFKA_JVM_PERFORMANCE_OPTS` comes from a `Secret` or `ConfigMap`, add `-Dsun.net.inetaddr.ttl=5` there before you upgrade. See [Address cache of the brokers]({{< relref "/docs/operations.md#dns-cache" >}}).
+The upgrade restarts each broker and controller pod once, because the pods get a readiness check, a shorter DNS cache, and a new way to start the metrics exporter. Writes can still stop for up to a minute during this restart, but not in later rolling upgrades. If `KAFKA_JVM_PERFORMANCE_OPTS` comes from a `Secret` or `ConfigMap`, add `-Dsun.net.inetaddr.ttl=5` there before you upgrade. See [Address cache of the brokers]({{< relref "/docs/operations.md#dns-cache" >}}).
+
+### Metrics exporter and `KAFKA_OPTS` {#metrics-exporter}
+
+You can now set `KAFKA_OPTS` in the `envs` of a broker configuration without switching off the metrics exporter. Set it after the upgrade, because in 0.34.0 it still switches the exporter off.
+
+If your own JVM options start a Prometheus JMX exporter, also a copy of the one from the operator, remove it from them after the upgrade. This is deprecated. It still works, because the operator then adds no exporter, but from 0.37 on Kafka does not start with both. To use your own exporter, see [Use your own metrics exporter]({{< relref "/docs/monitoring/_index.md#own-exporter" >}}).
 
 If you upgrade from a release older than 0.34.0, Envoy also restarts once, because its configuration changed in 0.34.0.
 

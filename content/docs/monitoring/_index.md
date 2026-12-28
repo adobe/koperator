@@ -73,6 +73,18 @@ monitoringConfig:
     lowercaseOutputName: true
 ```
 
+### Use your own metrics exporter {#own-exporter}
+
+The variable `JMX_EXPORTER_AGENT` names the exporter that Kafka starts, as `<jar>=9020:<config file>`. To use your own, set it in the `envs` of the broker configuration:
+
+```yaml
+envs:
+  - name: JMX_EXPORTER_AGENT
+    value: "/opt/my-exporter/exporter.jar=9020:/opt/my-exporter/config.yaml"
+```
+
+An empty value starts no exporter. Something must still answer on port 9020, because the operator reads the Kafka version there, and the readiness check of KRaft controllers uses it.
+
 ## Using the ServiceMonitors
 
 To use ServiceMonitors, we recommend to use Kafka with unique service/broker instead of headless service.

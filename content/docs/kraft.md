@@ -152,7 +152,7 @@ configuration. For controller 1 in the upstream sample:
 CONTROLLER_POD=$(kubectl get pods -n kafka \
   -l kafka_cr=kafka,brokerId=1 -o jsonpath='{.items[0].metadata.name}')
 kubectl exec -n kafka "$CONTROLLER_POD" -c kafka -- \
-  env KAFKA_OPTS= /opt/kafka/bin/kafka-metadata-quorum.sh \
+  env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-metadata-quorum.sh \
   --command-config /config/broker-config \
   --bootstrap-controller kafka-0.kafka-controller-headless.kafka.svc.cluster.local:29093 \
   add-controller
@@ -241,7 +241,7 @@ quorum:
 CONTROLLER_POD=$(kubectl get pods -n kafka \
   -l kafka_cr=kafka-kraft,brokerId=3 -o jsonpath='{.items[0].metadata.name}')
 kubectl exec -n kafka "$CONTROLLER_POD" -c kafka -- \
-  env KAFKA_OPTS= /opt/kafka/bin/kafka-metadata-quorum.sh \
+  env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-metadata-quorum.sh \
   --bootstrap-controller kafka-kraft-3.kafka-kraft-controller-headless.kafka.svc.cluster.local:29093 \
   describe --status
 ```

@@ -189,7 +189,7 @@ When you delete a `KafkaUser`, or an entry of its `topicGrants`, the operator de
 Koperator 0.34.0 and older did not delete ACLs. The operator does not delete the ones that are left from that time, so the user keeps its access. To find them, run `kafka-acls.sh` in a broker pod, and delete the ones that you do not need:
 
 ```bash
-env KAFKA_OPTS= /opt/kafka/bin/kafka-acls.sh --bootstrap-server <address> --list
+env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-acls.sh --bootstrap-server <address> --list
 ```
 
 Deleting the whole cluster does not delete ACLs. See [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
