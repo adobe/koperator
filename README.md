@@ -213,8 +213,9 @@ kubectl -n kafka run kafka-consumer -it --image=adobe/kafka:2.13-3.9.1 --rm=true
 
 For detailed documentation on the Koperator project, see the [Koperator documentation website](https://opensource.adobe.com/koperator/).
 
-For cluster health, rack awareness and the removal of brokers and disks, see
-[Operating a Kafka cluster](docs/operations.md).
+For cluster health, and for the removal of brokers and disks, see
+[Operate a Kafka cluster](https://opensource.adobe.com/koperator/docs/operations/). For racks and zones, see
+[Rack awareness](https://opensource.adobe.com/koperator/docs/rackawareness/).
 
 ## Issues and contributions
 

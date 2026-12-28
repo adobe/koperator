@@ -17,13 +17,13 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   [`namespaced-installer.yaml`](https://github.com/adobe/koperator/blob/main/config/samples/rbac/namespaced-installer.yaml)
   once. New values `rbac.create` and `rbac.nodeAccess.enabled`, and flag `--leader-election-id` (#430, #431).
 - The `ClusterDegraded` state, and `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData`, which
-  say why. See [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#435).
+  say why. See [Cluster health](https://opensource.adobe.com/koperator/docs/operations/#cluster-health) (#435).
 - `Warning` events on the `KafkaCluster`: `DataRetained`, `CruiseControlOperationFailing`, `NodeAccessForbidden` and
   `EmptyBrokerList` (#435), `BrokerShutdownWaitExpired` (#415), and `JVMOptionIgnored` (#454).
 - Broker pods without the KRaft controller role have a readiness check: they are ready once Kafka accepts connections.
   A broker whose log recovery takes more than 5 minutes shows as down until it is done. The upgrade restarts each of
   these pods once. See
-  [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#443).
+  [Cluster health](https://opensource.adobe.com/koperator/docs/operations/#cluster-health) (#443).
 - Failed broker pods, and `Pending` ones that never started and are tainted or outdated, are replaced, with a backoff
   of up to 5 minutes between repeated replacements.
 
@@ -72,7 +72,7 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   cluster deletions finish and restore `deletecollection` (#415).
 - **Breaking:** Deleting a KRaft cluster without `zkAddresses` no longer deletes its topics in Kafka. Do not use orphan
   deletion for such a cluster before the upgrade: an older operator can delete the topics. See
-  [Deleting a cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md#deleting-a-cluster) (#415).
+  [Deleting a cluster](https://opensource.adobe.com/koperator/docs/operations/#delete-a-cluster) (#415).
 - All Services of the brokers now publish brokers that are not ready, so that a readiness check never cuts off a broker
   that still works. This includes the NodePort and Contour Services, and cannot be turned off (#443).
 - The operator sets `-Dsun.net.inetaddr.ttl=5` for brokers and controllers. It replaces another value in
@@ -91,7 +91,7 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   After the finished operation is removed by its time to live, a new drain starts (#435).
 - With `rackAwareness`, the rack is kept in the status instead of being written into `spec.brokers[].readOnlyConfig`.
   Check that the `rackAwareness.labels` names exist on your nodes: a broker whose rack was recorded as empty restarts
-  once if they do. See [Rack awareness](https://github.com/adobe/koperator/blob/main/docs/operations.md#rack-awareness)
+  once if they do. See [Rack awareness](https://opensource.adobe.com/koperator/docs/rackawareness/#under-the-hood)
   (#435).
 - An empty `spec.brokers` is rejected by the CRD and the webhook. With the old CRD, the operator changes nothing for
   such a cluster. To remove a cluster, delete the `KafkaCluster` (#435).
@@ -130,8 +130,8 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   connection when the first one gets no answer for 2 seconds, and one connection per reconcile instead of one per broker
   (#454).
 - The data of a removed broker or disk is deleted only after Kafka confirms that it holds no replicas. Before, a failed,
-  ignored or deleted drain could delete the only copy of a partition. See
-  [Removing brokers and disks](https://github.com/adobe/koperator/blob/main/docs/operations.md#removing-brokers-and-disks)
+  ignored or deleted drain could delete the only replica of a partition. See
+  [Removing brokers and disks](https://opensource.adobe.com/koperator/docs/operations/#remove-brokers-and-disks)
   (#435).
 - In KRaft mode, a removed broker is also unregistered from Kafka once its pod is gone. Before, Kafka kept its
   registration, which can block a later upgrade of the feature versions. Brokers that you removed before this upgrade
