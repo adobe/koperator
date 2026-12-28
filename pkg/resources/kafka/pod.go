@@ -92,8 +92,12 @@ fi`},
 				Value: "/opt/kafka/libs/extensions/*",
 			},
 			{
-				Name:  "KAFKA_OPTS",
-				Value: "-javaagent:/opt/jmx-exporter/jmx_prometheus.jar=9020:/etc/jmx-exporter/config.yaml",
+				Name:  "JMX_EXPORTER_AGENT", // the start script adds it to the options of the Kafka server
+				Value: fmt.Sprintf("%s=%d:%sconfig.yaml", jmxExporterJar, MetricsPort, jmxConfigPath),
+			},
+			// Users set KAFKA_OPTS in envs. The empty default only hides a value from the image, which never had an effect.
+			{
+				Name: "KAFKA_OPTS",
 			},
 			{
 				Name: "ENVOY_SIDECAR_STATUS",
@@ -347,7 +351,7 @@ func getInitContainers(brokerConfig *v1beta1.BrokerConfig, kafkaClusterSpec v1be
 		{
 			Name:    "jmx-exporter",
 			Image:   kafkaClusterSpec.MonitoringConfig.GetImage(),
-			Command: []string{"cp", kafkaClusterSpec.MonitoringConfig.GetPathToJar(), "/opt/jmx-exporter/jmx_prometheus.jar"},
+			Command: []string{"cp", kafkaClusterSpec.MonitoringConfig.GetPathToJar(), jmxExporterJar},
 			VolumeMounts: []corev1.VolumeMount{
 				{
 					Name:      jmxVolumeName,
@@ -392,7 +396,7 @@ func getVolumeMounts(brokerConfigVolumeMounts, dataVolumeMount []corev1.VolumeMo
 		},
 		{
 			Name:      fmt.Sprintf(kafkamonitoring.BrokerJmxTemplate, kafkaClusterName),
-			MountPath: "/etc/jmx-exporter/",
+			MountPath: jmxConfigPath,
 		},
 		{
 			Name:      "exitfile",

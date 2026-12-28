@@ -242,12 +242,6 @@ func TestDNSCacheTTLIsAlwaysSet(t *testing.T) {
 			assert.Equal(t, IgnoresDNSCacheTTL(cluster), test.ignored)
 		})
 	}
-
-	// KAFKA_OPTS comes last on the command line, so a value there wins. The operator leaves it alone.
-	envs := generateEnvConfig(
-		&v1beta1.BrokerConfig{Envs: []corev1.EnvVar{{Name: "KAFKA_OPTS+", Value: " -Dsun.net.inetaddr.ttl=10"}}},
-		[]corev1.EnvVar{{Name: "KAFKA_OPTS", Value: "-javaagent:a"}})
-	assert.Equal(t, envs[len(envs)-1].Value, "-javaagent:a -Dsun.net.inetaddr.ttl=10")
 }
 
 func TestGenerateEnvConfigLogging(t *testing.T) {

@@ -408,8 +408,12 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 	// therefore, we need an if-else clause where each condition must have its own ConsistOf()
 	if kafkaCluster.Spec.KRaftMode {
 		Expect(container.Env).To(ConsistOf(
+			corev1.EnvVar{Name: "KAFKA_OPTS"},
+			corev1.EnvVar{
+				Name:  "JMX_EXPORTER_AGENT",
+				Value: "/opt/jmx-exporter/jmx_prometheus.jar=9020:/etc/jmx-exporter/config.yaml",
+			},
 			// the exact value is not interesting
-			WithTransform(getEnvName, Equal("KAFKA_OPTS")),
 			WithTransform(getEnvName, Equal("KAFKA_JVM_PERFORMANCE_OPTS")),
 
 			// the exact value should be checked
@@ -457,8 +461,12 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 		}
 	} else {
 		Expect(container.Env).To(ConsistOf(
+			corev1.EnvVar{Name: "KAFKA_OPTS"},
+			corev1.EnvVar{
+				Name:  "JMX_EXPORTER_AGENT",
+				Value: "/opt/jmx-exporter/jmx_prometheus.jar=9020:/etc/jmx-exporter/config.yaml",
+			},
 			// the exact value is not interesting
-			WithTransform(getEnvName, Equal("KAFKA_OPTS")),
 			WithTransform(getEnvName, Equal("KAFKA_JVM_PERFORMANCE_OPTS")),
 
 			// the exact value should be checked
