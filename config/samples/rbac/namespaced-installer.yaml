@@ -4,6 +4,10 @@
 # Aggregation adds these rules to the built-in "admin" ClusterRole, so a user who is
 # "admin" of a namespace can install the chart there with its default values.
 # Kubernetes only lets that user create the operator Role if the user holds every rule in it.
+#
+# This applies to the admins of all namespaces. If one operator watches the namespaces of several owners, each of them can
+# also change the topics and users of the other Kafka clusters. To give these rules to some users only, remove the label
+# and bind the role in their namespaces.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

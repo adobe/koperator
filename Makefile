@@ -66,7 +66,7 @@ export PATH := $(PWD)/bin:$(PATH)
 help: ## Display this help.
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^([a-zA-Z_0-9-]|\/)+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
-all: test manager ## Run 'test' and 'manager' targets.
+all: test build ## Run 'test' and 'build' targets.
 
 .PHONY: compare-generated
 compare-generated: ## Show how the generated Kubernetes objects differ from those of BASE=<commit or tag>.
