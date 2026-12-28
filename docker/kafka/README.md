@@ -55,7 +55,7 @@ native access that has not been granted, and enable compact object headers. The
 CDS archive is generated with the same options.
 
 The defaults apply to Java launches in this image, including Kafka's storage and
-command-line tools, without replacing `KAFKA_OPTS` used for the JMX agent. They
+command-line tools, without using `KAFKA_OPTS`, which belongs to the user. They
 are not added to the operator's shared JVM defaults: Java 21 images reject the
 native-access deny option and compact object headers.
 

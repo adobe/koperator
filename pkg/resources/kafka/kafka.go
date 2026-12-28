@@ -82,6 +82,8 @@ const (
 	listenerServerKeyStorePathTemplate = "%s/%s"
 
 	jmxVolumePath      = "/opt/jmx-exporter/"
+	jmxExporterJar     = jmxVolumePath + "jmx_prometheus.jar"
+	jmxConfigPath      = "/etc/jmx-exporter/"
 	jmxVolumeName      = "jmx-jar-data"
 	MetricsHealthCheck = "/-/healthy"
 	MetricsPort        = 9020

@@ -77,7 +77,10 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   that still works. This includes the NodePort and Contour Services, and cannot be turned off (#443).
 - The operator sets `-Dsun.net.inetaddr.ttl=5` for brokers and controllers. It replaces another value in
   `kafkaJvmPerfOpts` or `KAFKA_JVM_PERFORMANCE_OPTS`, but not one from `valueFrom`, and warns about it once.
-  To use another value, add `KAFKA_OPTS+` with `" -Dsun.net.inetaddr.ttl=10"` to the `envs` of the broker config (#454).
+  To use another value, set the option after the upgrade in `KAFKA_OPTS`, in the `envs` of the broker config (#454).
+- `KAFKA_OPTS` now belongs to you: setting it no longer switches off the metrics exporter in broker and controller pods.
+  The operator adds no exporter if your JVM options already have one, or if you set `JMX_EXPORTER_AGENT` to `""` in
+  `envs`. Yours must then use port 9020, as before. The upgrade restarts each broker and controller pod once (#454).
 - An empty `operator.namespaces` still watches all namespaces, but the chart no longer grants read access to the
   `Namespace` objects, which the operator does not need (#415).
 - Upgrading from 0.31.0 or older restarts every broker once, because the start script in the pod changed in 0.32.0, and
@@ -108,6 +111,10 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 
 - `spec.publishNotReadyAddresses` is ignored: the value is always `true`, because no other broker can answer for the
   partitions that a broker leads. Remove it from your manifests. A later release removes the field (#443).
+- A Prometheus JMX exporter in your own JVM options, also a copy of ours. After the upgrade, remove it there. To use your
+  own, set `JMX_EXPORTER_AGENT` to `<jar>=9020:<config file>`. From 0.37 on, Kafka does not start with both. Until you
+  remove it, start the Kafka tools in the pod with `env KAFKA_OPTS= KAFKA_JVM_PERFORMANCE_OPTS= <tool>`, or they fail
+  with "Address already in use" (#454).
 
 ### Fixed
 
@@ -123,8 +130,8 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   (#435).
 - In KRaft mode, a removed broker is also unregistered from Kafka once its pod is gone. Before, Kafka kept its
   registration, which can block a later upgrade of the feature versions. Brokers that you removed before this upgrade
-  stay registered. For each, run this in a broker pod (#454):
-  `env KAFKA_OPTS= /opt/kafka/bin/kafka-cluster.sh unregister --bootstrap-server <address> --id <broker ID>`
+  stay registered. After the upgrade, run this for each of them in a broker pod (#454):
+  `env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-cluster.sh unregister --bootstrap-server <address> --id <broker ID>`
 - Adding a broker or disk back while it is being removed cancels the removal, and Cruise Control forgets it. Run a
   rebalance afterwards (#435).
 - Removing a broker while it is being added cancels the add and drains it, instead of waiting for the add to end (#435).

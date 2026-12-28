@@ -146,6 +146,6 @@ The settings only apply when a topic is created. To change `min.insync.replicas`
 broker pod:
 
 ```bash
-env KAFKA_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> --alter --topic <topic> \
-  --add-config min.insync.replicas=1
+env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> \
+  --alter --topic <topic> --add-config min.insync.replicas=1
 ```

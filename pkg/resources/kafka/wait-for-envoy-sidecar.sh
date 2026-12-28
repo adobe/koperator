@@ -73,6 +73,19 @@ if [[ -n "${CLUSTER_ID}" ]]; then
   fi
 fi
 
+# Only the Kafka server starts the metrics exporter, so that the Kafka tools work in this container and KAFKA_OPTS stays
+# free for the user. An empty JMX_EXPORTER_AGENT starts none.
+#
+# TODO: remove this check in 0.37. It is for users who had to put an exporter into their JVM options before 0.35. Kafka
+# does not start with two, even on different ports. So look for one in all variables that can hold JVM options: by its
+# name, or by its argument, which is [host:]port:file.
+if env | grep -qE -- '-javaagent:[^ =]*(jmx.?(prometheus|exporter)|=([^ =]*:)?[0-9]+:)'; then
+  echo "The JVM options already have a metrics exporter, so the operator does not add its own." \
+    "It must use port 9020, which the operator and the health checks read." \
+    "Move it to JMX_EXPORTER_AGENT: from 0.37 on, Kafka does not start with an exporter in the JVM options."
+elif [[ -n "${JMX_EXPORTER_AGENT}" ]]; then
+  export KAFKA_OPTS="-javaagent:${JMX_EXPORTER_AGENT} ${KAFKA_OPTS}"
+fi
 ${KAFKA_HOME}/bin/kafka-server-start.sh /config/broker-config
 KAFKA_EXIT=$?
 rm ${WAIT_DIR}/do-not-exit-yet
