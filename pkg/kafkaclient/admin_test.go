@@ -311,8 +311,8 @@ func TestTopicLookupReadsConfigFromMetadataBroker(t *testing.T) {
 func TestTopicLookupHasSeparateReadDeadlines(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cluster, client, dialer := newTimedKafka(t, 2, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-		require.NoError(t, client.open(t.Context(), dialer))
+		cluster, client, dial := newTimedKafka(t, 2, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
 			time.Sleep(1200 * time.Millisecond)
 			return nil, nil, false
@@ -332,8 +332,8 @@ func TestTopicLookupHasSeparateReadDeadlines(t *testing.T) {
 func TestCreateTopicWaitsForSlowBrokerReply(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1))
-		require.NoError(t, client.open(t.Context(), dialer))
+		cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		var brokerTimeout atomic.Int32
 		cluster.ControlKey(int16(kmsg.CreateTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
 			brokerTimeout.Store(req.(*kmsg.CreateTopicsRequest).TimeoutMillis)
@@ -364,8 +364,8 @@ func TestAdminDeadlineIncludesColdBrokerNegotiation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// Open uses broker 0 for bootstrap and broker 2 as controller, leaving broker 1 cold.
-		cluster, client, dialer := newTimedKafka(t, 1, kfake.NumBrokers(3))
-		require.NoError(t, client.open(t.Context(), dialer))
+		cluster, client, dial := newTimedKafka(t, 1, kfake.NumBrokers(3))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		var negotiations atomic.Int32
 		release := make(chan struct{})
 		defer func() {
@@ -600,8 +600,8 @@ func TestReplicaHealthRejectsPartitionWithoutReplicas(t *testing.T) {
 func TestReplicaHealthKeepsReadinessWhenRefreshTimesOut(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cluster, client, dialer := newTimedKafka(t, 1, kfake.NumBrokers(1))
-		require.NoError(t, client.open(t.Context(), dialer))
+		cluster, client, dial := newTimedKafka(t, 1, kfake.NumBrokers(1))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		broker := testBrokerMetadata(t, cluster)
 		var reads atomic.Int32
 		release := make(chan struct{})

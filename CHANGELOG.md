@@ -109,6 +109,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - A rolling restart no longer stops writes for up to a minute. Brokers and controllers now cache the address of another
   pod for 5 seconds instead of 60, so that they find it again after its restart. The upgrade restarts each broker and
   controller pod once, and the pause can still happen during this restart (#454).
+- A broker that hangs without closing its connections no longer makes most reconciles fail. The operator opens a second
+  connection when the first one gets no answer for 2 seconds, and one connection per reconcile instead of one per broker
+  (#454).
 - The data of a removed broker or disk is deleted only after Kafka confirms that it holds no replicas. Before, a failed,
   ignored or deleted drain could delete the only copy of a partition. See
   [Removing brokers and disks](https://github.com/adobe/koperator/blob/main/docs/operations.md#removing-brokers-and-disks)

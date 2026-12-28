@@ -22,12 +22,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kfake"
-	"github.com/twmb/franz-go/pkg/kgo"
 )
+
+type dialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // newTimedKafka keeps protocol I/O in memory so synctest can advance the
 // clock while the client and broker wait for requests, replies, or deadlines.
-func newTimedKafka(t *testing.T, timeout int64, opts ...kfake.Opt) (*kfake.Cluster, *kafkaClient, kgo.Opt) {
+func newTimedKafka(t *testing.T, timeout int64, opts ...kfake.Opt) (*kfake.Cluster, *kafkaClient, dialFunc) {
 	t.Helper()
 	listeners := make(map[string]*pipeListener)
 	listen := func(_, _ string) (net.Listener, error) {
@@ -62,7 +63,7 @@ func newTimedKafka(t *testing.T, timeout int64, opts ...kfake.Opt) (*kfake.Clust
 	t.Cleanup(cluster.Close)
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: timeout}).(*kafkaClient)
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
-	return cluster, client, kgo.Dialer(dial)
+	return cluster, client, dial
 }
 
 type pipeListener struct {

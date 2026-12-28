@@ -261,6 +261,7 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 
 	log.V(1).Info("Reconciling")
 	r.pass = passState{}
+	defer r.closeKafkaClient()
 
 	log.V(1).Info("broker rack map", "kafkaBrokerAvailabilityZoneMap", getBrokerAzMap(r.KafkaCluster))
 
@@ -1610,11 +1611,10 @@ func (r *Reconciler) checkRollingUpgradeGates(log logr.Logger, currentPod *corev
 
 	// Check broker count with out-of-sync and offline replicas against the rolling upgrade failure threshold
 	errorCount := r.KafkaCluster.Status.RollingUpgrade.ErrorCount
-	kClient, close, err := r.kafkaClientProvider.NewFromCluster(r.Client, r.KafkaCluster)
+	kClient, err := r.kafkaClient()
 	if err != nil {
-		return errorfactory.New(errorfactory.BrokersUnreachable{}, err, "could not connect to kafka brokers")
+		return err
 	}
-	defer close()
 	allOfflineReplicas, outOfSyncReplicas, err := kClient.ReplicaHealth()
 	if err != nil {
 		return errors.WrapIf(err, "health check failed")

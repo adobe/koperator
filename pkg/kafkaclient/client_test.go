@@ -27,6 +27,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
@@ -66,34 +67,56 @@ func TestOpenBoundsProtocolNegotiation(t *testing.T) {
 	require.Less(t, time.Since(start), 8*time.Second)
 }
 
-func TestOpenSharesDeadlineBetweenMetadataRequests(t *testing.T) {
+// Each case gives the time that the first and the second connection need to answer.
+func TestOpenStartsASecondConnection(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1))
-		var reads atomic.Int32
-		release := make(chan struct{})
-		defer close(release)
-		cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
-			cluster.KeepControl()
-			if reads.Add(1) == 1 {
-				time.Sleep(3 * time.Second)
-			} else {
-				<-release
-			}
-			return nil, nil, false
+	const frozen = time.Hour
+	for name, tc := range map[string]struct {
+		answersAfter [2]time.Duration
+		want         time.Duration
+		fails        bool
+	}{
+		"first answers in time":  {answersAfter: [2]time.Duration{time.Second, frozen}, want: time.Second},
+		"first is frozen":        {answersAfter: [2]time.Duration{frozen, 0}, want: kafkaSecondTryDelay},
+		"both are slow":          {answersAfter: [2]time.Duration{4 * time.Second, 4 * time.Second}, want: 4 * time.Second},
+		"both are frozen":        {answersAfter: [2]time.Duration{frozen, frozen}, want: kafkaStartupTimeout, fails: true},
+		"second is slow as well": {answersAfter: [2]time.Duration{frozen, 2 * time.Second}, want: 4 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				_, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1))
+				started := time.Now()
+				slowDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+					var wait time.Duration
+					if now := time.Since(started); now == 0 {
+						wait = tc.answersAfter[0]
+					} else if now == kafkaSecondTryDelay {
+						wait = tc.answersAfter[1]
+					}
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(wait):
+						return dial(ctx, network, addr)
+					}
+				}
+				err := client.open(t.Context(), kgo.Dialer(slowDial))
+				require.Equal(t, tc.want, time.Since(started))
+				if tc.fails {
+					var unreachable errorfactory.BrokersUnreachable
+					require.ErrorAs(t, err, &unreachable)
+					return
+				}
+				require.NoError(t, err)
+			})
 		})
-		var notReady errorfactory.BrokersNotReady
-		started := time.Now()
-		require.ErrorAs(t, client.open(t.Context(), dialer), &notReady)
-		require.Equal(t, kafkaStartupTimeout, time.Since(started))
-		require.Equal(t, int32(2), reads.Load())
-	})
+	}
 }
 
 func TestOpenContextCancellation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1))
+		cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1))
 		ctx, cancel := context.WithCancel(t.Context())
 		release := make(chan struct{})
 		defer close(release)
@@ -103,7 +126,7 @@ func TestOpenContextCancellation(t *testing.T) {
 			return nil, nil, false
 		})
 		started := time.Now()
-		require.ErrorIs(t, client.open(ctx, dialer), context.Canceled)
+		require.ErrorIs(t, client.open(ctx, kgo.Dialer(dial)), context.Canceled)
 		require.Zero(t, time.Since(started))
 	})
 }
@@ -113,7 +136,7 @@ func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
+				cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
 				ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
 				defer cancel()
 				var metadataReads atomic.Int32
@@ -121,7 +144,7 @@ func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
 					cluster.KeepControl()
 					switch metadataReads.Add(1) {
 					case 1, 2:
-						time.Sleep(time.Second)
+						time.Sleep(500 * time.Millisecond)
 					case 3:
 						time.Sleep(3 * time.Second)
 					default:
@@ -142,7 +165,7 @@ func TestAdmissionDeadlineAcrossKafkaStages(t *testing.T) {
 					return nil, nil, false
 				})
 				started := time.Now()
-				require.NoError(t, client.open(ctx, dialer))
+				require.NoError(t, client.open(ctx, kgo.Dialer(dial)))
 				_, err := client.GetTopic(ctx, "visible")
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				require.Equal(t, 9*time.Second, time.Since(started))
@@ -160,8 +183,8 @@ func TestGetTopicCancellation(t *testing.T) {
 	for _, stage := range []int16{int16(kmsg.Metadata), int16(kmsg.DescribeConfigs)} {
 		t.Run(fmt.Sprintf("key=%d", stage), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cluster, client, dialer := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-				require.NoError(t, client.open(t.Context(), dialer))
+				cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
+				require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 				ctx, cancel := context.WithCancel(t.Context())
 				release := make(chan struct{})
 				defer close(release)

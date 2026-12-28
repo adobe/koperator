@@ -43,7 +43,9 @@ var log = logf.Log.WithName("kafka_util")
 const clientID = "koperator"
 
 const (
-	kafkaStartupTimeout    = 5 * time.Second
+	kafkaStartupTimeout = 5 * time.Second
+	// kafkaSecondTryDelay is how long the first connection has to answer before a second one starts next to it.
+	kafkaSecondTryDelay    = 2 * time.Second
 	kafkaTopicWriteTimeout = 3 * time.Second
 )
 
@@ -125,17 +127,69 @@ func (k *kafkaClient) open(ctx context.Context, extraOpts ...kgo.Opt) error {
 	case k.opts.UseSSL:
 		opts = append(opts, kgo.DialTLSConfig(k.opts.TLSConfig))
 	}
-	conn, err := kgo.NewClient(append(opts, extraOpts...)...)
-	if err != nil {
-		return errorfactory.New(errorfactory.BrokersUnreachable{}, err, fmt.Sprintf("could not connect to kafka brokers: %s", k.opts.BrokerURI))
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, min(k.timeout, kafkaStartupTimeout))
 	defer cancel()
+	conn, metadata, err := k.connect(ctx, append(opts, extraOpts...))
+	if err != nil {
+		return err
+	}
+	admin := kadm.NewClient(conn)
+	// Give the broker time to reply before the client deadline expires.
+	replyBudget := min(time.Second, k.timeout/2)
+	admin.SetTimeoutMillis(int32(min(kafkaTopicWriteTimeout, k.timeout-replyBudget).Milliseconds()))
+	_ = k.Close()
+	k.client, k.admin, k.brokers = conn, admin, clusterBrokers(metadata)
+	k.controllerID.Store(metadata.ControllerID)
+	return nil
+}
+
+// connect returns the first connection that answers. A frozen broker accepts a connection but never answers, and a new
+// connection can reach another broker. The first one goes on, because a busy broker can need longer.
+func (k *kafkaClient) connect(ctx context.Context, opts []kgo.Opt) (*kgo.Client, *kmsg.MetadataResponse, error) {
+	type result struct {
+		conn     *kgo.Client
+		metadata *kmsg.MetadataResponse
+		err      error
+	}
+	results := make(chan result, 2)
+	try := func() {
+		conn, metadata, err := k.tryConnection(ctx, opts)
+		results <- result{conn, metadata, err}
+	}
+	go try()
+	secondTry := time.After(kafkaSecondTryDelay)
+	for running := 1; ; {
+		select {
+		case <-secondTry:
+			running++
+			go try()
+		case r := <-results:
+			running--
+			if r.err != nil && running > 0 {
+				continue
+			}
+			if running > 0 {
+				go func() {
+					if unused := <-results; unused.err == nil {
+						unused.conn.Close()
+					}
+				}()
+			}
+			return r.conn, r.metadata, r.err
+		}
+	}
+}
+
+// tryConnection opens a connection and checks that the advertised controller answers.
+func (k *kafkaClient) tryConnection(ctx context.Context, opts []kgo.Opt) (*kgo.Client, *kmsg.MetadataResponse, error) {
+	conn, err := kgo.NewClient(opts...)
+	if err != nil {
+		return nil, nil, errorfactory.New(errorfactory.BrokersUnreachable{}, err, fmt.Sprintf("could not connect to kafka brokers: %s", k.opts.BrokerURI))
+	}
 	metadata, err := brokerMetadataRequest().RequestWith(ctx, conn)
 	if err != nil {
 		conn.Close()
-		return errorfactory.New(errorfactory.BrokersUnreachable{}, err, fmt.Sprintf("could not connect to kafka brokers: %s", k.opts.BrokerURI))
+		return nil, nil, errorfactory.New(errorfactory.BrokersUnreachable{}, err, fmt.Sprintf("could not connect to kafka brokers: %s", k.opts.BrokerURI))
 	}
 	metadata, err = readControllerMetadata(ctx, conn, metadata)
 	if isBrokerConnectionError(err) {
@@ -147,16 +201,9 @@ func (k *kafkaClient) open(ctx context.Context, extraOpts ...kgo.Opt) error {
 	}
 	if err != nil {
 		conn.Close()
-		return errorfactory.New(errorfactory.BrokersNotReady{}, err, "could not describe kafka cluster")
+		return nil, nil, errorfactory.New(errorfactory.BrokersNotReady{}, err, "could not describe kafka cluster")
 	}
-	admin := kadm.NewClient(conn)
-	// Give the broker time to reply before the client deadline expires.
-	replyBudget := min(time.Second, k.timeout/2)
-	admin.SetTimeoutMillis(int32(min(kafkaTopicWriteTimeout, k.timeout-replyBudget).Milliseconds()))
-	_ = k.Close()
-	k.client, k.admin, k.brokers = conn, admin, clusterBrokers(metadata)
-	k.controllerID.Store(metadata.ControllerID)
-	return nil
+	return conn, metadata, nil
 }
 
 func (k *kafkaClient) Close() error {
