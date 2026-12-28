@@ -68,6 +68,8 @@ type passState struct {
 	drainRequired []string
 	// replacedDiskDrains lists the disks that are asked to drain again.
 	replacedDiskDrains []string
+	// unregisterErr is set when Kafka did not forget a removed broker.
+	unregisterErr error
 	// check answers the questions to Kafka about the data. checks creates it.
 	check *dataCheck
 	// kafka is the connection to Kafka. kafkaClient opens it.
@@ -137,7 +139,7 @@ func isPodServing(pod *corev1.Pod) bool {
 func isKafkaRunning(pod *corev1.Pod) bool {
 	return isPodServing(pod) || (pod != nil && pod.DeletionTimestamp == nil &&
 		slices.ContainsFunc(pod.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool {
-			return s.Name == kafkaContainerName && s.State.Running != nil && !s.Ready
+			return s.Name == ContainerName && s.State.Running != nil && !s.Ready
 		}))
 }
 

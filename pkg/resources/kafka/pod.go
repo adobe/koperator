@@ -40,7 +40,8 @@ import (
 	pkicommon "github.com/banzaicloud/koperator/pkg/util/pki"
 )
 
-const kafkaContainerName = "kafka"
+// ContainerName is the name of the Kafka container in a broker pod.
+const ContainerName = "kafka"
 
 var (
 	//go:embed wait-for-envoy-sidecar.sh
@@ -64,7 +65,7 @@ func (r *Reconciler) pod(id int32, brokerConfig *v1beta1.BrokerConfig, pvcs []co
 	}
 
 	kafkaContainer := corev1.Container{
-		Name:  kafkaContainerName,
+		Name:  ContainerName,
 		Image: util.GetBrokerImage(brokerConfig, r.KafkaCluster.Spec.GetClusterImage()),
 		Lifecycle: &corev1.Lifecycle{
 			PreStop: &corev1.LifecycleHandler{
@@ -184,7 +185,7 @@ fi`},
 
 	if r.KafkaCluster.Spec.KRaftMode {
 		for i, container := range pod.Spec.Containers {
-			if container.Name == kafkaContainerName {
+			if container.Name == ContainerName {
 				// in KRaft mode, all broker nodes within the same Kafka cluster need to use the same cluster ID to format the storage
 				addClusterIdEnv(r, pod, i)
 

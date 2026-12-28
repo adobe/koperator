@@ -63,7 +63,7 @@ func TestBlockedRollingUpgradeStillConfiguresNewBroker(t *testing.T) {
 			},
 			Spec: corev1.PodSpec{
 				NodeName:   "node-" + id,
-				Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:old"}},
+				Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:old"}},
 			},
 			Status: corev1.PodStatus{Phase: corev1.PodPending},
 		}

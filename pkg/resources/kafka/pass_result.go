@@ -73,19 +73,21 @@ func (p *passResult) stop(cluster *banzaiv1beta1.KafkaCluster) error {
 	return nil
 }
 
-// end returns how a reconcile that ran to its end finishes. keptData says that some data was not deleted.
-func (p *passResult) end(keptData bool) error {
+// end returns how a reconcile that ran to its end finishes. unfinishedRemoval says that some data was not deleted, or
+// that Kafka did not forget a removed broker.
+func (p *passResult) end(unfinishedRemoval bool) error {
 	switch {
-	case keptData:
+	case unfinishedRemoval:
 		p.addBackoff(retainedDataRequeue)
-		return p.backoffError("waiting until the kept broker data is proven to be unused")
+		return p.backoffError("waiting until the removal of brokers or disks can be finished")
 	case p.recoveryBackoff > 0:
 		return p.backoffError("waiting for failed broker pod recovery backoff")
 	}
 	return nil
 }
 
-// backoffError asks for a requeue after the backoff. Kept data uses the type too, only for its requeue delay.
+// backoffError asks for a requeue after the backoff. An unfinished removal uses the type too, only for its requeue
+// delay.
 func (p *passResult) backoffError(reason string) error {
 	return errorfactory.BrokerRecoveryBackoff{Err: errors.New(reason), RequeueAfter: p.recoveryBackoff}
 }

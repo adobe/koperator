@@ -268,7 +268,7 @@ func TestStartingBrokerIsNotDead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			tc.status.Name = kafkaContainerName
+			tc.status.Name = ContainerName
 			pod := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: "kafka-0", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "0")},
 				Status: corev1.PodStatus{
