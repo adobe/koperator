@@ -38,7 +38,7 @@ metadata:
 spec:
   headlessServiceEnabled: true
   oneBrokerPerNode: true
-  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
+  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1"
   zkAddresses:
     - "zk-client.zookeeper:2181"
   readOnlyConfig: |

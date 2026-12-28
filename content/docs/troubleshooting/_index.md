@@ -97,7 +97,7 @@ spec:
     id: 0
   - brokerConfigGroup: default
     id: 1
-  clusterImage: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12
+  clusterImage: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1
   cruiseControlConfig:
     clusterConfig: |
       {
@@ -150,7 +150,7 @@ status:
             cruiseControlOperationReference:
               name: kafka-rebalance-bhs7n
             cruiseControlVolumeState: GracefulDiskRebalanceSucceeded
-      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12
+      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1
       perBrokerConfigurationState: PerBrokerConfigInSync
       rackAwarenessState: ""
       version: 3.9.2
@@ -164,7 +164,7 @@ status:
             cruiseControlOperationReference:
               name: kafka-rebalance-bhs7n
             cruiseControlVolumeState: GracefulDiskRebalanceSucceeded
-      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12
+      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1
       perBrokerConfigurationState: PerBrokerConfigInSync
       rackAwarenessState: ""
       version: 3.9.2

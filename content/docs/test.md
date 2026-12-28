@@ -25,13 +25,13 @@ The sample clusters set `auto.create.topics.enable=false`, so you must create a 
     For internal listeners exposed by a headless service (`KafkaCluster.spec.headlessServiceEnabled` set to `true`):
 
     ```bash
-    kubectl -n kafka run kafka-topics -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 --rm=true --restart=Never -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-headless.kafka:29092 --topic my-topic --create --partitions 1 --replication-factor 1
+    kubectl -n kafka run kafka-topics -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 --rm=true --restart=Never -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-headless.kafka:29092 --topic my-topic --create --partitions 1 --replication-factor 1
     ```
 
     For internal listeners exposed by a regular service (`KafkaCluster.spec.headlessServiceEnabled` set to `false`):
 
     ```bash
-    kubectl -n kafka run kafka-topics -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 --rm=true --restart=Never -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-all-broker.kafka:29092 --topic my-topic --create --partitions 1 --replication-factor 1
+    kubectl -n kafka run kafka-topics -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 --rm=true --restart=Never -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-all-broker.kafka:29092 --topic my-topic --create --partitions 1 --replication-factor 1
     ```
 
 In all commands on this page, the address of the cluster depends on `headlessServiceEnabled` in the same way. The commands without SSL use `kafka-all-broker`, which fits the `simplekafkacluster.yaml` sample. The commands with SSL use `kafka-headless`, which fits the `simplekafkacluster_ssl.yaml` and KRaft samples. If your cluster is different, change the address.
@@ -54,7 +54,7 @@ You can use the following commands to send and receive messages within a Kuberne
         -n kafka \
         kafka-producer \
         -it \
-        --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+        --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
         --rm=true \
         --restart=Never \
         -- \
@@ -106,7 +106,7 @@ You can use the following commands to send and receive messages within a Kuberne
         -n kafka \
         kafka-consumer \
         -it \
-        --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+        --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
         --rm=true \
         --restart=Never \
         -- \

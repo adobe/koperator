@@ -129,7 +129,7 @@ This page shows how to set up a Kafka cluster for a performance test, and how to
 
     ```bash
     kubectl -n kafka run kafka-topics -it --rm --restart=Never \
-      --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+      --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
       -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-all-broker:29092 \
       --create --topic perftest --partitions 3 --replication-factor 3
     ```
@@ -138,7 +138,7 @@ This page shows how to set up a Kafka cluster for a performance test, and how to
 
     ```bash
     kubectl -n kafka run perf-producer -it --rm --restart=Never \
-      --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+      --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
       -- /opt/kafka/bin/kafka-producer-perf-test.sh \
       --producer-props bootstrap.servers=kafka-all-broker:29092 acks=all \
       --topic perftest --record-size 512 --throughput -1 --num-records 50000000

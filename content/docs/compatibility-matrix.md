@@ -26,7 +26,8 @@ Kubernetes distribution or OpenShift version.
 
 |Image|Java version|Used by|
 |-|-|-|
-|ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12|21|The default, for ZooKeeper and KRaft mode|
+|ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1|21|The examples on this site. The newest image with Kafka 3.9.2, for ZooKeeper and KRaft mode.|
+|ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12|21|The default of the operator if you set no `clusterImage`, for ZooKeeper and KRaft mode|
 |ghcr.io/adobe/koperator/kafka:2.13-4.2.2|25|The [KRaft samples](https://github.com/adobe/koperator/tree/{{< param "latest_version" >}}/config/samples/kraft). Kafka 4 supports only KRaft mode.|
 
 ## Available JMX Exporter images
