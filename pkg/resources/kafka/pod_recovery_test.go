@@ -1698,6 +1698,33 @@ func TestReconcileDiskRemovalTakesPrecedenceOverRecoveryBackoff(t *testing.T) {
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &got))
 }
 
+func TestReconcileCreatesAllPodsWithRackAwarenessAndBrokerConfig(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cluster := newRecoveryTestCluster(0, 1, 2)
+	cluster.Status.BrokersState = nil
+	cluster.Spec.RackAwareness = &v1beta1.RackAwareness{Labels: []string{"topology.kubernetes.io/zone"}}
+	objects := []client.Object{cluster}
+	for i := range cluster.Spec.Brokers {
+		cluster.Spec.Brokers[i].BrokerConfig.Config = "sasl.enabled.mechanisms=PLAIN"
+		id := strconv.Itoa(i)
+		objects = append(objects, makeBoundTestPVC(t, cluster, "storage-"+id, id, "/kafka-logs-0"))
+	}
+	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(objects...).Build()
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+
+	provider := &kafkaclient.MockedProvider{}
+	provider.On("NewFromCluster", mock.Anything, mock.Anything).
+		Return(&dataKafka{}, func() {}, errors.New("no broker runs yet"))
+
+	// No broker has a ConfigMap yet, because its rack is not known.
+	err := New(c, c, cluster, provider).Reconcile(logr.Discard())
+	require.ErrorAs(t, err, &errorfactory.BrokersUnreachable{})
+	pods := &corev1.PodList{}
+	require.NoError(t, c.List(ctx, pods))
+	require.Len(t, pods.Items, 3)
+}
+
 func TestReconcileRackAwarenessNewBrokerDuringDiskRemovalGetsConfigMap(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -365,8 +365,8 @@ func TestCreateUserACLsRetriesOnlyRejectedBindings(t *testing.T) {
 func TestACLWriteHasDeadlineSeparateFromControllerDiscovery(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		cluster, client, dialer := newTimedKafka(t, 2, kfake.NumBrokers(1))
-		require.NoError(t, client.open(t.Context(), dialer))
+		cluster, client, dial := newTimedKafka(t, 2, kfake.NumBrokers(1))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
 			time.Sleep(1200 * time.Millisecond)
 			return nil, nil, false

@@ -36,7 +36,9 @@ import (
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	banzaiv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
+	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/scale"
 	"github.com/banzaicloud/koperator/pkg/util"
 	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
@@ -68,6 +70,34 @@ type passState struct {
 	replacedDiskDrains []string
 	// check answers the questions to Kafka about the data. checks creates it.
 	check *dataCheck
+	// kafka is the connection to Kafka. kafkaClient opens it.
+	kafka *kafkaConnection
+}
+
+type kafkaConnection struct {
+	client kafkaclient.KafkaClient
+	close  func()
+	err    error
+}
+
+// kafkaClient returns the connection to Kafka that this reconcile shares. If it cannot be opened, the reconcile does not
+// try again: each try can take several seconds, and other clusters wait.
+func (r *Reconciler) kafkaClient() (kafkaclient.KafkaClient, error) {
+	if r.pass.kafka == nil {
+		c := &kafkaConnection{}
+		c.client, c.close, c.err = r.kafkaClientProvider.NewFromCluster(r.Client, r.KafkaCluster)
+		r.pass.kafka = c
+	}
+	if err := r.pass.kafka.err; err != nil {
+		return nil, errorfactory.New(errorfactory.BrokersUnreachable{}, err, "could not connect to kafka brokers")
+	}
+	return r.pass.kafka.client, nil
+}
+
+func (r *Reconciler) closeKafkaClient() {
+	if r.pass.kafka != nil && r.pass.kafka.err == nil {
+		r.pass.kafka.close()
+	}
 }
 
 func (r *Reconciler) retain(log logr.Logger, brokerID, mountPath, reason string) {

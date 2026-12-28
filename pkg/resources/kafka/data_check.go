@@ -49,10 +49,10 @@ const (
 // dataCheck answers what Kafka says about the data of the brokers and disks of one reconcile. It does not decide
 // what happens with the data, and it does not look at the storage: see noDataLeft.
 type dataCheck struct {
-	client   client.Client
-	reader   client.Reader
-	cluster  *banzaiv1beta1.KafkaCluster
-	provider kafkaclient.Provider
+	reader  client.Reader
+	cluster *banzaiv1beta1.KafkaCluster
+	// connect returns the connection that the reconcile shares.
+	connect func() (kafkaclient.KafkaClient, error)
 	// spent is how much of kafkaCheckBudget the broker checks used. The disk checks are not counted.
 	spent time.Duration
 }
@@ -60,18 +60,16 @@ type dataCheck struct {
 // checks returns the data check of this reconcile.
 func (r *Reconciler) checks() *dataCheck {
 	if r.pass.check == nil {
-		r.pass.check = &dataCheck{client: r.Client, reader: r.DirectClient, cluster: r.KafkaCluster,
-			provider: r.kafkaClientProvider}
+		r.pass.check = &dataCheck{reader: r.DirectClient, cluster: r.KafkaCluster, connect: r.kafkaClient}
 	}
 	return r.pass.check
 }
 
 func (d *dataCheck) withKafkaClient(f func(kafkaclient.KafkaClient) error) error {
-	kafkaClient, closeClient, err := d.provider.NewFromCluster(d.client, d.cluster)
+	kafkaClient, err := d.connect()
 	if err != nil {
-		return errors.WrapIf(err, "could not connect to Kafka")
+		return err
 	}
-	defer closeClient()
 	return f(kafkaClient)
 }
 

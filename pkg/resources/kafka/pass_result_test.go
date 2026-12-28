@@ -261,3 +261,32 @@ func runPass(t *testing.T, outcomes passOutcomes) (v1beta1.KafkaClusterStatus, e
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
 	return latest.Status, err
 }
+
+// countingKafka counts how often a connection is opened and closed.
+type countingKafka struct {
+	kafkaclient.KafkaClient
+	err            error
+	opened, closed int
+}
+
+func (k *countingKafka) NewFromCluster(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	k.opened++
+	return k, func() { k.closed++ }, k.err
+}
+
+func TestKafkaClientIsOpenedOncePerPass(t *testing.T) {
+	t.Parallel()
+	for _, wantErr := range []error{nil, errors.New("frozen")} {
+		kafka := &countingKafka{err: wantErr}
+		r := New(nil, nil, &v1beta1.KafkaCluster{}, kafka)
+		r.closeKafkaClient()
+		for range 3 {
+			_, err := r.kafkaClient()
+			require.ErrorIs(t, err, wantErr)
+			require.Equal(t, wantErr != nil, errors.As(err, &errorfactory.BrokersUnreachable{}))
+		}
+		r.closeKafkaClient()
+		require.Equal(t, 1, kafka.opened)
+		require.Equal(t, wantErr == nil, kafka.closed == 1)
+	}
+}

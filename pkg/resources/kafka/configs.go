@@ -34,11 +34,10 @@ import (
 )
 
 func (r *Reconciler) reconcilePerBrokerDynamicConfig(brokerId int32, brokerConfig *v1beta1.BrokerConfig, configMap *corev1.ConfigMap, log logr.Logger) error {
-	kClient, close, err := r.kafkaClientProvider.NewFromCluster(r.Client, r.KafkaCluster)
-	if err != nil {
-		return errorfactory.New(errorfactory.BrokersUnreachable{}, err, "could not connect to kafka brokers")
+	// With rack awareness, a new broker has no ConfigMap until its rack is known. It cannot run before that.
+	if configMap == nil {
+		return nil
 	}
-	defer close()
 
 	fullPerBrokerConfig, err := properties.NewFromString(brokerConfig.Config)
 	if err != nil {
@@ -64,6 +63,11 @@ func (r *Reconciler) reconcilePerBrokerDynamicConfig(brokerId int32, brokerConfi
 		if configProperty, ok := configsFromConfigMap.Get(perBrokerConfig); ok {
 			fullPerBrokerConfig.Put(configProperty)
 		}
+	}
+
+	kClient, err := r.kafkaClient()
+	if err != nil {
+		return err
 	}
 
 	// query the current config
@@ -125,11 +129,10 @@ func (r *Reconciler) reconcilePerBrokerDynamicConfig(brokerId int32, brokerConfi
 }
 
 func (r *Reconciler) reconcileClusterWideDynamicConfig() error {
-	kClient, close, err := r.kafkaClientProvider.NewFromCluster(r.Client, r.KafkaCluster)
+	kClient, err := r.kafkaClient()
 	if err != nil {
-		return errorfactory.New(errorfactory.BrokersUnreachable{}, err, "could not connect to kafka brokers")
+		return err
 	}
-	defer close()
 
 	currentConfig, err := kClient.DescribeClusterWideConfig()
 	if err != nil {

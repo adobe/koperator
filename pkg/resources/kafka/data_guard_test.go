@@ -46,9 +46,11 @@ type dataKafka struct {
 	assignments kafkaclient.ReplicaAssignments
 	logDirs     map[string]kafkaclient.LogDir
 	err         error
+	connections int
 }
 
 func (k *dataKafka) NewFromCluster(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+	k.connections++
 	return k, func() {}, nil
 }
 
@@ -496,12 +498,14 @@ func TestKeptBrokerDoesNotBlockOtherBrokers(t *testing.T) {
 	mockClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
 	defer closeClient()
-	r := New(c, c, cluster, &dataKafka{KafkaClient: mockClient, assignments: assigned(0)})
+	kafka := &dataKafka{KafkaClient: mockClient, assignments: assigned(0)}
+	r := New(c, c, cluster, kafka)
 
 	err = r.Reconcile(logr.Discard())
 	var requeue errorfactory.BrokerRecoveryBackoff
 	require.ErrorAs(t, err, &requeue)
 	require.Equal(t, retainedDataRequeue, requeue.RequeueAfter)
+	require.Equal(t, 1, kafka.connections, "the whole reconcile shares one connection")
 
 	require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: "test-cluster-config-0"}, &corev1.ConfigMap{}))
 	pods := &corev1.PodList{}
