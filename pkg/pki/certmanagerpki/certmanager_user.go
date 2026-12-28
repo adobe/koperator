@@ -203,15 +203,10 @@ func (c *certManager) getCA(user *v1alpha1.KafkaUser) (caName, caKind, caGroup s
 	if issuerRef != nil {
 		return issuerRef.Name, issuerRef.Kind, issuerRef.Group
 	}
+	// The issuer may not exist yet: a KafkaUser can be created together with its cluster.
 	caKind = certv1.ClusterIssuerKind
 	caName = fmt.Sprintf(pkicommon.BrokerClusterIssuerTemplate,
 		c.cluster.Namespace, c.cluster.Name)
 	caGroup = certv1.SchemeGroupVersion.Group
-	//Check if the new cluster issuer with namespaced name exists if not fall back to original one
-	issuer := &certv1.ClusterIssuer{}
-	err := c.client.Get(context.Background(), types.NamespacedName{Namespace: metav1.NamespaceAll, Name: caName}, issuer)
-	if err != nil && apierrors.IsNotFound(err) {
-		caName = fmt.Sprintf(pkicommon.LegacyBrokerClusterIssuerTemplate, c.cluster.Name)
-	}
 	return
 }

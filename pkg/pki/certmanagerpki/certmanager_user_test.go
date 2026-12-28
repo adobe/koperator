@@ -74,9 +74,9 @@ func TestGetCA(t *testing.T) {
 	name, kind, group := manager.getCA(user)
 	require.Equal(t, []string{"mine", "Issuer", "cert-manager.io"}, []string{name, kind, group})
 
-	// Without the namespaced ClusterIssuer, the legacy name is used.
+	// The ClusterIssuer does not exist yet.
 	name, kind, _ = manager.getCA(newMockUser())
-	require.Equal(t, fmt.Sprintf(pkicommon.LegacyBrokerClusterIssuerTemplate, "test"), name)
+	require.Equal(t, fmt.Sprintf(pkicommon.BrokerClusterIssuerTemplate, testNamespace, "test"), name)
 	require.Equal(t, certv1.ClusterIssuerKind, kind)
 }
 

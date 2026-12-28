@@ -202,6 +202,30 @@ func TestKafkaUserWithoutAuthorizer(t *testing.T) {
 	}
 }
 
+func TestKafkaUserWaitsForAClusterThatCannotBeRead(t *testing.T) {
+	unreadable := false
+	k := newKafkaUserTest(t, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*v1beta1.KafkaCluster); ok && unreadable {
+				return errors.New("unknown namespace for the cache")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}, readGrant("topic", ""))
+	require.NoError(t, k.reconcile(t))
+	require.NoError(t, k.Delete(t.Context(), k.user))
+
+	unreadable = true
+	require.Error(t, k.reconcile(t))
+	require.NoError(t, k.Get(t.Context(), client.ObjectKeyFromObject(k.user), k.user))
+	require.Equal(t, []string{"topic"}, k.topics(t))
+
+	unreadable = false
+	require.NoError(t, k.reconcile(t))
+	require.True(t, apierrors.IsNotFound(k.Get(t.Context(), client.ObjectKeyFromObject(k.user), k.user)))
+	require.Empty(t, k.topics(t))
+}
+
 func TestKafkaUserUnreachableKafkaDoesNotBlockDeletion(t *testing.T) {
 	k := newKafkaUserTest(t, interceptor.Funcs{}, readGrant("topic", ""))
 	unreachable := errors.New("unreachable")

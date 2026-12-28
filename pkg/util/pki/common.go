@@ -47,8 +47,6 @@ const (
 	BrokerServerCertTemplate = "%s-server-certificate"
 	// BrokerClusterIssuerTemplate is the template used for broker issuer resources
 	BrokerClusterIssuerTemplate = "%s-%s-issuer"
-	// LegacyBrokerClusterIssuerTemplate is the template used earlier for broker issuer resources
-	LegacyBrokerClusterIssuerTemplate = "%s-issuer"
 	// BrokerControllerTemplate is the template used for operator certificate resources
 	BrokerControllerTemplate = "%s-controller"
 	// BrokerControllerFQDNTemplate is combined with the above and cluster namespace
