@@ -20,6 +20,7 @@ spec:
     cruise.control.metrics.topic.auto.create=true
     cruise.control.metrics.topic.num.partitions=1
     cruise.control.metrics.topic.replication.factor=2
+    cruise.control.metrics.topic.min.insync.replicas=1
     # e2e: publish CruiseControl metrics every 15s (default 60s) so CC warms up quickly; not production defaults
     cruise.control.metrics.reporter.metrics.reporting.interval.ms=15000
   brokerConfigGroups:
@@ -138,7 +139,8 @@ spec:
       partition.metric.sample.store.topic=__KafkaCruiseControlPartitionMetricSamples
       # The config for the Kafka sample store to save the model training samples
       broker.metric.sample.store.topic=__KafkaCruiseControlModelTrainingSamples
-      # The replication factor of Kafka metric sample store topic
+      # The replication factor of Kafka metric sample store topic. For production, see "Topics of Cruise Control" in
+      # docs/operations.md
       sample.store.topic.replication.factor=2
       # e2e: shrink CC's sample-store topics from their 32-partitions-each default so broker/disk removal
       # reshuffles only a few partitions (not 64) and the CC execution completes quickly; not production defaults.
@@ -240,7 +242,7 @@ spec:
       # The anomaly detection interval
       anomaly.detection.interval.ms=10000
       # The goal violation to detect.
-      anomaly.detection.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal
+      anomaly.detection.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal
       # The interested metrics for metric anomaly analyzer.
       metric.anomaly.analyzer.metrics=BROKER_PRODUCE_LOCAL_TIME_MS_MAX,BROKER_PRODUCE_LOCAL_TIME_MS_MEAN,BROKER_CONSUMER_FETCH_LOCAL_TIME_MS_MAX,BROKER_CONSUMER_FETCH_LOCAL_TIME_MS_MEAN,BROKER_FOLLOWER_FETCH_LOCAL_TIME_MS_MAX,BROKER_FOLLOWER_FETCH_LOCAL_TIME_MS_MEAN,BROKER_LOG_FLUSH_TIME_MS_MAX,BROKER_LOG_FLUSH_TIME_MS_MEAN
       ## Adjust accordingly if your metrics reporter is an older version and does not produce these metrics.

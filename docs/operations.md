@@ -124,3 +124,28 @@ With orphan deletion of a KRaft-only cluster, the pods keep running and the topi
 - With cert-manager and no `sslSecrets.issuerRef`, the `ClusterIssuer` `<namespace>-<cluster-name>-issuer`. With
   `sslSecrets.create: true`, also the `ClusterIssuer` `<cluster-name>-self-signer`: keep it if a cluster with the same
   name exists in another namespace, because both use it.
+
+## Topics of Cruise Control
+
+Cruise Control keeps its metrics in three Kafka topics. The example clusters use two copies and
+`min.insync.replicas=1`, so that Cruise Control can write while a broker restarts. If another broker fails at that
+moment, some metrics can be lost. Cruise Control collects them again, and your data is not affected.
+
+For more reliability in production, use three copies and `min.insync.replicas=2`:
+
+| Topic | Copies | `min.insync.replicas` |
+|---|---|---|
+| `__CruiseControlMetrics` | `cruise.control.metrics.topic.replication.factor` in `readOnlyConfig` | `cruise.control.metrics.topic.min.insync.replicas` in `readOnlyConfig` |
+| `__KafkaCruiseControlPartitionMetricSamples`, `__KafkaCruiseControlModelTrainingSamples` | `sample.store.topic.replication.factor` in `cruiseControlConfig.config` | The value of the brokers. Cruise Control has no setting for it |
+
+Do not use two copies with `min.insync.replicas=2`. Kafka then refuses the metrics while a broker restarts, and Cruise
+Control logs an error for each one. This also happens if you set `min.insync.replicas=2` for all brokers and keep two
+copies.
+
+The settings only apply when a topic is created. To change `min.insync.replicas` of an existing topic, run this in a
+broker pod:
+
+```bash
+env KAFKA_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> --alter --topic <topic> \
+  --add-config min.insync.replicas=1
+```
