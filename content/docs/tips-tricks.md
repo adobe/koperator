@@ -27,5 +27,5 @@ When the **headlessServiceEnabled** option is disabled (false), it creates a Clu
 When a broker is downscaling, the broker configuration is missing from the kafkaCluster/spec/brokers field. You can retrieve the last broker configuration with the following command.
 
 ```bash
-echo <value of the kafkaCluster/status/brokerState/brokerID/configurationBackup> | base64 -d | gzip -d
+echo <value of the kafkaCluster/status/brokersState/brokerID/configurationBackup> | base64 -d | gzip -d
 ```

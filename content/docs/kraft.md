@@ -4,7 +4,7 @@ shorttitle: KRaft Mode
 weight: 400
 ---
 
-Apache Kafka KRaft (Kafka Raft) mode is a new consensus mechanism that eliminates the dependency on Apache ZooKeeper. KRaft mode uses Kafka's built-in Raft consensus algorithm to manage cluster metadata, making Kafka deployments simpler and more scalable.
+In KRaft (Kafka Raft) mode, Apache Kafka manages the metadata of the cluster itself and does not need Apache ZooKeeper. Kafka 4 supports only KRaft mode.
 
 ## Overview
 
@@ -14,16 +14,21 @@ KRaft mode offers several advantages over traditional ZooKeeper-based deployment
 - **Better Scalability**: Improved metadata handling for large clusters
 - **Faster Recovery**: Quicker cluster startup and recovery times
 - **Reduced Operational Complexity**: Fewer moving parts to monitor and maintain
-- **Future-Ready**: KRaft is the future of Kafka and will eventually replace ZooKeeper
-- **Production Stability**: Kafka 3.9.2 includes significant KRaft improvements and bug fixes
+- **Kafka 4**: Kafka 4 no longer supports ZooKeeper
 
-## Prerequisites
+## Kafka versions {#kafka-versions}
 
-- Koperator version 0.26.0 or later
-- Kafka version 3.9.2 or later (minimum: 3.3.0, but 3.9.2+ recommended for stability and features)
-- Kubernetes cluster with sufficient resources
+The KRaft samples use Kafka 4.2.2 with Java 25. The default image of Koperator is still Kafka 3.9.2, so set `clusterImage` to use Kafka 4:
 
-> **Note**: While KRaft mode is available starting from Kafka 3.3.0, version 3.9.2 includes significant stability improvements, bug fixes, and performance enhancements for KRaft deployments. For production environments, always use Kafka 3.9.2 or later.
+```yaml
+spec:
+  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-4.2.2"
+```
+
+These things are different on Kafka 4:
+
+- **Minimum in-sync replicas:** If eligible leader replicas (ELR) are on, Kafka sets a cluster-wide `min.insync.replicas` itself and refuses to remove it. If your `clusterWideConfig` does not contain `min.insync.replicas`, the operator keeps the value that Kafka set. To use another value, add it to `clusterWideConfig`.
+- **Authorizer:** ZooKeeper and KRaft use different authorizer classes. See [Using Kafka ACLs with SSL]({{< relref "/docs/ssl.md#using-kafka-acls-with-ssl" >}}).
 
 ## KRaft Architecture in Koperator
 
@@ -109,94 +114,15 @@ To quickly deploy a KRaft-enabled Kafka cluster, you can use this sample configu
 
 {{< include-code "create-kraft-cluster.sample" "bash" >}}
 
-## Complete KRaft Example
+This example does not configure Cruise Control in detail. For a complete example, see the [KRaft sample](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/kraft/simplekafkacluster_kraft.yaml).
 
-Here's a complete example of a KRaft-enabled Kafka cluster:
+## Changes of the advertised address {#advertised-address}
 
-```yaml
-apiVersion: kafka.banzaicloud.io/v1beta1
-kind: KafkaCluster
-metadata:
-  name: kafka-kraft
-spec:
-  kRaft: true
-  headlessServiceEnabled: true
-  oneBrokerPerNode: false
-  rollingUpgradeConfig:
-    failureThreshold: 1
-  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
-  
-  brokerConfigGroups:
-    default:
-      storageConfigs:
-        - mountPath: "/kafka-logs"
-          pvcSpec:
-            accessModes:
-              - ReadWriteOnce
-            resources:
-              requests:
-                storage: 10Gi
-    broker:
-      processRoles:
-        - broker
-      storageConfigs:
-        - mountPath: "/kafka-logs-broker"
-          pvcSpec:
-            accessModes:
-              - ReadWriteOnce
-            resources:
-              requests:
-                storage: 10Gi
-
-  brokers:
-    # Broker-only nodes
-    - id: 0
-      brokerConfigGroup: "broker"
-    - id: 1
-      brokerConfigGroup: "broker"
-    - id: 2
-      brokerConfigGroup: "broker"
-    
-    # Controller-only nodes
-    - id: 3
-      brokerConfigGroup: "default"
-      brokerConfig:
-        processRoles:
-          - controller
-    - id: 4
-      brokerConfigGroup: "default"
-      brokerConfig:
-        processRoles:
-          - controller
-    - id: 5
-      brokerConfigGroup: "default"
-      brokerConfig:
-        processRoles:
-          - controller
-
-  listenersConfig:
-    internalListeners:
-      - type: "plaintext"
-        name: "internal"
-        containerPort: 29092
-        usedForInnerBrokerCommunication: true
-      - type: "plaintext"
-        name: "controller"
-        containerPort: 29093
-        usedForInnerBrokerCommunication: false
-        usedForControllerCommunication: true
-
-  cruiseControlConfig:
-    cruiseControlTaskSpec:
-      RetryDurationMinutes: 5
-    topicConfig:
-      partitions: 12
-      replicationFactor: 3
-```
+The operator applies the settings in the `config` of a broker without a restart. A changed advertised address is the exception: a KRaft broker uses it only after its next restart, and the operator does not start this restart.
 
 ## Dynamic controller quorum
 
-Koperator 0.32.0 adds opt-in support for a dynamic KRaft controller quorum.
+Koperator can also set up a dynamic KRaft controller quorum.
 For a new cluster, add this property to the existing `spec.readOnlyConfig`
 string:
 
@@ -225,10 +151,10 @@ configuration. For controller 1 in the upstream sample:
 ```bash
 CONTROLLER_POD=$(kubectl get pods -n kafka \
   -l kafka_cr=kafka,brokerId=1 -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n kafka "$CONTROLLER_POD" -- \
-  /opt/kafka/bin/kafka-metadata-quorum.sh \
+kubectl exec -n kafka "$CONTROLLER_POD" -c kafka -- \
+  env KAFKA_OPTS= /opt/kafka/bin/kafka-metadata-quorum.sh \
   --command-config /config/broker-config \
-  --bootstrap-controller kafka-0.kafka-headless-controller.kafka.svc.cluster.local:29093 \
+  --bootstrap-controller kafka-0.kafka-controller-headless.kafka.svc.cluster.local:29093 \
   add-controller
 ```
 
@@ -245,17 +171,11 @@ disk must rejoin the existing quorum, not bootstrap an independent one. Back up
 controller metadata and follow a tested recovery procedure before replacing
 controller storage.
 
-## Kafka Version Recommendations
+## Rolling upgrades and removed brokers {#rolling-upgrades}
 
-### Why Kafka 3.9.2 is Recommended
+During a rolling upgrade, separate controllers restart before the brokers, and the active controller restarts after the other controllers. See [Rolling upgrades]({{< relref "/docs/operations.md#rolling-upgrades" >}}).
 
-Kafka 3.9.2 includes several important improvements for KRaft mode:
-
-- **Enhanced Stability**: Critical bug fixes for controller failover and metadata consistency
-- **Improved Performance**: Better handling of large metadata operations and faster startup times
-- **Security Enhancements**: Updated security features and vulnerability fixes
-- **Monitoring Improvements**: Better metrics and observability for KRaft clusters
-- **Production Readiness**: Extensive testing and validation for production workloads
+When you remove a broker, the operator also unregisters it from Kafka once its pod is gone. Otherwise, the old registration can block a later upgrade of the Kafka feature versions. For brokers that you removed with Koperator 0.34.0 or older, see [Upgrade the operator]({{< relref "/docs/upgrade-kafka-operator.md#operator-behavior" >}}).
 
 ## Best Practices
 
@@ -291,7 +211,7 @@ Currently, Koperator does not support automatic migration from ZooKeeper to KRaf
 
 ## Delete a KRaft cluster
 
-In releases after 0.34.0, deleting a KRaft cluster without `zkAddresses` works as follows:
+Deleting a KRaft cluster without `zkAddresses` works as follows:
 
 - The topics and ACLs in Kafka are not deleted. The `KafkaTopic` and `KafkaUser` resources are.
 - If the cluster has separate broker and controller pods, the operator shuts down the brokers before the controllers.
@@ -300,12 +220,10 @@ A cluster with a non-empty `zkAddresses` follows the ZooKeeper rules for the who
 
 ## Monitoring KRaft Clusters
 
-KRaft clusters expose additional metrics for monitoring controller health:
+KRaft clusters have additional metrics:
 
-- `kafka.server:type=raft-metrics`: Raft consensus metrics
-- `kafka.server:type=broker-metadata-metrics`: Metadata handling metrics
-
-Configure your monitoring to track these KRaft-specific metrics alongside standard Kafka metrics.
+- `kafka.server:type=raft-metrics`: The state of the controller quorum. The JMX exporter puts the state into the name, for example `kafka_server_raft_metrics_current_state_leader`, and exports it only on pods with the controller role.
+- `kafka.server:type=broker-metadata-metrics`: How the brokers handle the metadata
 
 ## Troubleshooting
 
@@ -322,9 +240,9 @@ quorum:
 ```bash
 CONTROLLER_POD=$(kubectl get pods -n kafka \
   -l kafka_cr=kafka-kraft,brokerId=3 -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n kafka "$CONTROLLER_POD" -- \
-  /opt/kafka/bin/kafka-metadata-quorum.sh \
-  --bootstrap-controller kafka-kraft-3.kafka-kraft-headless-controller.kafka.svc.cluster.local:29093 \
+kubectl exec -n kafka "$CONTROLLER_POD" -c kafka -- \
+  env KAFKA_OPTS= /opt/kafka/bin/kafka-metadata-quorum.sh \
+  --bootstrap-controller kafka-kraft-3.kafka-kraft-controller-headless.kafka.svc.cluster.local:29093 \
   describe --status
 ```
 
@@ -337,8 +255,6 @@ kubectl logs -n kafka "$CONTROLLER_POD" -f
 
 - **No ZooKeeper migration**: Automatic migration from ZooKeeper is not supported
 - **Controller storage**: Cruise Control cannot perform disk rebalancing for controller-only nodes
-- **Kafka version**: Requires Kafka 3.3.0 minimum, but 3.9.2 or later is strongly recommended
-- **Feature parity**: Some advanced ZooKeeper features may not be available in early KRaft versions
 
 ## Resources
 

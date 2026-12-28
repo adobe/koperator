@@ -9,8 +9,8 @@ spec:
   oneBrokerPerNode: false
   rollingUpgradeConfig:
     failureThreshold: 1
-  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
-  
+  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-4.2.2"
+
   brokerConfigGroups:
     default:
       storageConfigs:
@@ -41,7 +41,7 @@ spec:
       brokerConfigGroup: "broker"
     - id: 2
       brokerConfigGroup: "broker"
-    
+
     # Controller-only nodes
     - id: 3
       brokerConfigGroup: "default"

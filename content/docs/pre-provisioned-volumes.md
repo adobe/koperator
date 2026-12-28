@@ -101,80 +101,79 @@ metadata:
   namespace: kafka
   name: kafka
 spec:
-...
-brokers:
-  - id: 0
-    brokerConfigGroup: default
-    brokerConfig:
-      storageConfigs:
-      - mountPath: /kafka-logs-1
-        pvcSpec:
-          accessModes:
-          - ReadWriteOnce
-          resources:
-            requests:
-              storage: 10Gi
-          selector: # bind to pre-provisioned persistent volumes by labels
-            matchLabels:
-              namespace: kafka
-              kafka_cr: kafka
-              brokerId: "0"
-              # strip '/' from mount path as label selector values
-              # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
-              mountPath: '{{ trimPrefix "/" .MountPath }}' 
-          storageClassName: my-storage-class
-      - mountPath: /kafka-logs-2
-        pvcSpec:
-          accessModes:
-          - ReadWriteOnce
-          resources:
-            requests:
-              storage: 10Gi
-          selector: # bind to pre-provisioned persistent volumes by labels
-            matchLabels:
-              namespace: kafka
-              kafka_cr: kafka
-              brokerId: "0"
-              # strip '/' from mount path as label selector values
-              # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
-              mountPath: '{{ trimPrefix "/" .MountPath }}'
-          storageClassName: my-storage-class
-  - id: 1
-    brokerConfigGroup: default
-    brokerConfig:
-      storageConfigs:
-      - mountPath: /kafka-logs-1
-        pvcSpec:
-          accessModes:
-          - ReadWriteOnce
-          resources:
-            requests:
-              storage: 10Gi
-          selector: # bind to pre-provisioned persistent volumes by labels
-            matchLabels:
-              namespace: kafka
-              kafka_cr: kafka
-              brokerId: "1"
-              # strip '/' from mount path as label selector values
-              # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
-              mountPath: '{{ trimPrefix "/" .MountPath }}'
-          storageClassName: my-storage-class
-      - mountPath: /kafka-logs-2
-        pvcSpec:
-          accessModes:
-          - ReadWriteOnce
-          resources:
-            requests:
-              storage: 10Gi
-          selector: # bind to pre-provisioned persistent volumes by labels
-            matchLabels:
-              namespace: kafka
-              kafka_cr: kafka
-              brokerId: "1"
-              # strip '/' from mount path as label selector values
-              # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
-              mountPath: '{{ trimPrefix "/" .MountPath }}'
-          storageClassName: my-storage-class
+  brokers:
+    - id: 0
+      brokerConfigGroup: default
+      brokerConfig:
+        storageConfigs:
+        - mountPath: /kafka-logs-1
+          pvcSpec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 10Gi
+            selector: # bind to pre-provisioned persistent volumes by labels
+              matchLabels:
+                namespace: kafka
+                kafka_cr: kafka
+                brokerId: "0"
+                # strip '/' from mount path as label selector values
+                # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+                mountPath: '{{ trimPrefix "/" .MountPath }}'
+            storageClassName: my-storage-class
+        - mountPath: /kafka-logs-2
+          pvcSpec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 10Gi
+            selector: # bind to pre-provisioned persistent volumes by labels
+              matchLabels:
+                namespace: kafka
+                kafka_cr: kafka
+                brokerId: "0"
+                # strip '/' from mount path as label selector values
+                # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+                mountPath: '{{ trimPrefix "/" .MountPath }}'
+            storageClassName: my-storage-class
+    - id: 1
+      brokerConfigGroup: default
+      brokerConfig:
+        storageConfigs:
+        - mountPath: /kafka-logs-1
+          pvcSpec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 10Gi
+            selector: # bind to pre-provisioned persistent volumes by labels
+              matchLabels:
+                namespace: kafka
+                kafka_cr: kafka
+                brokerId: "1"
+                # strip '/' from mount path as label selector values
+                # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+                mountPath: '{{ trimPrefix "/" .MountPath }}'
+            storageClassName: my-storage-class
+        - mountPath: /kafka-logs-2
+          pvcSpec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 10Gi
+            selector: # bind to pre-provisioned persistent volumes by labels
+              matchLabels:
+                namespace: kafka
+                kafka_cr: kafka
+                brokerId: "1"
+                # strip '/' from mount path as label selector values
+                # has to start with an alphanumeric character': https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+                mountPath: '{{ trimPrefix "/" .MountPath }}'
+            storageClassName: my-storage-class
 ```
 
 ## Broker configuration group level storage config to use pre-provisioned volumes
@@ -245,7 +244,7 @@ spec:
 
 The following data fields are supported in the storage config:
 
-- `.BrokerID` - resolves to the current broker's Id
+- `.BrokerId` - resolves to the current broker's Id
 - `.MountPath` - resolves to the value of the `mountPath` field of the current storage config
 
 Under the hood, `go-templates` enhanced with [Sprig functions](http://masterminds.github.io/sprig/) are used to resolve these fields to values that allow alterations to the resulting value (for examples, see above the use of `trimPrefix` and `sha1sum` template functions).

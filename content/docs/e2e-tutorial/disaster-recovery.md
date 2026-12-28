@@ -5,7 +5,7 @@ weight: 70
 
 # Disaster Recovery Scenarios
 
-In this section, you'll test various failure scenarios to understand how the Koperator handles disasters and recovers from failures. This is crucial for understanding the resilience of your Kafka deployment and validating that data persistence works correctly.
+In this section, you'll test various failure scenarios to understand how the Koperator handles disasters and recovers from failures. The commands use the `kafka` namespace that you set in the previous section.
 
 ## Overview
 
@@ -25,10 +25,10 @@ Before starting disaster recovery tests, ensure you have:
 ```bash
 # Verify cluster is healthy
 kubectl get kafkacluster kafka -n kafka
-kubectl get pods -n kafka -l kafka_cr=kafka
+kubectl get pods -n kafka -l app=kafka
 
 # Create a test topic with data
-kubectl run kafka-producer-dr --rm -i --tty=true \
+kubectl run kafka-producer-dr --rm -i \
   --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-console-producer.sh \
@@ -51,7 +51,7 @@ echo "=== Initial Kafka Cluster State ==="
 
 # Get broker pods
 echo "Kafka Broker Pods:"
-kubectl get pods -l kafka_cr=kafka -n kafka -o wide
+kubectl get pods -l app=kafka -n kafka -o wide
 
 # Get persistent volumes
 echo -e "\nPersistent Volumes:"
@@ -66,20 +66,20 @@ echo -e "\nKafka Services:"
 kubectl get svc -n kafka | grep kafka
 
 # Save state to file for comparison
-kubectl get pods -l kafka_cr=kafka -n kafka -o yaml > /tmp/kafka-pods-initial.yaml
+kubectl get pods -l app=kafka -n kafka -o yaml > /tmp/kafka-pods-initial.yaml
 kubectl get pvc -n kafka -o yaml > /tmp/kafka-pvc-initial.yaml
 ```
 
 **Expected output:**
 ```
 Kafka Broker Pods:
-NAME         READY   STATUS    RESTARTS   AGE   IP           NODE
-kafka-101    1/1     Running   0          30m   10.244.1.5   kafka-worker
-kafka-102    1/1     Running   0          30m   10.244.2.5   kafka-worker2
-kafka-201    1/1     Running   0          30m   10.244.3.5   kafka-worker3
-kafka-202    1/1     Running   0          30m   10.244.4.5   kafka-worker4
-kafka-301    1/1     Running   0          30m   10.244.5.5   kafka-worker5
-kafka-302    1/1     Running   0          30m   10.244.6.5   kafka-worker6
+NAME               READY   STATUS    RESTARTS   AGE   IP           NODE
+kafka-101-x7k2p    1/1     Running   0          30m   10.244.1.5   kafka-worker
+kafka-102-x7k2p    1/1     Running   0          30m   10.244.2.5   kafka-worker2
+kafka-201-x7k2p    1/1     Running   0          30m   10.244.3.5   kafka-worker3
+kafka-202-x7k2p    1/1     Running   0          30m   10.244.4.5   kafka-worker4
+kafka-301-x7k2p    1/1     Running   0          30m   10.244.5.5   kafka-worker5
+kafka-302-x7k2p    1/1     Running   0          30m   10.244.6.5   kafka-worker6
 ```
 
 ## 2. Broker JVM Crash Test
@@ -90,25 +90,26 @@ Kill the Java process inside a broker pod:
 
 ```bash
 # Get a broker pod name
-BROKER_POD=$(kubectl get pods -n kafka -l kafka_cr=kafka -o jsonpath='{.items[0].metadata.name}')
+BROKER_POD=$(kubectl get pods -n kafka -l app=kafka -o jsonpath='{.items[0].metadata.name}')
 echo "Testing JVM crash on pod: $BROKER_POD"
 
-# Kill the Java process (PID 1 in the container)
-kubectl exec -n kafka $BROKER_POD -- kill 1
+# Kill the Java process
+kubectl exec -n kafka $BROKER_POD -c kafka -- bash -c 'kill -s KILL $(pidof java)'
 
-# Monitor pod restart
-kubectl get pods -n kafka -l kafka_cr=kafka -w
-# Press Ctrl+C after observing the restart
+# The operator deletes the failed pod and creates a new one
+kubectl get pods -n kafka -l app=kafka -w
+# Press Ctrl+C when the new pod runs
 ```
 
 ### Verify Recovery
 
 ```bash
-# Check if pod restarted
-kubectl get pods -n kafka -l kafka_cr=kafka
+# The pod of the broker has a new name
+kubectl get pods -n kafka -l app=kafka
 
-# Verify the same PVC is reused
-kubectl describe pod -n kafka $BROKER_POD | grep -A 5 "Volumes:"
+# The new pod uses the same PVC
+kubectl get pods -n kafka -l app=kafka \
+  -o custom-columns='POD:.metadata.name,PVC:.spec.volumes[*].persistentVolumeClaim.claimName'
 
 # Test data persistence
 kubectl run kafka-consumer-dr --rm -i --tty=true \
@@ -121,7 +122,7 @@ kubectl run kafka-consumer-dr --rm -i --tty=true \
   --timeout-ms 10000
 ```
 
-**Expected Result**: ✅ **PASSED** - Pod restarts, same PVC is reused, data is preserved.
+**Expected result**: The operator replaces the pod, the new pod uses the same PVC, and the data is still there.
 
 ## 3. Broker Pod Deletion Test
 
@@ -129,17 +130,18 @@ kubectl run kafka-consumer-dr --rm -i --tty=true \
 
 ```bash
 # Get another broker pod
-BROKER_POD_2=$(kubectl get pods -n kafka -l kafka_cr=kafka -o jsonpath='{.items[1].metadata.name}')
+BROKER_POD_2=$(kubectl get pods -n kafka -l app=kafka -o jsonpath='{.items[1].metadata.name}')
 echo "Testing pod deletion on: $BROKER_POD_2"
 
-# Record the PVC before deletion
-kubectl get pod -n kafka $BROKER_POD_2 -o yaml | grep -A 10 "volumes:" > /tmp/pvc-before-deletion.yaml
+# Record the broker ID and the PVC
+BROKER_ID=$(kubectl get pod -n kafka $BROKER_POD_2 -o jsonpath='{.metadata.labels.brokerId}')
+kubectl get pod -n kafka $BROKER_POD_2 -o jsonpath='{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}'
 
 # Delete the pod
 kubectl delete pod -n kafka $BROKER_POD_2
 
 # Monitor recreation
-kubectl get pods -n kafka -l kafka_cr=kafka -w
+kubectl get pods -n kafka -l app=kafka -w
 # Press Ctrl+C after new pod is running
 ```
 
@@ -147,15 +149,11 @@ kubectl get pods -n kafka -l kafka_cr=kafka -w
 
 ```bash
 # Check new pod is running
-kubectl get pods -n kafka -l kafka_cr=kafka
+kubectl get pods -n kafka -l app=kafka
 
-# Verify PVC reattachment
-NEW_BROKER_POD=$(kubectl get pods -n kafka -l kafka_cr=kafka | grep $BROKER_POD_2 | awk '{print $1}')
-kubectl get pod -n kafka $NEW_BROKER_POD -o yaml | grep -A 10 "volumes:" > /tmp/pvc-after-deletion.yaml
-
-# Compare PVC usage
-echo "PVC comparison:"
-diff /tmp/pvc-before-deletion.yaml /tmp/pvc-after-deletion.yaml || echo "PVCs are identical - Good!"
+# The new pod must use the same PVC
+kubectl get pods -n kafka -l app=kafka,brokerId=$BROKER_ID \
+  -o jsonpath='{.items[0].spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}'
 
 # Test cluster functionality
 kubectl run kafka-test-after-deletion --rm -i --tty=true \
@@ -166,7 +164,7 @@ kubectl run kafka-test-after-deletion --rm -i --tty=true \
   --list
 ```
 
-**Expected Result**: ✅ **PASSED** - New pod created, same PVC reattached, cluster functional.
+**Expected result**: The operator creates a new pod with the same PVC, and the cluster works.
 
 ## 4. Node Failure Simulation
 
@@ -174,12 +172,12 @@ kubectl run kafka-test-after-deletion --rm -i --tty=true \
 
 ```bash
 # Get a worker node with Kafka pods
-NODE_WITH_KAFKA=$(kubectl get pods -n kafka -l kafka_cr=kafka -o wide | grep kafka | head -1 | awk '{print $7}')
+NODE_WITH_KAFKA=$(kubectl get pods -n kafka -l app=kafka -o wide | grep kafka | head -1 | awk '{print $7}')
 echo "Simulating failure on node: $NODE_WITH_KAFKA"
 
 # Get pods on this node before cordoning
 echo "Pods on node before cordoning:"
-kubectl get pods -n kafka -l kafka_cr=kafka -o wide | grep $NODE_WITH_KAFKA
+kubectl get pods -n kafka -l app=kafka -o wide | grep $NODE_WITH_KAFKA
 
 # Cordon the node (prevent new pods)
 kubectl cordon $NODE_WITH_KAFKA
@@ -188,17 +186,14 @@ kubectl cordon $NODE_WITH_KAFKA
 kubectl drain $NODE_WITH_KAFKA --ignore-daemonsets --delete-emptydir-data --force
 ```
 
-### Monitor Pod Rescheduling
+### Look at the Broker
 
 ```bash
-# Watch pods being rescheduled
-kubectl get pods -n kafka -l kafka_cr=kafka -o wide -w
-# Press Ctrl+C after pods are rescheduled
-
-# Verify pods moved to other nodes
-echo "Pods after node drain:"
-kubectl get pods -n kafka -l kafka_cr=kafka -o wide | grep -v $NODE_WITH_KAFKA
+# The new pod of the broker stays Pending
+kubectl get pods -n kafka -l app=kafka -o wide
 ```
+
+In this tutorial, the new pod cannot start on another node. The cluster has one broker on each worker node (`oneBrokerPerNode: true`), and the storage of kind is local to a node. With network storage and a free node in the same zone, the pod starts there. The other brokers continue to serve the data.
 
 ### Restore Node
 
@@ -210,7 +205,7 @@ kubectl uncordon $NODE_WITH_KAFKA
 kubectl get nodes | grep $NODE_WITH_KAFKA
 ```
 
-**Expected Result**: ✅ **PASSED** - Pods rescheduled to healthy nodes, PVCs reattached, cluster remains functional.
+**Expected result**: The broker starts again on its node with the same PVC after you uncordon the node.
 
 ## 5. Persistent Volume Validation
 
@@ -237,7 +232,7 @@ done
 
 ```bash
 # Create test data
-kubectl run kafka-persistence-test --rm -i --tty=true \
+kubectl run kafka-persistence-test --rm -i \
   --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-console-producer.sh \
@@ -249,10 +244,11 @@ persistence-message-3
 EOF
 
 # Delete multiple broker pods simultaneously
-kubectl delete pods -n kafka -l kafka_cr=kafka --grace-period=0 --force
+kubectl delete pods -n kafka -l app=kafka
 
-# Wait for recreation
-kubectl wait --for=condition=Ready pod -l kafka_cr=kafka -n kafka --timeout=300s
+# Wait until the operator created the new pods and they are ready
+sleep 60
+kubectl wait --for=condition=Ready pod -l app=kafka -n kafka --timeout=300s
 
 # Verify data survived
 kubectl run kafka-persistence-verify --rm -i --tty=true \
@@ -265,7 +261,7 @@ kubectl run kafka-persistence-verify --rm -i --tty=true \
   --timeout-ms 10000
 ```
 
-**Expected Result**: ✅ **PASSED** - All messages preserved across multiple pod deletions.
+**Expected result**: The consumer shows all messages.
 
 ## 6. Network Partition Simulation
 
@@ -282,6 +278,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
+      app: kafka
       brokerId: "101"
   policyTypes:
   - Ingress
@@ -303,8 +300,13 @@ kubectl run kafka-network-test --rm -i --tty=true \
   --topic persistence-test \
   --describe
 
-# Check under-replicated partitions
-kubectl logs -n kafka kafka-101 | grep -i "under.replicated" | tail -5
+# List the partitions that miss a replica
+kubectl run kafka-under-replicated --rm -i --tty=true \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --restart=Never \
+  -- /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server kafka-headless:29092 \
+  --describe --under-replicated-partitions
 ```
 
 ### Remove Network Partition
@@ -324,7 +326,7 @@ kubectl run kafka-recovery-test --rm -i --tty=true \
   --describe
 ```
 
-**Expected Result**: ✅ **PASSED** - Cluster detects partition, maintains availability, recovers when partition is resolved.
+**Expected result**: The replicas of broker 101 leave the ISR, the other brokers serve the partitions, and the ISR is complete again after you delete the policy.
 
 ## 7. ZooKeeper Failure Test
 
@@ -338,7 +340,7 @@ kubectl get pods -n zookeeper
 kubectl patch zookeepercluster zk -n zookeeper --type='merge' -p='{"spec":{"replicas":1}}'
 
 # Monitor Kafka behavior
-kubectl logs -n kafka kafka-101 | grep -i zookeeper | tail -10
+kubectl logs -n kafka -l app=kafka,brokerId=101 --tail=-1 | grep -i zookeeper | tail -10
 ```
 
 ### Test Kafka Functionality During ZK Degradation
@@ -371,7 +373,7 @@ EOF
 kubectl patch zookeepercluster zk -n zookeeper --type='merge' -p='{"spec":{"replicas":3}}'
 
 # Wait for ZooKeeper recovery
-kubectl wait --for=condition=Ready pod -l app=zookeeper -n zookeeper --timeout=300s
+kubectl wait --for=condition=Ready pod -l app=zk -n zookeeper --timeout=300s
 
 # Verify Kafka functionality restored
 kubectl run kafka-zk-recovery --rm -i --tty=true \
@@ -383,70 +385,19 @@ kubectl run kafka-zk-recovery --rm -i --tty=true \
   --create --partitions 3 --replication-factor 2
 ```
 
-**Expected Result**: ✅ **PASSED** - Kafka maintains existing functionality during ZK degradation, full functionality restored after ZK recovery.
+**Expected result**: Clients can still use the existing topics while ZooKeeper is degraded, and you can create topics again after ZooKeeper recovers.
 
-## 8. Disaster Recovery Summary
-
-### Generate Recovery Report
+## 8. Final Health Check
 
 ```bash
-echo "=== Disaster Recovery Test Summary ==="
-echo "Test Date: $(date)"
-echo ""
-
-echo "1. Broker JVM Crash Test: PASSED"
-echo "   - Pod restarted automatically"
-echo "   - PVC reused successfully"
-echo "   - Data preserved"
-echo ""
-
-echo "2. Broker Pod Deletion Test: PASSED"
-echo "   - New pod created automatically"
-echo "   - PVC reattached successfully"
-echo "   - Cluster remained functional"
-echo ""
-
-echo "3. Node Failure Simulation: PASSED"
-echo "   - Pods rescheduled to healthy nodes"
-echo "   - PVCs reattached successfully"
-echo "   - No data loss"
-echo ""
-
-echo "4. Persistent Volume Validation: PASSED"
-echo "   - Data survived multiple pod deletions"
-echo "   - PVC-PV bindings maintained"
-echo "   - Storage reclaim policy working"
-echo ""
-
-echo "5. Network Partition Test: PASSED"
-echo "   - Cluster detected partition"
-echo "   - Maintained availability"
-echo "   - Recovered after partition resolution"
-echo ""
-
-echo "6. ZooKeeper Failure Test: PASSED"
-echo "   - Existing functionality maintained during ZK degradation"
-echo "   - Full functionality restored after ZK recovery"
-echo ""
-
-# Final cluster health check
-echo "=== Final Cluster Health Check ==="
 kubectl get kafkacluster kafka -n kafka
-kubectl get pods -n kafka -l kafka_cr=kafka
-kubectl get pvc -n kafka | grep kafka
+kubectl get pods -n kafka -l app=kafka
+kubectl get pvc -n kafka
 ```
 
-## 9. Recovery Time Objectives (RTO) Analysis
+If a broker pod fails again and again, the operator waits longer before each new pod. See {{% xref "/docs/operations.md#failed-pods" %}}.
 
-Based on the tests, typical recovery times are:
-
-- **JVM Crash Recovery**: 30-60 seconds for the first failure (the operator replaces the failed pod immediately). Repeated failures back off exponentially (10s, 20s, 40s, ... up to 5 minutes per retry), reset after 10 minutes without a failure, and log the delay as `requeueAfter` in the operator logs.
-- **Pod Deletion Recovery**: 60-120 seconds
-- **Node Failure Recovery**: 2-5 minutes
-- **Network Partition Recovery**: 30-60 seconds
-- **ZooKeeper Recovery**: 1-3 minutes
-
-## 10. Cleanup
+## 9. Cleanup
 
 ```bash
 # Clean up test topics
@@ -466,13 +417,8 @@ kubectl run kafka-cleanup-2 --rm -i --tty=true \
 
 # Remove temporary files
 rm -f /tmp/kafka-pods-initial.yaml /tmp/kafka-pvc-initial.yaml
-rm -f /tmp/pvc-before-deletion.yaml /tmp/pvc-after-deletion.yaml
 ```
 
 ## Next Steps
 
-With disaster recovery scenarios tested and validated, you now have confidence in your Kafka cluster's resilience. Continue to the [Troubleshooting]({{< relref "troubleshooting.md" >}}) section to learn about common issues and debugging techniques.
-
----
-
-> **Key Takeaway**: The Koperator provides excellent resilience with automatic recovery, persistent data storage, and minimal downtime during various failure scenarios.
+Continue to the [Troubleshooting]({{< relref "troubleshooting.md" >}}) section to learn about common issues and debugging techniques.

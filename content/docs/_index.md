@@ -112,24 +112,22 @@ for policy limits and delivery formats supported by this release.
 
 ### Graceful Rolling Upgrade
 
-Operator supports graceful rolling upgrade, It means the operator will check if the cluster is healthy.
-It basically checks if the cluster has offline partitions, and all the replicas are in sync.
-It proceeds only when the failure threshold is smaller than the configured one.
+Before the operator restarts the next broker, it counts the brokers that have offline or out-of-sync replicas, and
+the firing Prometheus alerts with the label `rollingupgrade`. If this number reaches
+`rollingUpgradeConfig.failureThreshold`, the rolling upgrade waits.
 
-The operator also allows to create special alerts on Prometheus, which affects the rolling upgrade state, by
-increasing the error rate.
+See [Rolling upgrades]({{< relref "operations.md#rolling-upgrades" >}}).
 
 ### Dynamic Configuration Support
 
-Kafka operates with three type of configurations:
+Kafka has three types of configuration:
 
 - Read-only
 - ClusterWide
 - PerBroker
 
-Read-only config requires broker restart to update all the others may be updated dynamically.
-Operator CRD distinguishes these fields, and proceed with the right action. It can be a rolling upgrade, or
-a dynamic reconfiguration.
+A change of the read-only configuration needs a restart of the brokers. The others can change without a restart.
+The `KafkaCluster` has separate fields for them, so the operator starts a rolling upgrade only when it is needed.
 
 ### KRaft Mode Support (ZooKeeper-free Kafka)
 
@@ -137,9 +135,8 @@ Koperator supports Apache Kafka's KRaft mode, which eliminates the dependency on
 
 - **Simplified Architecture**: Deploy Kafka clusters without requiring a separate ZooKeeper cluster
 - **Better Scalability**: Improved metadata handling for large-scale deployments
-- **Future-Ready**: KRaft is the future of Kafka and the recommended approach for new deployments
+- **Kafka 4**: Kafka 4 supports only KRaft mode, so use it for new clusters
 - **Flexible Node Roles**: Support for dedicated controller nodes, broker nodes, or combined roles
-- **Production Ready**: Full support for SSL, monitoring, and all Koperator features in KRaft mode with Kafka 3.9.2
 
 For detailed KRaft configuration and deployment guides, see the [KRaft Mode Documentation]({{< relref "kraft.md" >}}).
 

@@ -6,7 +6,7 @@ weight: 100
 
 ## Create Topic
 
-Topic creation by default is enabled in Apache Kafka, but if it is configured otherwise, you'll need to create a topic first.
+The sample clusters set `auto.create.topics.enable=false`, so you must create a topic first.
 
 - You can use the `KafkaTopic` CR to create a topic called **my-topic** like this:
 
@@ -22,7 +22,7 @@ Topic creation by default is enabled in Apache Kafka, but if it is configured ot
 
 - To create a sample topic from the CLI you can run the following:
 
-    For internal listeners exposed by a headless service (`KafkaCluster.spec.headlessServiceEnabled `set to `true`):
+    For internal listeners exposed by a headless service (`KafkaCluster.spec.headlessServiceEnabled` set to `true`):
 
     ```bash
     kubectl -n kafka run kafka-topics -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 --rm=true --restart=Never -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-headless.kafka:29092 --topic my-topic --create --partitions 1 --replication-factor 1
@@ -33,6 +33,8 @@ Topic creation by default is enabled in Apache Kafka, but if it is configured ot
     ```bash
     kubectl -n kafka run kafka-topics -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 --rm=true --restart=Never -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-all-broker.kafka:29092 --topic my-topic --create --partitions 1 --replication-factor 1
     ```
+
+In all commands on this page, the address of the cluster depends on `headlessServiceEnabled` in the same way. The commands without SSL use `kafka-all-broker`, which fits the `simplekafkacluster.yaml` sample. The commands with SSL use `kafka-headless`, which fits the `simplekafkacluster_ssl.yaml` and KRaft samples. If your cluster is different, change the address.
 
 After you have created a topic, produce and consume some messages:
 
@@ -57,7 +59,7 @@ You can use the following commands to send and receive messages within a Kuberne
         --restart=Never \
         -- \
         /opt/kafka/bin/kafka-console-producer.sh \
-        --bootstrap-server kafka-headless:29092 \
+        --bootstrap-server kafka-all-broker:29092 \
         --topic my-topic
         ```
 
@@ -85,6 +87,7 @@ You can use the following commands to send and receive messages within a Kuberne
         > test
         > message
         >
+        ```
 
     1. Stop the container. (You can CTRL-D out of it.)
 
@@ -108,7 +111,7 @@ You can use the following commands to send and receive messages within a Kuberne
         --restart=Never \
         -- \
         /opt/kafka/bin/kafka-console-consumer.sh \
-        --bootstrap-server kafka-headless:29092 \
+        --bootstrap-server kafka-all-broker:29092 \
         --topic my-topic \
         --from-beginning
         ```
@@ -204,7 +207,6 @@ You can use the following procedure to send and receive messages within a Kubern
 1. Producers and consumers that are not in the same Kubernetes cluster can access the Kafka cluster only if an [external listener]({{< relref "/docs/external-listener/index.md" >}}) is configured in your KafkaCluster CR. Check that the **listenersConfig.externalListeners** section exists in the KafkaCluster CR.
 1. Obtain the external address and port number of the cluster by running the following commands.
 
-    <!-- FIXME How is this different if we use nodeport for the external listener? -->
     - If the external listener uses a LoadBalancer:
 
         ```bash
@@ -220,7 +222,7 @@ You can use the following procedure to send and receive messages within a Kubern
 
 ### SSL disabled {#external-nossl}
 
-1. Produce some test messages on the the external client.
+1. Produce some test messages on the external client.
 
     - If you have [kcat](https://github.com/edenhill/kcat) installed, run:
 
@@ -282,9 +284,9 @@ You can use the following procedure to send and receive messages from an externa
 1. Download the certificate and the key of the user, and the CA certificate used to verify the certificate of the Kafka server. These are available in the Kubernetes Secret created for the KafkaUser.
 
     ```bash
-    kubectl get secrets -n kafka <name-of-the-user-secret> -o jsonpath="{['data']['tls\.crt']}" | base64 -D > client.crt.pem
-    kubectl get secrets -n kafka <name-of-the-user-secret> -o jsonpath="{['data']['tls\.key']}" | base64 -D > client.key.pem
-    kubectl get secrets -n kafka <name-of-the-user-secret> -o jsonpath="{['data']['ca\.crt']}" | base64 -D > ca.crt.pem
+    kubectl get secrets -n kafka <name-of-the-user-secret> -o jsonpath="{['data']['tls\.crt']}" | base64 -d > client.crt.pem
+    kubectl get secrets -n kafka <name-of-the-user-secret> -o jsonpath="{['data']['tls\.key']}" | base64 -d > client.key.pem
+    kubectl get secrets -n kafka <name-of-the-user-secret> -o jsonpath="{['data']['ca\.crt']}" | base64 -d > ca.crt.pem
     ```
 
 1. Copy the downloaded certificates to a location that is accessible to the external host.

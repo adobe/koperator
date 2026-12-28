@@ -13,7 +13,7 @@ The following tips and commands can help you to troubleshoot your Koperator inst
 
     ```bash
     NAME                                          READY   STATUS      RESTARTS   AGE
-    kafka-operator-operator-6968c67c7b-9d2xq   1/1     Running   0          10m
+    kafka-operator-operator-6968c67c7b-9d2xq      1/1     Running     0          10m
     ```
 
 1. Verify that the Kafka broker pods are running. Issue the following command: `kubectl get pods -n kafka`
@@ -41,7 +41,7 @@ The following tips and commands can help you to troubleshoot your Koperator inst
     kubectl get KafkaCluster kafka -n kafka -o jsonpath="{.status}" |jq
     ```
 
-    In releases after 0.34.0, `state: ClusterDegraded` means that the cluster is not healthy, and other status fields and `Warning` events say why. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
+    `state: ClusterDegraded` means that the cluster is not healthy, and other status fields and `Warning` events say why. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 
 1. Check the status of your cluster coordination system:
 
@@ -51,10 +51,10 @@ The following tips and commands can help you to troubleshoot your Koperator inst
     kubectl get pods -n zookeeper
     ```
 
-    **For KRaft-based clusters**: Check the status of your controller nodes (they will have names like *kafka-controller-3-xxx*):
+    **For KRaft-based clusters**: Check the status of your controller pods:
 
     ```bash
-    kubectl get pods -n kafka | grep controller
+    kubectl get pods -n kafka -l isControllerNode=true
     ```
 
 ## Check the KafkaCluster configuration
@@ -97,7 +97,7 @@ spec:
     id: 0
   - brokerConfigGroup: default
     id: 1
-  clusterImage: ghcr.io/adobe/koperator/kafka:2.13-3.9.2
+  clusterImage: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12
   cruiseControlConfig:
     clusterConfig: |
       {
@@ -150,10 +150,10 @@ status:
             cruiseControlOperationReference:
               name: kafka-rebalance-bhs7n
             cruiseControlVolumeState: GracefulDiskRebalanceSucceeded
-      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2
+      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12
       perBrokerConfigurationState: PerBrokerConfigInSync
       rackAwarenessState: ""
-      version: 3.1.0
+      version: 3.9.2
     "1":
       configurationBackup: H4sIAAAAAAAA/6pWykxRsjLUUUoqys9OLXLOz0vLTHcvyi8tULJSSklNSyzNKVGqBQQAAP//pYq+WyYAAAA=
       configurationState: ConfigInSync
@@ -164,10 +164,10 @@ status:
             cruiseControlOperationReference:
               name: kafka-rebalance-bhs7n
             cruiseControlVolumeState: GracefulDiskRebalanceSucceeded
-      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2
+      image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12
       perBrokerConfigurationState: PerBrokerConfigInSync
       rackAwarenessState: ""
-      version: 3.1.0
+      version: 3.9.2
   cruiseControlTopicStatus: CruiseControlTopicReady
   listenerStatuses:
     externalListeners:
@@ -211,5 +211,6 @@ Before asking for help, prepare the following information to make troubleshootin
   - ZooKeeper configuration (**kubectl describe ZookeeperCluster zookeeper-server -n zookeeper**)
   - ZooKeeper logs (**kubectl logs zookeeper-operator-5c9b597bcc-vkdz9 -n zookeeper**)
 - For KRaft-based clusters:
-  - Controller node logs (**kubectl logs kafka-controller-3-xxx -n kafka**)
+  - Controller node logs (**kubectl logs -n kafka -l isControllerNode=true --tail=-1**)
+
 Do not forget to remove any sensitive information (for example, passwords and private keys) before sharing.

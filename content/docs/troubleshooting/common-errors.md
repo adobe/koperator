@@ -29,13 +29,11 @@ kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.c
 
 ## The operator is not allowed to read nodes
 
-If you use rack awareness, or NodePort listeners with `nodePortNodeAddressType`, the operator must be able to read `Nodes`. Otherwise it logs a `forbidden` error for `nodes` and cannot reconcile the cluster. Install or upgrade the chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin.
-
-In Koperator 0.34.0 and older, the cluster can stay unreconciled for several minutes after you grant the permission. Restart the operator to continue at once. Later releases try again every 30 seconds.
+If you use rack awareness, or NodePort listeners with `nodePortNodeAddressType`, the operator must be able to read `Nodes`. Otherwise it logs a `forbidden` error for `nodes` and cannot reconcile the cluster. Install or upgrade the chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin. The operator tries again every 30 seconds.
 
 ## A removed broker or its volume is not deleted
 
-In releases after 0.34.0, the operator keeps a removed broker or disk until Kafka confirms that it holds no replicas. The `KafkaCluster` is then `ClusterDegraded`. The reason is in `status.retainedData`:
+The operator keeps a removed broker or disk until Kafka confirms that it holds no replicas. The `KafkaCluster` is then `ClusterDegraded`. The reason is in `status.retainedData`:
 
 ```bash
 kubectl get kafkacluster kafka -n kafka -o jsonpath='{.status.retainedData}' | jq

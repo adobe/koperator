@@ -4,9 +4,7 @@ shorttitle: Operations
 weight: 260
 ---
 
-This page describes how Koperator reports the health of a cluster, and what it does when you remove brokers, disks, or a whole cluster.
-
-> Note: This page describes Koperator releases after 0.34.0. Koperator 0.34.0 and older do not have the `ClusterDegraded` state, and do not ask Kafka before they delete the data of a removed broker or disk. For all changes, see the [changelog](https://github.com/adobe/koperator/blob/main/CHANGELOG.md).
+This page describes how Koperator reports the health of a cluster, how it restarts brokers, and what it does when you remove brokers, disks, or a whole cluster.
 
 ## Cluster health {#cluster-health}
 
@@ -17,7 +15,7 @@ This page describes how Koperator reports the health of a cluster, and what it d
 - a Cruise Control operation has failed and is retrying or paused, or
 - data was kept because it could not be proven unused.
 
-Under-replicated partitions alone do not make a cluster degraded. A new broker pod has five minutes to become ready before it counts as down. A failed operation with `errorPolicy: ignore` does not count.
+Under-replicated partitions alone do not make a cluster degraded. A new broker pod has five minutes to become ready before it counts as down. A failed operation with `errorPolicy: ignore` does not count until its time to live deletes it and the operator creates the task again.
 
 These status fields say what is wrong:
 
@@ -36,7 +34,13 @@ kubectl get kafkacluster kafka -n kafka -o json \
 
 These fields need the `KafkaCluster` CRD of the same release as the operator, and Helm does not upgrade CRDs. With an older CRD, the fields are dropped. The state still works, except that kept data alone does not show as degraded. See [Upgrade the operator]({{< relref "/docs/upgrade-kafka-operator.md" >}}).
 
-In `ClusterDegraded`, [alert actions]({{< relref "/docs/autoscale.md" >}}) still add and resize volumes and add brokers, but remove no broker.
+In the `ClusterDegraded` state, [alert actions]({{< relref "/docs/autoscale.md" >}}) still add and resize volumes and add brokers, but remove no broker.
+
+### When a broker pod is ready {#readiness}
+
+A broker pod is ready when its Kafka port accepts connections. A pod with the KRaft controller role is ready when it has joined the controller quorum. Kafka opens the broker port only after its log recovery, so a broker whose recovery takes more than five minutes shows as down until it is done. Only pods with the controller role also have a liveness check, so a long recovery does not restart a broker.
+
+The Services of the brokers also publish brokers that are not ready. No other broker can answer for the partitions that a broker leads, so a failing readiness check must not cut off a broker that still works. You cannot turn this off: `spec.publishNotReadyAddresses` is deprecated and ignored. Remove it from your manifests.
 
 ### Events {#events}
 
@@ -54,16 +58,41 @@ The operator records a `Warning` event on the `KafkaCluster` for problems that n
 kubectl get events -n kafka --field-selector involvedObject.kind=KafkaCluster,type=Warning
 ```
 
+## Rolling upgrades {#rolling-upgrades}
+
+When a change needs a restart of the brokers, for example a new image or a new read-only setting, the operator restarts the pods in groups, and by default one at a time. The active controller comes last, so that another one takes over only once:
+
+- In ZooKeeper mode, the active controller restarts after all other brokers.
+- In KRaft mode, the active controller restarts after the other controllers. Separate controllers restart before the brokers.
+
+The state is `ClusterRollingUpgrading` until the last pod is ready. If that pod counts as down, or a partition has no leader while the pod restarts, the state is `ClusterDegraded` until this is over. When the last pod is ready and the cluster is healthy, the operator sets `status.rollingUpgradeStatus.lastSuccess` to the current time.
+
+### Address cache of the brokers {#dns-cache}
+
+A pod gets a new IP address when it restarts. By default, brokers and controllers cache the address of another pod for 5 seconds, so that they find it again quickly. A longer time can stop writes during a rolling upgrade.
+
+`kafkaJvmPerfOpts` in a broker configuration replaces all default options of the JVM, also this one. If you set it, keep `-Dsun.net.inetaddr.ttl=5`. These are the default options:
+
+```yaml
+kafkaJvmPerfOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.net.inetaddr.ttl=5"
+```
+
+### Failed broker pods {#failed-pods}
+
+The operator replaces a failed broker pod without waiting for `rollingUpgradeConfig.concurrentBrokerRestartCountPerRack`. It does the same for a `Pending` pod that never started, if its configuration is outdated or it matches `taintedBrokersSelector`. If a replacement fails again, the operator waits longer before the next one, up to 5 minutes.
+
 ## Remove brokers and disks {#remove-brokers-and-disks}
 
 The operator deletes the data of a removed broker or disk only after Kafka confirms that it holds no replicas. If Kafka cannot be asked, or does not give a complete answer, the operator keeps the data and checks again later. The operator needs the `Describe` permission on all Kafka topics to see their replicas.
+
+If replicas are left on a removed disk, the operator starts another removal after 30 seconds. It waits twice as long each time, up to 5 minutes. In KRaft mode, the operator also unregisters a removed broker from Kafka once its pod is gone.
 
 - **Give up data:** If a broker or disk cannot come back, delete its `PersistentVolumeClaim`. The operator then finishes the removal.
 
     {{< warning >}}**Hazard of data loss** If the volume holds the only copy of a partition, deleting its `PersistentVolumeClaim` deletes that data.{{< /warning >}}
 
 - **Stop a removal for a while:** [Pause the operation]({{< relref "/docs/cruisecontroloperation.md#pause-a-task" >}}). Do not delete it: a removal whose `CruiseControlOperation` was deleted does not count as done, and the operator creates a new one.
-- **Cancel a removal:** Add the broker or disk back to the `spec`. The operator cancels the `CruiseControlOperation` and makes Cruise Control forget that it removed the broker. The broker can hold fewer replicas than before, so run a rebalance.
+- **Cancel a removal:** Add the broker or disk back to the `spec`. The operator cancels the `CruiseControlOperation` and makes Cruise Control forget that it removed the broker. The broker can hold fewer replicas than before, so run a rebalance. The operator does the same after you drain a broker that stays in the `spec` with your own `remove_broker` operation.
 - **Remove a broker while it is being added:** The operator cancels the add and drains the broker. Other brokers that the same operation was adding get a new one.
 - **Remove a broker that is down:** The operator drains it, with or without a pod. If the broker cannot be drained and may still hold data, it is listed in `status.retainedData`.
 
@@ -97,8 +126,6 @@ This needs the default background deletion. Foreground, orphan, and namespace de
 
 ### Orphan deletion {#orphan-deletion}
 
-{{< warning >}}Do not use orphan deletion for a KRaft-only cluster with Koperator 0.34.0 or older. These versions can delete the topics in Kafka.{{< /warning >}}
-
 With orphan deletion (`kubectl delete --cascade=orphan`) of a KRaft-only cluster, the pods keep running, and the topics and ACLs stay in Kafka. The operator still deletes the `KafkaTopic` and `KafkaUser` resources. It also deletes the generated certificates and secrets (`sslSecrets.create: true`, and those of deleted `KafkaUser` resources), so a pod that must mount them again cannot start.
 
 - A topic that is being created at that time can appear in Kafka after its `KafkaTopic` is gone.
@@ -112,5 +139,27 @@ After the deletion, check for these resources:
 - A topic in Kafka, if its `KafkaTopic` is deleted while the operator does not watch the namespace of the cluster. The operator cannot reach the cluster then, so it only removes its finalizer.
 - A `KafkaTopic` in a namespace that the operator no longer watches. If it still has the finalizer of the operator, its deletion hangs until the namespace is watched again or you remove the finalizer.
 - A generated `Certificate` or `Secret`, or a `KafkaUser` without the label, if the cleanup was interrupted or TLS was still being set up when the deletion started.
-- With `sslSecrets.create: false` and cert-manager, the copy of your CA secret: `<cluster-name>-ca-certificate` in the cert-manager namespace.
+- With `sslSecrets.create: false` and cert-manager, the copy of your CA secret: `<cluster-name>-ca-certificate` in the namespace of the `certManager.namespace` chart value, by default `cert-manager`.
 - With cert-manager and no `sslSecrets.issuerRef`, the `ClusterIssuer` `<namespace>-<cluster-name>-issuer`. With `sslSecrets.create: true`, also the `ClusterIssuer` `<cluster-name>-self-signer`. Keep this one if a cluster with the same name exists in another namespace, because both use it.
+
+## Topics of Cruise Control {#cruise-control-topics}
+
+Cruise Control keeps its metrics in three Kafka topics. The [example clusters]({{< relref "/docs/configurations/examples/_index.md" >}}) use two copies and `min.insync.replicas=1`, so that Cruise Control can write while a broker restarts. If another broker fails at that moment, some metrics can be lost. Cruise Control collects them again, and your data is not affected.
+
+For more reliability in production, use three copies and `min.insync.replicas=2`:
+
+| Topic | Copies | `min.insync.replicas` |
+| --- | --- | --- |
+| `__CruiseControlMetrics` | `cruise.control.metrics.topic.replication.factor` in `readOnlyConfig` | `cruise.control.metrics.topic.min.insync.replicas` in `readOnlyConfig` |
+| `__KafkaCruiseControlPartitionMetricSamples`, `__KafkaCruiseControlModelTrainingSamples` | `sample.store.topic.replication.factor` in `cruiseControlConfig.config` | The value of the brokers. Cruise Control has no setting for it. |
+
+The settings of `__CruiseControlMetrics` apply only with `cruise.control.metrics.topic.auto.create=true` in `readOnlyConfig`, as in the example clusters. Without it, the operator creates this topic from `cruiseControlConfig.topicConfig`, by default with 12 partitions and three copies.
+
+Do not use two copies with `min.insync.replicas=2`. Kafka then refuses the metrics while a broker restarts, and Cruise Control logs an error for each one. This also happens if you set `min.insync.replicas=2` for all brokers and keep two copies.
+
+These settings apply only when a topic is created. To change `min.insync.replicas` of an existing topic, run this command in a broker pod:
+
+```bash
+env KAFKA_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> --alter --topic <topic> \
+  --add-config min.insync.replicas=1
+```

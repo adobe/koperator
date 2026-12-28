@@ -23,7 +23,7 @@ We'll deploy:
 
 ### Create Kafka Cluster Configuration
 
-First, let's create a comprehensive Kafka cluster configuration:
+Create the `KafkaCluster` resource:
 
 ```bash
 cd $TUTORIAL_DIR
@@ -41,6 +41,18 @@ spec:
   clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12"
   zkAddresses:
     - "zk-client.zookeeper:2181"
+  readOnlyConfig: |
+    auto.create.topics.enable=true
+    cruise.control.metrics.topic.auto.create=true
+    cruise.control.metrics.topic.num.partitions=1
+    cruise.control.metrics.topic.replication.factor=2
+    cruise.control.metrics.topic.min.insync.replicas=1
+    default.replication.factor=2
+    min.insync.replicas=1
+    num.partitions=3
+    offsets.topic.replication.factor=2
+    transaction.state.log.replication.factor=2
+    transaction.state.log.min.isr=1
   rackAwareness:
     labels:
       - "topology.kubernetes.io/zone"
@@ -65,19 +77,6 @@ spec:
         requests:
           cpu: "1"
           memory: "2Gi"
-      kafkaJvmPerfOpts: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true -Dsun.awt.fontpath=/usr/share/fonts/TTF"
-      config: |
-        auto.create.topics.enable=true
-        cruise.control.metrics.topic.auto.create=true
-        cruise.control.metrics.topic.num.partitions=1
-        cruise.control.metrics.topic.replication.factor=2
-        default.replication.factor=2
-        min.insync.replicas=1
-        num.partitions=3
-        offsets.topic.replication.factor=2
-        replica.lag.time.max.ms=30000
-        transaction.state.log.replication.factor=2
-        transaction.state.log.min.isr=1
   brokers:
     - id: 101
       brokerConfigGroup: "default"
@@ -101,243 +100,74 @@ spec:
         usedForInnerBrokerCommunication: true
   cruiseControlConfig:
     config: |
-      # Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License").
-      # Sample Cruise Control configuration file.
-      
-      # Configuration for the metadata client.
-      # =======================================
-      
-      # The maximum interval in milliseconds between two metadata refreshes.
       metadata.max.age.ms=60000
-      
-      # Client id for the Cruise Control. It is used for the metadata client.
       client.id=kafka-cruise-control
-      
-      # The size of TCP send buffer for Kafka network client.
       send.buffer.bytes=131072
-      
-      # The size of TCP receive buffer for Kafka network client.
       receive.buffer.bytes=131072
-      
-      # The time to wait for response from a server.
       request.timeout.ms=30000
-      
-      # Configurations for the load monitor
-      # ===================================
-      
-      # The number of metric fetcher thread to fetch metrics for the Kafka cluster
       num.metric.fetchers=1
-      
-      # The metric sampler class
       metric.sampler.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.CruiseControlMetricsReporterSampler
-      
-      # Configurations for CruiseControlMetricsReporter
-      cruise.control.metrics.reporter.interval.ms=10000
-      cruise.control.metrics.reporter.kubernetes.mode=true
-      
-      # The sample store class name
       sample.store.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.KafkaSampleStore
-      
-      # The config for the Kafka sample store to save the partition metric samples
-      partition.metric.sample.store.topic=__CruiseControlMetrics
-      
-      # The config for the Kafka sample store to save the model training samples
-      broker.metric.sample.store.topic=__CruiseControlModelTrainingSamples
-      
-      # The replication factor of Kafka metric sample store topic
+      partition.metric.sample.store.topic=__KafkaCruiseControlPartitionMetricSamples
+      broker.metric.sample.store.topic=__KafkaCruiseControlModelTrainingSamples
       sample.store.topic.replication.factor=2
-      
-      # The config for the number of Kafka sample store consumer threads
       num.sample.loading.threads=8
-      
-      # The partition assignor class for the metric samplers
       metric.sampler.partition.assignor.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.DefaultMetricSamplerPartitionAssignor
-      
-      # The metric sampling interval in milliseconds
       metric.sampling.interval.ms=120000
-      
-      # The partition metrics window size in milliseconds
       partition.metrics.window.ms=300000
-      
-      # The number of partition metric windows to keep in memory
       num.partition.metrics.windows=1
-      
-      # The minimum partition metric samples required for a partition in each window
       min.samples.per.partition.metrics.window=1
-      
-      # The broker metrics window size in milliseconds
       broker.metrics.window.ms=300000
-      
-      # The number of broker metric windows to keep in memory
       num.broker.metrics.windows=20
-      
-      # The minimum broker metric samples required for a broker in each window
       min.samples.per.broker.metrics.window=1
-      
-      # The configuration for the BrokerCapacityConfigFileResolver (supports JBOD and non-JBOD broker capacities)
       capacity.config.file=config/capacity.json
-      
-      # Configurations for the analyzer
-      # ===============================
-      
-      # The list of goals to optimize the Kafka cluster for with pre-computed proposals
-      default.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PotentialNwOutGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.TopicReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderBytesInDistributionGoal
-      
-      # The list of supported goals
-      goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PotentialNwOutGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.TopicReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderBytesInDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PreferredLeaderElectionGoal
-      
-      # The list of supported hard goals
-      hard.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal
-      
-      # The minimum percentage of well monitored partitions out of all the partitions
+      default.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PotentialNwOutGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.TopicReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderBytesInDistributionGoal
+      goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PotentialNwOutGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.TopicReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderBytesInDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PreferredLeaderElectionGoal
+      hard.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal
       min.valid.partition.ratio=0.95
-      
-      # The balance threshold for CPU
       cpu.balance.threshold=1.1
-      
-      # The balance threshold for disk
       disk.balance.threshold=1.1
-      
-      # The balance threshold for network inbound utilization
       network.inbound.balance.threshold=1.1
-      
-      # The balance threshold for network outbound utilization
       network.outbound.balance.threshold=1.1
-      
-      # The balance threshold for the replica count
       replica.count.balance.threshold=1.1
-      
-      # The capacity threshold for CPU in percentage
       cpu.capacity.threshold=0.8
-      
-      # The capacity threshold for disk in percentage
       disk.capacity.threshold=0.8
-      
-      # The capacity threshold for network inbound utilization in percentage
       network.inbound.capacity.threshold=0.8
-      
-      # The capacity threshold for network outbound utilization in percentage
       network.outbound.capacity.threshold=0.8
-      
-      # The threshold for the number of replicas per broker
-      replica.capacity.threshold=1000
-      
-      # The weight adjustment in the optimization algorithm
       cpu.low.utilization.threshold=0.0
       disk.low.utilization.threshold=0.0
       network.inbound.low.utilization.threshold=0.0
       network.outbound.low.utilization.threshold=0.0
-      
-      # The metric anomaly percentile upper threshold
       metric.anomaly.percentile.upper.threshold=90.0
-      
-      # The metric anomaly percentile lower threshold
       metric.anomaly.percentile.lower.threshold=10.0
-      
-      # How often should the cached proposal be expired and recalculated if necessary
       proposal.expiration.ms=60000
-      
-      # The maximum number of replicas that can reside on a broker at any given time.
       max.replicas.per.broker=10000
-      
-      # The number of threads to use for proposal candidate precomputing.
       num.proposal.precompute.threads=1
-      
-      # the topics that should be excluded from the partition movement.
-      #topics.excluded.from.partition.movement
-      
-      # Configurations for the executor
-      # ===============================
-      
-      # The max number of partitions to move in/out on a given broker at a given time.
       num.concurrent.partition.movements.per.broker=10
-      
-      # The interval between two execution progress checks.
       execution.progress.check.interval.ms=10000
-      
-      # Configurations for anomaly detector
-      # ===================================
-      
-      # The goal violation notifier class
       anomaly.notifier.class=com.linkedin.kafka.cruisecontrol.detector.notifier.SelfHealingNotifier
-      
-      # The metric anomaly finder class
       metric.anomaly.finder.class=com.linkedin.kafka.cruisecontrol.detector.KafkaMetricAnomalyFinder
-      
-      # The anomaly detection interval
       anomaly.detection.interval.ms=10000
-      
-      # The goal violation to detect.
-      anomaly.detection.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal
-      
-      # The interested metrics for metric anomaly analyzer.
+      anomaly.detection.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal
       metric.anomaly.analyzer.metrics=BROKER_PRODUCE_LOCAL_TIME_MS_MAX,BROKER_PRODUCE_LOCAL_TIME_MS_MEAN,BROKER_CONSUMER_FETCH_LOCAL_TIME_MS_MAX,BROKER_CONSUMER_FETCH_LOCAL_TIME_MS_MEAN,BROKER_FOLLOWER_FETCH_LOCAL_TIME_MS_MAX,BROKER_FOLLOWER_FETCH_LOCAL_TIME_MS_MEAN,BROKER_LOG_FLUSH_TIME_MS_MAX,BROKER_LOG_FLUSH_TIME_MS_MEAN
-      
-      # The zk path to store the anomaly detector state. This is to avoid duplicate anomaly detection due to controller failure.
-      anomaly.detection.state.path=/CruiseControlAnomalyDetector/AnomalyDetectorState
-      
-      # Enable self healing for all anomaly detectors, unless the particular anomaly detector is explicitly disabled
       self.healing.enabled=true
-      
-      # Enable self healing for broker failure detector
       self.healing.broker.failure.enabled=true
-      
-      # Enable self healing for goal violation detector
       self.healing.goal.violation.enabled=true
-      
-      # Enable self healing for metric anomaly detector
       self.healing.metric.anomaly.enabled=true
-      
-      # configurations for the webserver
-      # ================================
-      
-      # HTTP listen port for the Cruise Control
       webserver.http.port=8090
-      
-      # HTTP listen address for the Cruise Control
       webserver.http.address=0.0.0.0
-      
-      # Whether CORS support is enabled for API or not
       webserver.http.cors.enabled=false
-      
-      # Value for Access-Control-Allow-Origin
       webserver.http.cors.origin=http://localhost:8090/
-      
-      # Value for Access-Control-Request-Method
       webserver.http.cors.allowmethods=OPTIONS,GET,POST
-      
-      # Headers that should be exposed to the Browser (Webapp)
-      # This is a special header that is used by the
-      # User Tasks subsystem and should be explicitly
-      # Enabled when CORS mode is used as part of the
-      # Admin Interface
       webserver.http.cors.exposeheaders=User-Task-ID
-      
-      # REST API default prefix (dont forget the ending /*)
       webserver.api.urlprefix=/kafkacruisecontrol/*
-      
-      # Location where the Cruise Control frontend is deployed
       webserver.ui.diskpath=./cruise-control-ui/dist/
-      
-      # URL path prefix for UI
       webserver.ui.urlprefix=/*
-      
-      # Time After which request is converted to Async
       webserver.request.maxBlockTimeMs=10000
-      
-      # Default Session Expiry Period
       webserver.session.maxExpiryTimeMs=60000
-      
-      # Session cookie path
       webserver.session.path=/
-      
-      # Server Access Logs
       webserver.accesslog.enabled=true
-      
-      # Location of HTTP Request Logs
       webserver.accesslog.path=access.log
-      
-      # HTTP Request Log retention days
       webserver.accesslog.retention.days=14
 EOF
 ```
@@ -360,8 +190,8 @@ kubectl get all -n kafka
 
 **Expected output (after 5-10 minutes):**
 ```
-NAME    AGE   WARNINGS
-kafka   10m   
+NAME    CLUSTER STATE    CLUSTER ALERT COUNT   LAST SUCCESSFUL UPGRADE   UPGRADE ERROR COUNT   AGE
+kafka   ClusterRunning   0                                               0                     10m
 
 NAME                                    READY   STATUS    RESTARTS   AGE
 pod/kafka-101-xyz123                    1/1     Running   0          8m
@@ -481,59 +311,15 @@ EOF
 
 ## 3. Load Grafana Dashboard
 
-### Apply Complete Kafka Dashboard
-
-The complete Kafka Looking Glass dashboard provides comprehensive monitoring with dozens of panels covering all aspects of Kafka performance:
+The [Kafka Looking Glass dashboard]({{< relref "/docs/monitoring/grafana-dashboards" >}}) shows the health and the performance of the cluster. Load it into a `ConfigMap`, which Grafana finds by its label:
 
 ```bash
-# Apply the complete Kafka Looking Glass dashboard directly
-kubectl apply -n default \
-  -f https://raw.githubusercontent.com/amuraru/k8s-kafka-operator/master/grafana-dashboard.yaml
+curl -LO https://opensource.adobe.com/koperator/docs/monitoring/grafana-dashboards/kafka-looking-glass.json
+
+kubectl create configmap kafka-looking-glass-dashboard -n default \
+  --from-file=kafka-looking-glass.json
+kubectl label configmap kafka-looking-glass-dashboard -n default grafana_dashboard=1
 ```
-
-### Dashboard Features
-
-The complete Kafka Looking Glass dashboard includes:
-
-**Overview Section:**
-- Brokers online count
-- Cluster version information
-- Active controllers
-- Topic count
-- Offline partitions
-- Under-replicated partitions
-
-**Performance Metrics:**
-- Message throughput (in/out per second)
-- Bytes throughput (in/out per second)
-- Request latency breakdown
-- Network request metrics
-- Replication rates
-
-**Broker Health:**
-- JVM memory usage
-- Garbage collection metrics
-- Thread states
-- Log flush times
-- Disk usage
-
-**Topic Analysis:**
-- Per-topic throughput
-- Partition distribution
-- Leader distribution
-- Consumer lag metrics
-
-**ZooKeeper Integration:**
-- ZooKeeper quorum size
-- Leader count
-- Request latency
-- Digest mismatches
-
-**Error Monitoring:**
-- Offline broker disks
-- Orphan replicas
-- Under-replicated partitions
-- Network issues
 
 ## 4. Verify Deployment
 
@@ -557,7 +343,7 @@ kubectl get pv,pvc -n kafka
 kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 8090:8090 &
 
 # Check Cruise Control status (optional)
-curl -s http://localhost:8090/kafkacruisecontrol/v1/state | jq .
+curl -s 'http://localhost:8090/kafkacruisecontrol/state?json=true' | jq .
 ```
 
 ### Verify Monitoring Integration
@@ -587,11 +373,7 @@ Visit http://localhost:3000 and:
 3. Look for "Kafka Looking Glass" dashboard
 4. The dashboard should show real-time metrics from your Kafka cluster
 
-The dashboard will automatically detect your cluster using the template variables:
-- **Namespace**: Should auto-select "kafka"
-- **Cluster Name**: Should auto-select "kafka"
-- **Broker**: Shows all brokers (101, 102, 201, 202, 301, 302)
-- **Topic**: Shows all topics in your cluster
+Select `kafka` as the namespace and as the name of the cluster.
 
 ## Next Steps
 

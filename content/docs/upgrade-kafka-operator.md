@@ -6,7 +6,7 @@ weight: 15
 
 When upgrading your Koperator deployment to a new version, complete the following steps.
 
-{{< warning >}}Releases after 0.34.0 contain breaking changes. Read [Changes after 0.34.0](#changes-after-0340) before you upgrade to one of them.{{< /warning >}}
+{{< warning >}}Release 0.35.0 contains breaking changes. If you upgrade from 0.34.0 or older, read [Upgrade to 0.35.0](#changes-after-0340) first.{{< /warning >}}
 
 1. Update the CRDs from the same release tag as the operator you will install. Do not use CRDs from the development branch with a released chart.
 
@@ -31,13 +31,13 @@ When upgrading your Koperator deployment to a new version, complete the followin
     --skip-crds
     ```
 
-## Changes after 0.34.0 {#changes-after-0340}
+## Upgrade to 0.35.0 {#changes-after-0340}
 
-This section lists what to check before you upgrade from 0.34.0 or older to a later release. For the full list, see the [changelog](https://github.com/adobe/koperator/blob/main/CHANGELOG.md).
+This section lists what to check before you upgrade from 0.34.0 or older. For the full list, see the [changelog](https://github.com/adobe/koperator/blob/main/CHANGELOG.md).
 
 ### Chart defaults {#chart-defaults}
 
-The chart installs with namespaced permissions by default. An upgrade with default values:
+The chart now installs with namespaced permissions by default. An upgrade with default values:
 
 - removes the operator `ClusterRole`, so the operator can no longer read `Nodes` (rack awareness, `nodePortNodeAddressType`)
 - watches only the release namespace. Set `operator.namespaces` to keep watching others. An empty value still means all namespaces.
@@ -64,6 +64,8 @@ rbac:
     enabled: true                  # rackAwareness or nodePortNodeAddressType
 ```
 
+The `prometheusMetrics.authProxy.serviceAccount` values no longer exist. If you set them, delete them. The auth proxy uses the service account of the operator.
+
 For details on each value, see [Install Koperator]({{< relref "/docs/install-kafka-operator.md#install-kafka-operator-with-helm" >}}).
 
 The leader election `Lease` is now named `<fullname>-leader-election`, and no longer depends on the watched namespaces. To change its name safely, the chart stops the old operator pod before it starts the new one, so you do not need to scale it down first. An operator image from an earlier release does not know this option and does not start, so do not set `operator.image.tag` to an older version. The operator is not available for a short time during each upgrade. With `webhook.enabled=true`, changes to `KafkaCluster` and `KafkaTopic` resources can be rejected during that time.
@@ -79,10 +81,24 @@ The leader election `Lease` is now named `<fullname>-leader-election`, and no lo
 - `ClusterRunning` now means that the cluster is healthy. An unhealthy cluster is `ClusterDegraded`, so automation that waits for `ClusterRunning` now waits for health. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 - Deleting a KRaft cluster without `zkAddresses` no longer deletes its topics in Kafka. See [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
 - The data of a removed broker or disk is deleted only after Kafka confirms that it holds no replicas. Deleting the `CruiseControlOperation` of a removal, or setting `errorPolicy: ignore` on it, no longer leads to the deletion of that data. See [Remove brokers and disks]({{< relref "/docs/operations.md#remove-brokers-and-disks" >}}).
+- In KRaft mode, the operator unregisters a removed broker from Kafka. Brokers that you removed before the upgrade stay registered, which can block a later upgrade of the Kafka feature versions. For each of them, run this command in a broker pod:
+
+    ```bash
+    env KAFKA_OPTS= /opt/kafka/bin/kafka-cluster.sh unregister --bootstrap-server <address> --id <broker ID>
+    ```
+
+- Deleting a `KafkaUser`, or an entry of its `topicGrants`, now deletes the ACLs in Kafka. ACLs that are left from before the upgrade stay, and give access. See [Delete a user or a grant]({{< relref "/docs/ssl.md#delete-user" >}}).
+- `spec.publishNotReadyAddresses` is ignored. The Services of the brokers always publish brokers that are not ready. Remove the field from your manifests. See [When a broker pod is ready]({{< relref "/docs/operations.md#readiness" >}}).
 - An empty `spec.brokers` is rejected. To remove a cluster, delete the `KafkaCluster`.
 - The rack of a broker is kept in the status, and no longer written into `spec.brokers[].readOnlyConfig`. Check that the `rackAwareness.labels` names exist on your nodes: a broker whose rack was recorded as empty restarts once if they do. See [Rack awareness]({{< relref "/docs/rackawareness/index.md#under-the-hood" >}}).
 - Failed broker pods are replaced without waiting for `rollingUpgradeConfig.concurrentBrokerRestartCountPerRack`.
 
 ### Broker and Envoy restarts {#restarts}
 
-An upgrade from 0.31.0 or older restarts every broker once, because the start script in the pod changed in 0.32.0. It also restarts Envoy once, because its configuration changed in 0.34.0.
+The upgrade restarts each broker and controller pod once, because the pods get a readiness check and a shorter DNS cache. Writes can still stop for up to a minute during this restart, but not in later rolling upgrades. If you set `kafkaJvmPerfOpts`, add `-Dsun.net.inetaddr.ttl=5` to it before you upgrade. See [Address cache of the brokers]({{< relref "/docs/operations.md#dns-cache" >}}).
+
+If you upgrade from a release older than 0.34.0, Envoy also restarts once, because its configuration changed in 0.34.0.
+
+### Orphan deletion with an older operator {#orphan-deletion-before-upgrade}
+
+{{< warning >}}Do not use orphan deletion for a KRaft cluster without `zkAddresses` before the upgrade. Koperator 0.34.0 and older can delete its topics in Kafka.{{< /warning >}}

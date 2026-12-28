@@ -12,7 +12,7 @@ This tutorial will teach you how to:
 
 - Set up a multi-node Kubernetes cluster using kind
 - Install and configure all required dependencies manually
-- Deploy a production-ready Kafka cluster with monitoring
+- Deploy a demonstration Kafka cluster with monitoring
 - Test and validate your Kafka deployment
 - Handle disaster recovery scenarios
 - Troubleshoot common issues
@@ -69,7 +69,7 @@ By the end of this tutorial, you'll have deployed the following architecture:
 ├─────────────────────────────────────────────────────────────────┤
 │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
 │  │   Kafka Cluster │  │   ZooKeeper     │  │   Monitoring    │  │
-│  │   (3 brokers)   │  │   (3 nodes)     │  │   Stack         │  │
+│  │   (6 brokers)   │  │   (3 nodes)     │  │   Stack         │  │
 │  │                 │  │                 │  │                 │  │
 │  │  ┌─────────────┐│  │  ┌─────────────┐│  │  ┌─────────────┐│  │
 │  │  │ Broker 101  ││  │  │    ZK-0     ││  │  │ Prometheus  ││  │
@@ -95,11 +95,9 @@ By the end of this tutorial, you'll have deployed the following architecture:
 This tutorial demonstrates:
 
 - **Multi-AZ deployment** with rack awareness
-- **SSL/TLS encryption** for secure communication
 - **Monitoring and alerting** with Prometheus and Grafana
-- **Automatic scaling** with Cruise Control
+- **Rebalancing** with Cruise Control
 - **Persistent storage** with proper volume management
-- **External access** configuration
 - **Disaster recovery** and failure handling
 
 ## Time Commitment

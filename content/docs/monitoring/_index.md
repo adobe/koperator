@@ -65,7 +65,7 @@ To change this behavior, modify the following lines at the end of the CR.
 ```yaml
 monitoringConfig:
   # jmxImage describes the used prometheus jmx exporter agent container
-  jmxImage: "ghcr.io/adobe/koperator/jmx-javaagent:1.5.0"
+  jmxImage: "ghcr.io/adobe/koperator/jmx-javaagent:1.7.0"
   # pathToJar describes the path to the jar file in the given image
   pathToJar: "/jmx_prometheus_javaagent.jar"
   # kafkaJMXExporterConfig describes jmx exporter config for Kafka
@@ -119,7 +119,7 @@ for policy limits and receiver configuration.
 
 ## Cluster health and events
 
-In releases after 0.34.0, `status.state` of the `KafkaCluster` is `ClusterDegraded` when the cluster is not healthy, and the operator records `Warning` events for problems that need a person. For the conditions, the status fields, and the event reasons, see [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
+`status.state` of the `KafkaCluster` is `ClusterDegraded` when the cluster is not healthy, and the operator records `Warning` events for problems that need a person. For the conditions, the status fields, and the event reasons, see [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 
 ## Operator metrics
 
@@ -157,13 +157,18 @@ changes fixed when comparing results. Also record retries, queue depth,
 reconcile duration, operator memory, and error rates. These metrics provide
 instrumentation, not proof of improved performance.
 
-The change does not alter authentication or scraping routes. These are operator
-metrics, not the Kafka JMX endpoint on port 9020. Keep the Helm chart's
-`prometheusMetrics` configuration. The authentication proxy is off by default,
-so the operator serves metrics over plain HTTP. To serve them through the proxy,
-install with `prometheusMetrics.authProxy.enabled=true`, which needs a cluster
-admin. If your
-deployment uses a PodMonitor, enable `prometheusMetrics.podMonitor.enabled`.
+No resource names, UIDs, or error messages are added as labels.
+
+These are metrics of the operator, not of the Kafka JMX endpoint on port 9020.
+By default, the operator serves them over plain HTTP. If nothing collects them,
+install with `prometheusMetrics.enabled=false`. To let the Prometheus Operator
+collect them, set `prometheusMetrics.podMonitor.enabled=true`.
+
+To serve the metrics through an authentication proxy, set
+`prometheusMetrics.authProxy.enabled=true`, which needs a cluster admin. The
+proxy uses the service account of the operator to check who asks for the
+metrics. The plain HTTP port of the pod stays open, also for the PodMonitor, so
+restrict it with a `NetworkPolicy`.
 
 ## Cruise Control result persistence
 
@@ -174,11 +179,15 @@ does not apply to `/state` health probes and does not guarantee exactly-once
 execution. A later reconcile can resubmit work whose result was not recorded.
 
 When you delete an operation while its cluster is live, the operator keeps
-polling the original task ID. In releases after 0.34.0, if the cluster is gone or
-replaced, or is a KRaft-only cluster that is being deleted, the operator removes
-the finalizer of the operation without stopping the task. A stop
-acknowledgement does not establish that the task completed. A rejected stop
-leaves the finalizer in place. If a later poll omits the original task ID,
+polling the original task ID. If the cluster is gone or replaced, or is a
+KRaft-only cluster that is being deleted, the operator removes the finalizer of
+the operation without stopping the task. For a ZooKeeper cluster that is being
+deleted, the operator still stops a running task first. The operator checks the
+cluster before each request, but a cluster deletion that starts after this check
+can still race with a request to Cruise Control.
+
+When Cruise Control confirms the stop, the task can still be running. A rejected
+stop leaves the finalizer in place. If a later poll omits the original task ID,
 deletion can finish without confirmation of the task's outcome.
 
 Do not delete a broker-drain operation to prove that its brokers are safe to

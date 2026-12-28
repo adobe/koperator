@@ -24,12 +24,12 @@ Common categories of issues:
 
 ```bash
 # Set namespace context for convenience
-kubectl config set-context --current --namespace=kafka
+kubectl config set-context kind-kafka --namespace=kafka
 
 # Quick cluster health check
 echo "=== Cluster Health Overview ==="
 kubectl get kafkacluster kafka -o wide
-kubectl get pods -l kafka_cr=kafka
+kubectl get pods -l app=kafka
 kubectl get svc | grep kafka
 kubectl get pvc | grep kafka
 ```
@@ -48,7 +48,7 @@ function kafka_diagnostics() {
     echo ""
     
     echo "2. Broker Pods:"
-    kubectl get pods -l kafka_cr=kafka -o wide
+    kubectl get pods -l app=kafka -o wide
     echo ""
     
     echo "3. Pod Events:"
@@ -98,7 +98,7 @@ kubectl describe pod -l app.kubernetes.io/instance=kafka-operator
 kubectl rollout restart deployment kafka-operator-operator
 
 # 2. Check RBAC permissions
-kubectl auth can-i create kafkaclusters --as=system:serviceaccount:kafka:kafka-operator-operator
+kubectl auth can-i update kafkaclusters.kafka.banzaicloud.io -n kafka --as=system:serviceaccount:kafka:kafka-operator
 
 # 3. Reinstall operator
 helm uninstall kafka-operator -n kafka
@@ -118,10 +118,10 @@ helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
 **Diagnosis:**
 ```bash
 # Check broker pod status
-kubectl get pods -l kafka_cr=kafka -o wide
+kubectl get pods -l app=kafka -o wide
 
 # Check specific broker logs
-BROKER_POD=$(kubectl get pods -l kafka_cr=kafka -o jsonpath='{.items[0].metadata.name}')
+BROKER_POD=$(kubectl get pods -l app=kafka -o jsonpath='{.items[0].metadata.name}')
 kubectl logs $BROKER_POD --tail=100
 
 # Check pod events
@@ -140,7 +140,7 @@ kubectl get storageclass
 kubectl run zk-test --rm -i --tty=true \
   --image=busybox \
   --restart=Never \
-  -- telnet zk-client.zookeeper 2181
+  -- nc -zv zk-client.zookeeper 2181
 
 # 4. Force broker recreation
 kubectl delete pod $BROKER_POD
@@ -166,10 +166,10 @@ kubectl run dns-test --rm -i --tty=true \
 kubectl run port-test --rm -i --tty=true \
   --image=busybox \
   --restart=Never \
-  -- telnet kafka-headless 29092
+  -- nc -zv kafka-headless 29092
 
 # Check service endpoints
-kubectl get endpoints kafka-headless
+kubectl get endpointslices -l kubernetes.io/service-name=kafka-headless
 ```
 
 **Solutions:**
@@ -212,13 +212,7 @@ kubectl run external-test --rm -i --tty=true \
 kubectl top pods -n kafka
 
 # Check JVM metrics
-kubectl exec -n kafka $BROKER_POD -- jstat -gc 1
-
-# Check disk I/O
-kubectl exec -n kafka $BROKER_POD -- iostat -x 1 5
-
-# Check network metrics
-kubectl exec -n kafka $BROKER_POD -- ss -tuln
+kubectl exec -n kafka $BROKER_POD -c kafka -- bash -c 'jstat -gc $(pidof java)'
 ```
 
 **Performance Tuning:**
@@ -244,13 +238,13 @@ kubectl patch kafkacluster kafka --type='merge' -p='
   }
 }'
 
-# 2. Optimize JVM settings
+# 2. Set the heap size of the brokers
 kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
       "default": {
-        "jvmPerformanceOpts": "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35 -Xms4g -Xmx4g"
+        "kafkaHeapOpts": "-Xmx4G -Xms4G"
       }
     }
   }
@@ -262,7 +256,7 @@ kubectl patch kafkacluster kafka --type='merge' -p='
 **Diagnosis:**
 ```bash
 # Check disk usage in broker pods
-for pod in $(kubectl get pods -l kafka_cr=kafka -o jsonpath='{.items[*].metadata.name}'); do
+for pod in $(kubectl get pods -l app=kafka -o jsonpath='{.items[*].metadata.name}'); do
   echo "=== $pod ==="
   kubectl exec $pod -- df -h /kafka-logs
 done
@@ -273,8 +267,9 @@ kubectl get pvc | grep kafka
 
 **Solutions:**
 ```bash
-# 1. Increase PVC size (if storage class supports expansion)
-kubectl patch pvc kafka-101-storage-0 -p='{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
+# 1. If the storage class supports expansion, increase the size of the volumes
+#    in the storageConfigs of the KafkaCluster. The operator changes the PVCs.
+kubectl edit kafkacluster kafka
 
 # 2. Configure log retention
 kubectl patch kafkacluster kafka --type='merge' -p='
@@ -282,11 +277,7 @@ kubectl patch kafkacluster kafka --type='merge' -p='
   "spec": {
     "brokerConfigGroups": {
       "default": {
-        "config": {
-          "log.retention.hours": "168",
-          "log.segment.bytes": "1073741824",
-          "log.retention.check.interval.ms": "300000"
-        }
+        "config": "log.retention.ms=604800000\nlog.segment.bytes=1073741824\n"
       }
     }
   }
@@ -307,7 +298,8 @@ kubectl port-forward -n default svc/monitoring-kube-prometheus-prometheus 9090 &
 curl -s "http://localhost:9090/api/v1/targets" | jq '.data.activeTargets[] | select(.labels.job | contains("kafka"))'
 
 # Check metrics endpoints
-kubectl exec -n kafka $BROKER_POD -- curl -s localhost:9020/metrics | head -10
+kubectl port-forward -n kafka $BROKER_POD 9020 &
+curl -s localhost:9020/metrics | head -10
 ```
 
 **Solutions:**
@@ -334,7 +326,7 @@ spec:
 EOF
 
 # 2. Check Prometheus configuration
-kubectl get prometheus -o yaml | grep -A 10 serviceMonitorSelector
+kubectl get prometheus -n default -o yaml | grep -A 10 serviceMonitorSelector
 ```
 
 ### Issue: Grafana Dashboard Not Loading
@@ -342,22 +334,22 @@ kubectl get prometheus -o yaml | grep -A 10 serviceMonitorSelector
 **Diagnosis:**
 ```bash
 # Check Grafana pod
-kubectl get pods -l app.kubernetes.io/name=grafana
+kubectl get pods -n default -l app.kubernetes.io/name=grafana
 
 # Check dashboard ConfigMap
-kubectl get configmap -l grafana_dashboard=1
+kubectl get configmap -n default -l grafana_dashboard=1
 
 # Check Grafana logs
-kubectl logs -l app.kubernetes.io/name=grafana
+kubectl logs -n default -l app.kubernetes.io/name=grafana
 ```
 
 **Solutions:**
 ```bash
 # 1. Restart Grafana
-kubectl rollout restart deployment monitoring-grafana
+kubectl rollout restart deployment monitoring-grafana -n default
 
 # 2. Recreate dashboard ConfigMap
-kubectl delete configmap kafka-looking-glass-dashboard
+kubectl delete configmap kafka-looking-glass-dashboard -n default
 # Then recreate using the configuration from the deployment section
 ```
 
@@ -384,9 +376,6 @@ kubectl rollout restart deployment kafka-operator-operator
 
 # 2. Check CRD versions
 kubectl get crd kafkaclusters.kafka.banzaicloud.io -o yaml | grep version
-
-# 3. Force reconciliation
-kubectl annotate kafkacluster kafka kubectl.kubernetes.io/restartedAt="$(date +%Y-%m-%dT%H:%M:%S%z)"
 ```
 
 ## 7. Common Error Patterns
@@ -398,21 +387,16 @@ kubectl annotate kafkacluster kafka kubectl.kubernetes.io/restartedAt="$(date +%
 # Check disk usage
 kubectl exec -n kafka $BROKER_POD -- df -h
 
-# Clean up old log segments
-kubectl exec -n kafka $BROKER_POD -- find /kafka-logs -name "*.log" -mtime +7 -delete
-
-# Increase PVC size or configure retention
+# Do not delete files under /kafka-logs by hand: Kafka can lose data or stop.
+# Increase the size of the volume or shorten the retention, see "Disk Space Problems".
 ```
 
 ### Error: "Connection refused"
 
 **Solution:**
 ```bash
-# Check if broker is listening
-kubectl exec -n kafka $BROKER_POD -- netstat -tuln | grep 9092
-
-# Check broker configuration
-kubectl exec -n kafka $BROKER_POD -- cat /opt/kafka/config/server.properties | grep listeners
+# Check the listeners of the broker
+kubectl exec -n kafka $BROKER_POD -c kafka -- grep listeners /config/broker-config
 
 # Restart broker if needed
 kubectl delete pod $BROKER_POD
@@ -429,7 +413,7 @@ kubectl get pods -n zookeeper
 kubectl run zk-test --rm -i --tty=true \
   --image=busybox \
   --restart=Never \
-  -- telnet zk-client.zookeeper 2181
+  -- nc -zv zk-client.zookeeper 2181
 
 # Check ZooKeeper logs
 kubectl logs -n zookeeper zk-0
@@ -492,9 +476,6 @@ function emergency_reset() {
     if [ "$confirm" = "yes" ]; then
         # Delete KafkaCluster
         kubectl delete kafkacluster kafka -n kafka
-        
-        # Delete all Kafka pods
-        kubectl delete pods -l kafka_cr=kafka -n kafka --force --grace-period=0
         
         # Delete PVCs (this deletes data!)
         kubectl delete pvc -l app=kafka -n kafka

@@ -4,7 +4,7 @@ shorttitle: Install
 weight: 10
 ---
 
-These examples install Koperator {{< param "latest_version" >}} and use Kafka 3.9.2 on Java 21.
+These examples install Koperator {{< param "latest_version" >}}. The ZooKeeper examples use Kafka 3.9.2 on Java 21, and the KRaft example uses Kafka 4.2.2 on Java 25.
 Use Kubernetes 1.35.0 for this guide. You can use kind or Minikube locally.
 For the release defaults and supported Kubernetes versions, see
 [Supported versions]({{< relref "compatibility-matrix.md" >}}).
@@ -13,7 +13,7 @@ For the release defaults and supported Kubernetes versions, see
 
 ## Prerequisites
 
-- A Kubernetes cluster (minimum 6 vCPU and 10 GB RAM). Red Hat OpenShift is also supported in Koperator version 0.24 and newer, but note that it needs some permissions for certain components to function.
+- A Kubernetes cluster (minimum 6 vCPU and 10 GB RAM). Red Hat OpenShift is also supported, but some components need extra permissions there.
 
 > We believe in the `separation of concerns` principle, thus the Koperator does not install nor manage Apache ZooKeeper or cert-manager. Note that ZooKeeper is only required for traditional Kafka deployments - KRaft mode deployments do not require ZooKeeper.
 
@@ -23,17 +23,12 @@ For the release defaults and supported Kubernetes versions, see
 
 Koperator uses [cert-manager](https://cert-manager.io) for issuing certificates to clients and brokers and cert-manager is required for TLS-encrypted client connections. When you install Koperator, set `certManager.enabled=true` to use it (see [Install Koperator](#install-kafka-operator-with-helm)). It is recommended to deploy and configure a cert-manager instance if there is none in your environment yet.
 
-> Note:
-> - Koperator 0.24.0 and newer versions support cert-manager 1.10.0+ (which is a requirement for Red Hat OpenShift)
-> - Koperator 0.18.1 and newer supports cert-manager 1.5.3-1.9.x
-> - Koperator 0.8.x-0.17.0 supports cert-manager 1.3.x
+> Note: The end-to-end tests of Koperator use the versions of cert-manager, zookeeper-operator, and prometheus-operator that this page installs.
 
 1. Install cert-manager's CustomResourceDefinitions.
 
     ```bash
-    kubectl apply \
-    --validate=false \
-    -f https://github.com/jetstack/cert-manager/releases/download/v1.11.0/cert-manager.crds.yaml
+    kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.crds.yaml
     ```
 
     Expected output:
@@ -134,47 +129,22 @@ Koperator uses [cert-manager](https://cert-manager.io) for issuing certificates 
     helm install \
     cert-manager \
     --repo https://charts.jetstack.io cert-manager \
-    --version v1.11.0 \
+    --version v1.21.3 \
     --namespace cert-manager \
     --create-namespace \
-    --atomic \
-    --debug
+    --atomic
     ```
 
     Expected output:
 
     ```bash
-    install.go:194: [debug] Original chart version: "v1.11.0"
-    install.go:211: [debug] CHART PATH: /Users/pregnor/.cache/helm/repository/cert-manager-v1.11.0.tgz
-
-    # ...
     NAME: cert-manager
-    LAST DEPLOYED: Thu Mar 23 08:40:07 2023
     NAMESPACE: cert-manager
     STATUS: deployed
     REVISION: 1
-    TEST SUITE: None
-    USER-SUPPLIED VALUES:
-    {}
-
-    COMPUTED VALUES:
     # ...
-    NOTES:
-    cert-manager v1.11.0 has been deployed successfully!
-
-    In order to begin issuing certificates, you will need to set up a ClusterIssuer
-    or Issuer resource (for example, by creating a 'letsencrypt-staging' issuer).
-
-    More information on the different types of issuers and how to configure them
-    can be found in our documentation:
-
-    https://cert-manager.io/docs/configuration/
-
-    For information on how to configure cert-manager to automatically provision
-    Certificates for Ingress resources, take a look at the `ingress-shim`
-    documentation:
-
-    https://cert-manager.io/docs/usage/ingress/
+    cert-manager v1.21.3 has been deployed successfully!
+    # ...
     ```
 
 1. Verify that cert-manager has been deployed and is in running state.
@@ -223,38 +193,26 @@ If you're deploying a traditional Kafka cluster (non-KRaft), you must:
     clusterrole.rbac.authorization.k8s.io/system:openshift:scc:anyuid added: "system:serviceaccounts:{NAMESPACE_FOR_ZOOKEEPER_SERVICE_ACCOUNT}"
     ```
 
-1. Install ZooKeeper using the [Pravega's Zookeeper Operator](https://github.com/pravega/zookeeper-operator).
+1. Install the [zookeeper-operator](https://github.com/adobe/zookeeper-operator).
 
     ```bash
     helm install \
     zookeeper-operator \
-    --repo https://charts.pravega.io zookeeper-operator \
-    --version 0.2.14 \
+    oci://ghcr.io/adobe/helm-charts/zookeeper-operator \
+    --version 0.2.15-adobe-20261118 \
     --namespace=zookeeper \
     --create-namespace \
-    --atomic \
-    --debug
+    --atomic
     ```
 
     Expected output:
 
     ```bash
-    install.go:194: [debug] Original chart version: "0.2.14"
-    install.go:211: [debug] CHART PATH: /Users/pregnor/.cache/helm/repository/zookeeper-operator-0.2.14.tgz
-
-    # ...
     NAME: zookeeper-operator
-    LAST DEPLOYED: Thu Mar 23 08:42:42 2023
     NAMESPACE: zookeeper
     STATUS: deployed
     REVISION: 1
-    TEST SUITE: None
-    USER-SUPPLIED VALUES:
-    {}
-
-    COMPUTED VALUES:
     # ...
-
     ```
 
 1. Verify that zookeeper-operator has been deployed and is in running state.
@@ -388,19 +346,17 @@ Koperator uses [Prometheus](https://prometheus.io/) for exporting metrics of the
         helm install \
         prometheus \
         --repo https://prometheus-community.github.io/helm-charts kube-prometheus-stack \
-        --version 42.0.1 \
+        --version 96.10.0 \
         --namespace prometheus \
         --create-namespace \
         --atomic \
-        --debug \
-        --set prometheusOperator.createCustomResource=true \
         --set defaultRules.enabled=false \
         --set alertmanager.enabled=false \
         --set grafana.enabled=false \
         --set kubeApiServer.enabled=false \
         --set kubelet.enabled=false \
         --set kubeControllerManager.enabled=false \
-        --set coreDNS.enabled=false \
+        --set coreDns.enabled=false \
         --set kubeEtcd.enabled=false \
         --set kubeScheduler.enabled=false \
         --set kubeProxy.enabled=false \
@@ -422,19 +378,17 @@ Koperator uses [Prometheus](https://prometheus.io/) for exporting metrics of the
         ```bash
         helm install prometheus \
         --repo https://prometheus-community.github.io/helm-charts kube-prometheus-stack \
-        --version 42.0.1 \
+        --version 96.10.0 \
         --namespace prometheus \
         --create-namespace \
         --atomic \
-        --debug \
-        --set prometheusOperator.createCustomResource=true \
         --set defaultRules.enabled=false \
         --set alertmanager.enabled=false \
         --set grafana.enabled=false \
         --set kubeApiServer.enabled=false \
         --set kubelet.enabled=false \
         --set kubeControllerManager.enabled=false \
-        --set coreDNS.enabled=false \
+        --set coreDns.enabled=false \
         --set kubeEtcd.enabled=false \
         --set kubeScheduler.enabled=false \
         --set kubeProxy.enabled=false \
@@ -446,26 +400,11 @@ Koperator uses [Prometheus](https://prometheus.io/) for exporting metrics of the
     Expected output:
 
     ```bash
-    install.go:194: [debug] Original chart version: "45.7.1"
-    install.go:211: [debug] CHART PATH: /Users/pregnor/.cache/helm/repository/kube-prometheus-stack-45.7.1.tgz
-
-    # ...
     NAME: prometheus
-    LAST DEPLOYED: Thu Mar 23 09:28:29 2023
     NAMESPACE: prometheus
     STATUS: deployed
     REVISION: 1
-    TEST SUITE: None
-    USER-SUPPLIED VALUES:
     # ...
-
-    COMPUTED VALUES:
-    # ...
-    NOTES:
-    kube-prometheus-stack has been installed. Check its status by running:
-        kubectl --namespace prometheus get pods -l "release=prometheus"
-
-    Visit https://github.com/prometheus-operator/kube-prometheus for instructions on how to create & configure Alertmanager and Prometheus instances using the Operator.
     ```
 
 1. Verify that prometheus-operator has been deployed and is in running state.
@@ -547,8 +486,6 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version {{< param "latest_version" >}} --namespace=kafka --create-namespace --skip-crds
     ```
 
-    > Note: The defaults below apply to chart versions after 0.34.0. The 0.34.0 chart watches the `kafka` and `cert-manager` namespaces, turns on the webhook, `certSigning`, and the metrics auth proxy, and needs a cluster admin.
-
     By default, this install needs no cluster-wide permissions. The chart creates only a `Role` and a `RoleBinding`, and Koperator watches only the release namespace (`kafka` here). Features that need cluster-wide permissions are off by default. Turn them on with these values:
 
     | Value | When to set it |
@@ -560,7 +497,9 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     | `prometheusMetrics.authProxy.enabled=true` | Metrics served over HTTPS through `kube-rbac-proxy` |
     | `operator.namespaces=""` | Watch all namespaces. To watch specific namespaces instead, set a comma-separated list. |
 
-    A cluster admin must install the chart when you set any of these values, except a list in `operator.namespaces`. A list needs rights only in the listed namespaces, which must exist. An empty value (all namespaces) needs a cluster admin. To install as a namespace admin, or to watch namespaces that you have no rights in, see the [chart README](https://github.com/adobe/koperator/blob/main/charts/kafka-operator/README.md#permissions).
+    A cluster admin must install the chart when you set any of these values, except a list in `operator.namespaces`. A list needs rights only in the listed namespaces, which must exist. An empty value (all namespaces) needs a cluster admin. To let a namespace admin install the chart with default values, a cluster admin applies the CRDs and [`namespaced-installer.yaml`](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/rbac/namespaced-installer.yaml) once. To watch namespaces that you have no rights in (`rbac.create=false`), see the [chart README](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/charts/kafka-operator/README.md#permissions).
+
+    > Note: All namespaces that one operator watches must trust each other, because a `KafkaTopic` or `KafkaUser` can refer to a `KafkaCluster` in any of them. See [Topics in another namespace]({{< relref "/docs/topics.md#cluster-ref-namespace" >}}) and [Users in another namespace]({{< relref "/docs/ssl.md#cluster-ref-namespace" >}}).
 
     > Note: Koperator checks its access to each watched namespace only when it starts. It logs and skips a namespace that it cannot use, and it does not start if it can use none. After permissions change, restart it: `kubectl rollout restart deployment --namespace=kafka --selector=app.kubernetes.io/instance=kafka-operator,app.kubernetes.io/component=operator`.
 
@@ -581,17 +520,10 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     Expected output:
 
     ```bash
-    install.go:194: [debug] Original chart version: ""
-    install.go:211: [debug] CHART PATH: /Users/pregnor/development/src/github.com/adobe/koperator/kafka-operator-{{< param "latest_version" >}}.tgz
-
-    # ...
     NAME: kafka-operator
-    LAST DEPLOYED: Thu Mar 23 10:05:11 2023
     NAMESPACE: kafka
     STATUS: deployed
     REVISION: 1
-    TEST SUITE: None
-    USER-SUPPLIED VALUES:
     # ...
     ```
 
@@ -621,7 +553,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
         ```bash
         kubectl create \
         -n kafka \
-        -f https://raw.githubusercontent.com/adobe/koperator/v{{< param "latest_version" >}}/config/samples/simplekafkacluster.yaml
+        -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/samples/simplekafkacluster.yaml
         ```
 
     - To create a sample Kafka cluster that allows TLS-encrypted client connections, install Koperator with `--set certManager.enabled=true` first, and then run the following command. For details on the configuration parameters related to SSL, see {{% xref "/docs/ssl.md#enable-ssl" %}}.
@@ -629,7 +561,7 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
         ```bash
         kubectl create \
         -n kafka \
-        -f https://raw.githubusercontent.com/adobe/koperator/v{{< param "latest_version" >}}/config/samples/simplekafkacluster_ssl.yaml
+        -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/samples/simplekafkacluster_ssl.yaml
         ```
 
     - To create a sample Kafka cluster using KRaft mode (ZooKeeper-free), run the following command. For details on KRaft configuration, see {{% xref "/docs/kraft.md" %}}.
@@ -657,35 +589,20 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     ```bash
     NAME    CLUSTER STATE        CLUSTER ALERT COUNT   LAST SUCCESSFUL UPGRADE   UPGRADE ERROR COUNT   AGE
     kafka   ClusterReconciling   0                                               0                     5s
-    kafka   ClusterReconciling   0                                               0                     7s
-    kafka   ClusterReconciling   0                                               0                     8s
-    kafka   ClusterReconciling   0                                               0                     9s
-    kafka   ClusterReconciling   0                                               0                     2m17s
-    kafka   ClusterReconciling   0                                               0                     3m11s
-    kafka   ClusterReconciling   0                                               0                     3m27s
-    kafka   ClusterReconciling   0                                               0                     3m29s
-    kafka   ClusterReconciling   0                                               0                     3m31s
-    kafka   ClusterReconciling   0                                               0                     3m32s
-    kafka   ClusterReconciling   0                                               0                     3m32s
-    kafka   ClusterRunning       0                                               0                     3m32s
-    kafka   ClusterReconciling   0                                               0                     3m32s
-    kafka   ClusterRunning       0                                               0                     3m34s
-    kafka   ClusterReconciling   0                                               0                     4m23s
-    kafka   ClusterRunning       0                                               0                     4m25s
-    kafka   ClusterReconciling   0                                               0                     4m25s
-    kafka   ClusterRunning       0                                               0                     4m27s
-    kafka   ClusterRunning       0                                               0                     4m37s
-    kafka   ClusterReconciling   0                                               0                     4m37s
+    # ...
     kafka   ClusterRunning       0                                               0                     4m39s
     ```
+
+    `ClusterRunning` means that the cluster is healthy. If the state is `ClusterDegraded`, see [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 
     ```bash
     kubectl get pods -n kafka
     ```
 
-    Expected output:
+    Expected output for the examples with ZooKeeper:
 
     ```bash
+    NAME                                       READY   STATUS    RESTARTS   AGE
     kafka-0-9brj4                              1/1     Running   0          94s
     kafka-1-c2spf                              1/1     Running   0          93s
     kafka-2-p6sg2                              1/1     Running   0          92s
@@ -693,12 +610,12 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
     kafka-operator-operator-7d47f65d86-2mx6b   1/1     Running   0          13m
     ```
 
-1. If prometheus-operator is deployed, create a Prometheus instance and corresponding ServiceMonitors for Koperator.
+1. If prometheus-operator is deployed, create a Prometheus instance and ServiceMonitors for Kafka and Cruise Control. The file also contains alert rules that can add and remove brokers and resize volumes, so review it first. See [Broker autoscaling and alert actions]({{< relref "/docs/autoscale.md" >}}).
 
     ```bash
     kubectl create \
     -n kafka \
-    -f https://raw.githubusercontent.com/adobe/koperator/v{{< param "latest_version" >}}/config/samples/kafkacluster-prometheus.yaml
+    -f https://raw.githubusercontent.com/adobe/koperator/{{< param "latest_version" >}}/config/samples/kafkacluster-prometheus.yaml
     ```
 
     Expected output:
@@ -735,4 +652,4 @@ Koperator can be deployed using its [Helm chart](https://github.com/adobe/kopera
 
 - For a simple test, see [Test provisioned Kafka Cluster](../test/).
 - For a more in-depth view at using SSL and the `KafkaUser` CRD, see [Securing Kafka With SSL](../ssl/).
-- To create topics via with the `KafkaTopic` CRD, see [Provisioning Kafka Topics](../topics/).
+- To create topics with the `KafkaTopic` CRD, see [Provisioning Kafka Topics](../topics/).

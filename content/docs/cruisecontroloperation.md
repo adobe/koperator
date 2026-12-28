@@ -5,7 +5,7 @@ weight: 200
 ---
 
 
-Koperator version 0.22 introduces the `CruiseControlOperation` custom resource. Koperator executes the Cruise Control related task based on the state of the `CruiseControlOperation` custom resource. This gives you better control over Cruise Control, improving reliability, configurability, and observability.
+Koperator describes each task for Cruise Control in a `CruiseControlOperation` custom resource, and runs the task based on this resource. You can use the resource to see the state of a task, and to pause it, stop it, or ignore its errors.
 
 ## Overview
 
@@ -18,12 +18,14 @@ Cruise Control can execute only one task at a time, so the priority of the tasks
 
 - Upscale operations are executed first, then
 - downscale operations, then
+- disk removals, then
 - rebalance operations.
 
 The following Cruise Control tasks are supported:
 
 - [add_broker](https://github.com/linkedin/cruise-control/wiki/REST-APIs#add-a-list-of-new-brokers-to-kafka-cluster) (`GracefulUpscale`)
 - [remove_broker](https://github.com/linkedin/cruise-control/wiki/REST-APIs#decommission-a-list-of-brokers-from-the-kafka-cluster) (`GracefulDownscale`)
+- `remove_disks` (`GracefulDiskRemoval`)
 - [rebalance](https://github.com/linkedin/cruise-control/wiki/REST-APIs#trigger-a-workload-balance) (`GracefulDiskRebalance`)
 
 You can follow the progress of the operation through the `KafkaCluster` custom resource's status and through the `CruiseControlOperation` custom resource's status.  
@@ -162,7 +164,7 @@ status:
 - The `id` is the Cruise Control task identifier number.  
 - The `state` shows the progress of the request.  
 - The `summary` is Cruise Control's optimization proposal. It shows the scope of the changes that Cruise Control will apply through the operation.  
-- The `retryCount` field shows the number of retries when a task has failed and `cruiseControlOperation.spec.errorPolicy` is set to `retry`. In this case, the `status.failedTask` field shows the history of the failed tasks (including their error messages).  
+- The `retryCount` field shows the number of retries when a task has failed and `cruiseControlOperation.spec.errorPolicy` is set to `retry`. In this case, the `status.failedTasks` field shows the history of the failed tasks (including their error messages).
 For further information on the fields, see the [source code](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/api/v1alpha1/cruisecontroloperation_types.go).
 
 ## Control the created CruiseControlOperation {#control-cruisecontroloperation}
@@ -174,10 +176,10 @@ after deletion does not prove that Cruise Control completed the replica drain.
 Before removing brokers or disks, make sure that their replicas moved and the
 original task finished in Cruise Control.
 
-In releases after 0.34.0, a broker or disk removal whose `CruiseControlOperation`
-was deleted does not count as done: Koperator creates a new operation. To stop a
-removal for a while, [pause the operation](#pause-a-task). To cancel it, add the
-broker or disk back to the `KafkaCluster`. See
+A broker or disk removal whose `CruiseControlOperation` was deleted does not
+count as done: Koperator creates a new operation. To stop a removal for a while,
+[pause the operation](#pause-a-task). To cancel it, add the broker or disk back
+to the `KafkaCluster`. See
 [Remove brokers and disks]({{< relref "/docs/operations.md#remove-brokers-and-disks" >}}).
 
 A stop acknowledgement is not task completion, and deletion can finish when
@@ -189,9 +191,9 @@ for operational checks.
 
 `cruiseControlOperation.spec.errorPolicy` defines how the failed Cruise Control task should be handled. When the `errorPolicy` is set to `retry`, Koperator re-executes the failed task every 30 seconds. When it is set to `ignore`, Koperator treats the failed task as completed, thus the `cruiseControlState` or the `cruiseControlVolumeState` transitions to `Graceful*Succeeded`.
 
-{{< warning >}}**Hazard of data loss** In Koperator 0.34.0 and older, setting `errorPolicy: ignore` on a failed broker or disk removal deletes the persistent volume, even if it holds the only copy of a partition. Releases after 0.34.0 keep the data until Kafka confirms that the broker or disk holds no replicas, and list it in `status.retainedData`.{{< /warning >}}
+`ignore` does not lead to the deletion of data that Kafka still needs. The operator keeps the data of a removed broker or disk until Kafka confirms that it holds no replicas, and lists it in `status.retainedData`. When the finished operation is removed after its [time to live](#automatic-cleanup), the operator starts a new drain.
 
-In releases after 0.34.0, a failed operation that is retrying or paused sets the `KafkaCluster` to `ClusterDegraded`. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
+A failed operation that is retrying or paused sets the `KafkaCluster` to `ClusterDegraded`. See [Cluster health]({{< relref "/docs/operations.md#cluster-health" >}}).
 
 ### Pause a task
 
@@ -199,7 +201,7 @@ When there is a Cruise Control task which can not be completed without an error 
 
 Pausing is useful when the reason of the error can not be fixed any time soon but you want to retry the operation later when the problem is resolved.
 
-A paused `CruiseControlOperation` tasks are ignored when selecting operations for execution: when a new `CruiseControlOperation` with the same operation type (`status.currentTask.operation`) is created, the new one is executed and the paused one is skipped.
+Paused `CruiseControlOperation` tasks are ignored when selecting operations for execution: when a new `CruiseControlOperation` with the same operation type (`status.currentTask.operation`) is created, the new one is executed and the paused one is skipped.
 
 ```yaml
 kind: CruiseControlOperation
@@ -211,7 +213,7 @@ metadata:
 ...
 ```
 
-### Automatic cleanup
+### Automatic cleanup {#automatic-cleanup}
 
 You can set automatic cleanup time for the created `CruiseControlOperations` in the `KafkaCluster` custom resource.  
 In the following example, the finished (completed successfully or `completedWithError` and `errorPolicy: ignore`) `CruiseControlOperation` custom resources are automatically deleted after 300 seconds.
@@ -288,7 +290,7 @@ This example shows how to ignore and pause an operation.
 
 1. At this point, you can decide how to handle this problem using one of the three possible options: retry it (which is the default behavior), ignore the error, or use the `pause` label to pause the operation and let Koperator execute the next operation.
 
-    - Ignore use-case: To ignore the error, set the `cruiseControlOperation.spec.errorPolicy` field to `ignore`. Koperator considers the operation successful and does not retry it. In 0.34.0 and older, it then removes the broker pod and the persistent volume from the Kubernetes cluster and from the `KafkaCluster` status, even if the broker still holds replicas. Later releases remove them only after Kafka confirms that the broker holds no replicas. Koperator will continue to execute the next task: `remove_broker` for  `kafka-removebroker-4plfq`.
+    - Ignore use-case: To ignore the error, set the `cruiseControlOperation.spec.errorPolicy` field to `ignore`. Koperator considers the operation successful and does not retry it. It removes the broker pod and its persistent volumes only after Kafka confirms that the broker holds no replicas. Koperator will continue to execute the next task: `remove_broker` for  `kafka-removebroker-4plfq`.
 
         ```yaml
         status:
