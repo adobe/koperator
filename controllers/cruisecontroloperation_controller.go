@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
@@ -161,7 +162,10 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 	}
 	if err != nil {
 		log.Error(err, "could not get Cruise Control status")
-		return requeueAfter(defaultRequeueIntervalInSeconds)
+		// One worker serves all clusters, so a cluster whose Cruise Control hangs must wait behind the others.
+		result, _ := requeueAfter(defaultRequeueIntervalInSeconds)
+		result.Priority = new(handler.LowPriority)
+		return result, nil
 	}
 
 	if !status.IsReady() {
@@ -632,9 +636,10 @@ func kafkaClusterReference(operation *banzaiv1alpha1.CruiseControlOperation) (cl
 }
 
 func updateResult(log logr.Logger, res *scale.Result, operation *banzaiv1alpha1.CruiseControlOperation, isAfterExecution bool) error {
-	// This can happen rarely when the max cached completed user tasks is reached
+	// Cruise Control keeps its tasks only in memory
 	if res == nil {
-		log.Error(missingCCResErr, "Cruise Control's max.cached.completed.user.tasks configuration value probably too small. Missing user task state is handled as completedWithError", "name", operation.GetName(), "namespace", operation.GetNamespace(), "task ID", operation.CurrentTaskID())
+		log.Error(missingCCResErr, "Cruise Control does not know the task anymore, for example because it was restarted, or because its max.cached.completed.user.tasks is too small. The task counts as failed",
+			"name", operation.GetName(), "namespace", operation.GetNamespace(), "task ID", operation.CurrentTaskID())
 		res = &scale.Result{
 			TaskID: operation.CurrentTaskID(),
 			State:  banzaiv1beta1.CruiseControlTaskCompletedWithError,

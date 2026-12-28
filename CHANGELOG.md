@@ -144,6 +144,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - Applying a manifest without the `broker.rack` lines no longer removes the rack from the brokers (#435).
 - Broker pod crashes and volume claim status changes now trigger a reconcile.
 - A stale `remove_disks` retry no longer blocks other Cruise Control operations.
+- While one Cruise Control hangs, the operator keeps working on its other clusters. Before, it could wait forever. Now it
+  waits at most 30 seconds, or 2 minutes for data that Cruise Control has to compute, and tries again later. Only a
+  command that moves data still has no limit, so that it is not sent twice (#454).
 - With `webhook.enabled=true`, creating or changing a `KafkaTopic` no longer fails after 10 seconds when Kafka is slow.
   The webhook now has 30 seconds, and stops its own check just before that, so that the error names the cause (#418).
 - With TLS, the operator no longer waits forever when it cannot read the client certificate `Secret`. It reports an error

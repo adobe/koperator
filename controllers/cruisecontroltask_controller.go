@@ -35,6 +35,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -654,7 +655,9 @@ func SetupCruiseControlWithManager(mgr ctrl.Manager) *ctrl.Builder {
 		WithEventFilter(SkipClusterRegistryOwnedResourcePredicate{}).
 		WithEventFilter(kafkaClusterPredicate).
 		Owns(&banzaiv1alpha1.CruiseControlOperation{}, builder.WithPredicates(cruiseControlOperationPredicate)).
-		Named("CruiseControlTask")
+		Named("CruiseControlTask").
+		// A Cruise Control that hangs blocks only one worker, and the other clusters go on.
+		WithOptions(controller.Options{MaxConcurrentReconciles: 5})
 }
 
 // getActiveTasksFromCluster returns a CruiseControlTasksAndStates instance which stores active (operation needed) tasks

@@ -273,6 +273,7 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 					RequeueAfter: time.Duration(15) * time.Second,
 				}, nil
 			case errors.As(err, &errorfactory.CruiseControlNotReady{}):
+				log.Info("Cruise Control is not ready, requeuing", "error", err.Error())
 				if ccErr := ccReconciler.EnsureMissingResources(ctx, log); ccErr != nil {
 					log.Error(ccErr, "ensuring missing Cruise Control resources while Cruise Control is not ready failed")
 				}

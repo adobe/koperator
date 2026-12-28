@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -257,6 +258,24 @@ func teardownCCOperation(cluster *v1beta1.KafkaCluster, name string) *v1alpha1.C
 			Operation: v1alpha1.OperationAddBroker, Parameters: map[string]string{scale.ParamBrokerID: "1"},
 		}},
 	}
+}
+
+// Otherwise, two operations of a cluster whose Cruise Control hangs can take all turns of the only worker.
+func TestOperationWaitsBehindOtherClustersWhenCruiseControlHangs(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+	cluster := &v1beta1.KafkaCluster{ObjectMeta: v1.ObjectMeta{Name: "kafka", Namespace: "default", UID: "uid"}}
+	operation := teardownCCOperation(cluster, "add-broker")
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, operation).WithStatusSubresource(operation).Build()
+	scaler := mocks.NewMockCruiseControlScaler(gomock.NewController(t))
+	scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, context.DeadlineExceeded)
+	r := &CruiseControlOperationReconciler{Client: c, DirectClient: c, Scheme: scheme,
+		ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) { return scaler, nil }}
+
+	result, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(operation)})
+	require.NoError(t, err)
+	require.Equal(t, ctrl.Result{RequeueAfter: 10 * time.Second, Priority: new(handler.LowPriority)}, result)
 }
 
 func TestCruiseControlOperationDeletingCluster(t *testing.T) {
