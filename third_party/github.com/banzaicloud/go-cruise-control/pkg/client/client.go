@@ -23,10 +23,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
 
+	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 )
 
@@ -72,8 +74,29 @@ func (c Client) send(ctx context.Context, req *http.Request, opts ...RequestOpti
 	return resp, err
 }
 
+// timeout returns how long to wait for an answer, or 0 for no limit. Without it, a Cruise Control that hangs blocks the
+// caller forever.
+func timeout(e types.APIEndpoint, method string) time.Duration {
+	switch {
+	case e == api.EndpointState || e == api.EndpointUserTasks || e == api.EndpointAdmin || e == api.EndpointStopProposalExecution:
+		return 30 * time.Second
+	case method == http.MethodGet:
+		// Cruise Control has to compute these answers, which takes longer for a large cluster.
+		return 2 * time.Minute
+	default:
+		// Requests that move data: Cruise Control may already work on them, and a second one would do it again.
+		return 0
+	}
+}
+
 func (c Client) request(ctx context.Context, req interface{}, resp types.APIResponse, e types.APIEndpoint, m string) error {
 	log := logr.FromContextOrDiscard(ctx)
+
+	if limit := timeout(e, m); limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
 
 	r, err := MarshalRequest(req)
 	if err != nil {

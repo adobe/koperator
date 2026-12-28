@@ -21,7 +21,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/banzaicloud/go-cruise-control/pkg/client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,5 +104,64 @@ func TestDropRecentlyRemovedBrokers(t *testing.T) {
 		query.Del("json")
 		require.Empty(t, query)
 		server.Close()
+	}
+}
+
+type neverAnswers struct{}
+
+func (neverAnswers) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// One operator serves many clusters, so a Cruise Control that hangs must not stop it for longer than this.
+func TestCruiseControlThatNeverAnswers(t *testing.T) {
+	const noLimit = time.Hour
+	testCases := map[string]struct {
+		request func(context.Context, *cruiseControlScaler) error
+		want    time.Duration
+	}{
+		"state": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			_, err := cc.Status(ctx)
+			return err
+		}, 30 * time.Second},
+		"tasks": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			_, err := cc.UserTasks(ctx, "id")
+			return err
+		}, 30 * time.Second},
+		"forget removed brokers": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			return cc.DropRecentlyRemovedBrokers(ctx, "1")
+		}, 30 * time.Second},
+		"stop": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			_, err := cc.StopExecution(ctx)
+			return err
+		}, 30 * time.Second},
+		"log dirs": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			_, err := cc.LogDirsByBroker(ctx)
+			return err
+		}, 2 * time.Minute},
+		"brokers": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			_, err := cc.BrokersWithState(ctx, KafkaBrokerAlive)
+			return err
+		}, 2 * time.Minute},
+		// Cruise Control may already move data when the time is over.
+		"add a broker": {func(ctx context.Context, cc *cruiseControlScaler) error {
+			_, err := cc.AddBrokersWithParams(ctx, map[string]string{ParamBrokerID: "1"})
+			return err
+		}, noLimit},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cruiseControl, err := client.NewClient(&client.Config{HTTPClient: &http.Client{Transport: neverAnswers{}}})
+				require.NoError(t, err)
+				ctx, cancel := context.WithTimeout(t.Context(), noLimit)
+				defer cancel()
+
+				start := time.Now()
+				require.ErrorIs(t, tc.request(ctx, &cruiseControlScaler{client: cruiseControl}), context.DeadlineExceeded)
+				require.Equal(t, tc.want, time.Since(start))
+			})
+		})
 	}
 }

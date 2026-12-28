@@ -1745,7 +1745,7 @@ func (r *Reconciler) checkCCRackAwareDistributionGoal() error {
 	}
 	status, err := cc.Status(context.Background())
 	if err != nil {
-		return errorfactory.New(errorfactory.CruiseControlNotReady{}, errors.New("failed to get status from Cruise Control"), "rolling upgrade in progress")
+		return errorfactory.New(errorfactory.CruiseControlNotReady{}, err, "failed to get status from Cruise Control")
 	}
 	if !slices.Contains(status.State.AnalyzerState.ReadyGoals, ccTypes.RackAwareDistributionGoal) {
 		return errorfactory.New(errorfactory.ReconcileRollingUpgrade{}, errors.New("RackAwareDistributionGoal is not ready"), "rolling upgrade in progress")
