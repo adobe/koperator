@@ -182,8 +182,8 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 	clusterNamespace := getClusterRefNamespace(instance.Namespace, instance.Spec.ClusterRef)
 	var cluster *v1beta1.KafkaCluster
 	if cluster, err = k8sutil.LookupKafkaCluster(ctx, r.Client, instance.Spec.ClusterRef.Name, clusterNamespace); err != nil {
-		// This shouldn't trigger anymore, but leaving it here as a safetybelt
-		if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
+		// With any other error, the cluster may still exist, and Kafka would keep the ACLs.
+		if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) && apierrors.IsNotFound(err) {
 			reqLogger.Info("Cluster is gone already, there is nothing we can do")
 			if err = r.removeFinalizer(ctx, instance); err != nil {
 				return requeueWithError(reqLogger, "failed to remove finalizer from kafkauser", err)
