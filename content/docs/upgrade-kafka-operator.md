@@ -99,6 +99,14 @@ The upgrade restarts each broker and controller pod once, because the pods get a
 
 If you upgrade from a release older than 0.34.0, Envoy also restarts once, because its configuration changed in 0.34.0.
 
+### New Cruise Control image {#cruise-control-image}
+
+The default image is now `adobe/cruise-control:3.1.0-adbe-20261229`:
+
+- Cruise Control finds a restarted broker after 5 seconds instead of 60.
+- `cruise.control.metrics.topic.min.insync.replicas` now also changes an existing topic. Do not set it to 2 if the topic has only two replicas. See [Topics of Cruise Control]({{< relref "/docs/operations.md#cruise-control-topics" >}}).
+- The brokers copy their metrics reporter from this image, so they restart when you change `cruiseControlConfig.image`.
+
 ### Metrics exporter and `KAFKA_OPTS` {#metrics-exporter}
 
 You can now set `KAFKA_OPTS` in the `envs` of a broker configuration without switching off the metrics exporter. Set it after the upgrade, because in 0.34.0 it still switches the exporter off.

@@ -40,7 +40,7 @@ Kubernetes distribution or OpenShift version.
 
 |Image|
 |-|
-|adobe/cruise-control:3.1.0-adbe-20261118|
+|adobe/cruise-control:3.1.0-adbe-20261229|
 
 ## Default Envoy image
 

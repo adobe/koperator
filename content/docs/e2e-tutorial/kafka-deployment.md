@@ -111,6 +111,7 @@ spec:
       partition.metric.sample.store.topic=__KafkaCruiseControlPartitionMetricSamples
       broker.metric.sample.store.topic=__KafkaCruiseControlModelTrainingSamples
       sample.store.topic.replication.factor=2
+      sample.store.topic.min.insync.replicas=1
       num.sample.loading.threads=8
       metric.sampler.partition.assignor.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.DefaultMetricSamplerPartitionAssignor
       metric.sampling.interval.ms=120000

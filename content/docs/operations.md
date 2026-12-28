@@ -156,15 +156,15 @@ For more reliability in production, use three replicas and `min.insync.replicas=
 | Topic | Replicas | `min.insync.replicas` |
 | --- | --- | --- |
 | `__CruiseControlMetrics` | `cruise.control.metrics.topic.replication.factor` in `readOnlyConfig` | `cruise.control.metrics.topic.min.insync.replicas` in `readOnlyConfig` |
-| `__KafkaCruiseControlPartitionMetricSamples`, `__KafkaCruiseControlModelTrainingSamples` | `sample.store.topic.replication.factor` in `cruiseControlConfig.config` | The value of the brokers. Cruise Control has no setting for it. |
+| `__KafkaCruiseControlPartitionMetricSamples`, `__KafkaCruiseControlModelTrainingSamples` | `sample.store.topic.replication.factor` in `cruiseControlConfig.config` | `sample.store.topic.min.insync.replicas` in `cruiseControlConfig.config` |
 
-The settings of `__CruiseControlMetrics` apply only with `cruise.control.metrics.topic.auto.create=true` in `readOnlyConfig`, as in the example clusters. Without it, the operator creates this topic from `cruiseControlConfig.topicConfig`, by default with 12 partitions and three replicas.
+Do not use two replicas with `min.insync.replicas=2`, also not through the default of the brokers. Kafka then refuses the metrics while a broker restarts.
 
-Do not use two replicas with `min.insync.replicas=2`. Kafka then refuses the metrics while a broker restarts, and Cruise Control logs an error for each one. This also happens if you set `min.insync.replicas=2` for all brokers and keep two replicas.
+An existing topic keeps its number of replicas, but it gets a new `min.insync.replicas`: `__CruiseControlMetrics` when a broker starts, and the two other topics when Cruise Control starts. So give a topic a third replica before you set the value to 2, for example with `kafka-reassign-partitions.sh`.
 
-These settings apply only when a topic is created. To change `min.insync.replicas` of an existing topic, run this command in a broker pod:
+The settings of `__CruiseControlMetrics` apply only with `cruise.control.metrics.topic.auto.create=true` in `readOnlyConfig`, as in the example clusters. Without it, the operator creates this topic from `cruiseControlConfig.topicConfig`, by default with 12 partitions and three replicas. To change its `min.insync.replicas` in that case, run this command in a broker pod:
 
 ```bash
 env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server <address> \
-  --alter --topic <topic> --add-config min.insync.replicas=1
+  --alter --topic __CruiseControlMetrics --add-config min.insync.replicas=2
 ```
