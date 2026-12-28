@@ -116,6 +116,7 @@ spec:
       # The replication factor of Kafka metric sample store topic. For production, see "Topics of Cruise Control" in
       # docs/operations.md
       sample.store.topic.replication.factor=2
+      sample.store.topic.min.insync.replicas=1
       # The config for the number of Kafka sample store consumer threads
       num.sample.loading.threads=8
       # The partition assignor class for the metric samplers

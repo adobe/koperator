@@ -102,7 +102,6 @@ spec:
 #      limits:
 #        cpu: 500m
 #        memory: 1Gi
-#    image: "adobe/cruise-control:3.0.3-adbe-20250804"
     config: |
       # Copyright 2017 LinkedIn Corp. Licensed under the BSD 2-Clause License (the "License"). See License in the project root for license information.
       #
@@ -140,6 +139,7 @@ spec:
       # The replication factor of Kafka metric sample store topic. For production, see "Topics of Cruise Control" in
       # docs/operations.md
       sample.store.topic.replication.factor=2
+      sample.store.topic.min.insync.replicas=1
       # The config for the number of Kafka sample store consumer threads
       num.sample.loading.threads=8
       # The partition assignor class for the metric samplers
