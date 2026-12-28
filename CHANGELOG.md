@@ -121,6 +121,10 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   ignored or deleted drain could delete the only copy of a partition. See
   [Removing brokers and disks](https://github.com/adobe/koperator/blob/main/docs/operations.md#removing-brokers-and-disks)
   (#435).
+- In KRaft mode, a removed broker is also unregistered from Kafka once its pod is gone. Before, Kafka kept its
+  registration, which can block a later upgrade of the feature versions. Brokers that you removed before this upgrade
+  stay registered. For each, run this in a broker pod (#454):
+  `env KAFKA_OPTS= /opt/kafka/bin/kafka-cluster.sh unregister --bootstrap-server <address> --id <broker ID>`
 - Adding a broker or disk back while it is being removed cancels the removal, and Cruise Control forgets it. Run a
   rebalance afterwards (#435).
 - Removing a broker while it is being added cancels the add and drains it, instead of waiting for the add to end (#435).

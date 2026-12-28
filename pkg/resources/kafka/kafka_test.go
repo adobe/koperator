@@ -2766,13 +2766,13 @@ func TestControllersBlockingKRaftQuorum(t *testing.T) {
 			},
 			Spec: corev1.PodSpec{
 				RestartPolicy: corev1.RestartPolicyNever,
-				Containers:    []corev1.Container{{Name: kafkaContainerName}, {Name: "helper"}},
+				Containers:    []corev1.Container{{Name: ContainerName}, {Name: "helper"}},
 			},
 			Status: corev1.PodStatus{
 				Phase:      corev1.PodRunning,
 				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
 				ContainerStatuses: []corev1.ContainerStatus{
-					{Name: kafkaContainerName, Ready: kafkaReady, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+					{Name: ContainerName, Ready: kafkaReady, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 					{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}},
 				},
 			},
@@ -3228,7 +3228,7 @@ func TestUpdateBrokerPodLabelsPreservesForeignLabels(t *testing.T) {
 					"spec-remove":            "drop-me",
 				},
 			},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		}
 		current := lastApplied.DeepCopy()
 		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(current))
@@ -3293,7 +3293,7 @@ func TestReconcileKafkaPodRechecksDirectClientOnEmptyCache(t *testing.T) {
 			Labels:       brokerTestLabels(cluster.Name, "0"),
 		},
 		Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}},
+			Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
 		},
 	}
 	setClusterControllerOwnerRef(desiredPod, cluster)
@@ -3351,7 +3351,7 @@ func TestReconcileKafkaPvcDiskSwapEqualPVCCount(t *testing.T) {
 				Namespace: cluster.Namespace,
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning},
 		}
 		setClusterControllerOwnerRef(pod0, cluster)
@@ -3392,7 +3392,7 @@ func TestReconcileKafkaPvcDiskSwapEqualPVCCount(t *testing.T) {
 				UID:       "uid-failed",
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 		}
 		setClusterControllerOwnerRef(failedPod0, cluster)
@@ -3459,7 +3459,7 @@ func TestReconcileKafkaPodRackAwarenessOwnershipRules(t *testing.T) {
 				Labels:       brokerTestLabels(cluster.Name, "0"),
 			},
 			Spec: corev1.PodSpec{
-				Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}},
+				Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
 			},
 		}
 		pod := desiredPod.DeepCopy()
@@ -3628,7 +3628,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 				UID:       "pod-0-uid",
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 		}
 		setClusterControllerOwnerRef(pod0, cluster)

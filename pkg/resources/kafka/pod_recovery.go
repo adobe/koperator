@@ -80,7 +80,7 @@ func (r *Reconciler) collectBrokerPodStates(pods []corev1.Pod) brokerPodStates {
 		} else if isNeverStartedPendingBrokerPod(pod) {
 			states.neverStartedPending[brokerID] = pod
 		}
-		if k8sutil.IsPodContainsTerminatedOtherContainer(pod, kafkaContainerName) {
+		if k8sutil.IsPodContainsTerminatedOtherContainer(pod, ContainerName) {
 			states.stoppedHelper[brokerID] = struct{}{}
 		}
 	}
@@ -91,7 +91,7 @@ func (r *Reconciler) collectBrokerPodStates(pods []corev1.Pod) brokerPodStates {
 // Helper containers are excluded so a helper exit does not trigger immediate broker replacement.
 func isBrokerPodFailed(pod *corev1.Pod) bool {
 	return pod.Status.Phase == corev1.PodFailed ||
-		k8sutil.IsPodContainsTerminatedContainerByName(pod, kafkaContainerName)
+		k8sutil.IsPodContainsTerminatedContainerByName(pod, ContainerName)
 }
 
 func isNativeSidecarInitContainer(initContainers []corev1.Container, name string) bool {
@@ -122,7 +122,7 @@ func isNeverStartedPendingBrokerPod(pod *corev1.Pod) bool {
 		}
 	}
 	for _, cs := range pod.Status.ContainerStatuses {
-		if cs.Name != kafkaContainerName {
+		if cs.Name != ContainerName {
 			continue
 		}
 		if cs.State.Running != nil ||
@@ -147,7 +147,7 @@ func scheduledPendingPodHasBlockedStartup(pod *corev1.Pod) bool {
 		}
 	}
 	for _, cs := range pod.Status.ContainerStatuses {
-		if cs.Name != kafkaContainerName {
+		if cs.Name != ContainerName {
 			continue
 		}
 		if cs.State.Waiting != nil && isBlockedWaitingReason(cs.State.Waiting.Reason) {
@@ -196,7 +196,7 @@ func (r *Reconciler) classifyBrokerPodUpdate(log logr.Logger, desiredPod, curren
 	brokerID := currentPod.Labels[banzaiv1beta1.BrokerIdLabelKey]
 	brokerState := r.KafkaCluster.Status.BrokersState[brokerID]
 	podTainted := r.isPodTainted(log, currentPod)
-	stoppedHelper := !isBrokerPodFailed(currentPod) && k8sutil.IsPodContainsTerminatedOtherContainer(currentPod, kafkaContainerName)
+	stoppedHelper := !isBrokerPodFailed(currentPod) && k8sutil.IsPodContainsTerminatedOtherContainer(currentPod, ContainerName)
 	decision := brokerPodUpdateDecision{
 		patchBytes:    patchBytes,
 		specIntentErr: specIntentErr,

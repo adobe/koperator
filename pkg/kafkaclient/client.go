@@ -74,6 +74,8 @@ type KafkaClient interface {
 	// ActiveController returns the ID of the active controller. The controller of DescribeCluster is any broker in a KRaft
 	// cluster, which forwards requests.
 	ActiveController(kRaft bool) (int32, error)
+	// UnregisterBroker makes a KRaft cluster forget a broker. Kafka does not check that the broker is gone.
+	UnregisterBroker(brokerID int32) error
 
 	// ReplicaHealth returns both sets of broker IDs from the same validated metadata snapshot.
 	ReplicaHealth() (offline, outOfSync []int32, err error)
@@ -264,6 +266,7 @@ func (k *kafkaClient) ActiveController(kRaft bool) (int32, error) {
 	// Nobody depends on the answer, so do not wait long for it.
 	ctx, cancel := context.WithTimeout(context.Background(), min(k.timeout, kafkaStartupTimeout))
 	defer cancel()
+	// The same request as describeMetadataQuorum of the Kafka admin client. Kafka accepts only this topic.
 	req := kmsg.NewPtrDescribeQuorumRequest()
 	req.Topics = []kmsg.DescribeQuorumRequestTopic{{Topic: "__cluster_metadata",
 		Partitions: []kmsg.DescribeQuorumRequestTopicPartition{{Partition: 0}}}}
@@ -279,6 +282,22 @@ func (k *kafkaClient) ActiveController(kRaft bool) (int32, error) {
 	}
 	quorum := response.Topics[0].Partitions[0]
 	return quorum.LeaderID, kerr.ErrorForCode(quorum.ErrorCode)
+}
+
+func (k *kafkaClient) UnregisterBroker(brokerID int32) error {
+	ctx, cancel := k.requestContext()
+	defer cancel()
+	req := kmsg.NewPtrUnregisterBrokerRequest()
+	req.BrokerID = brokerID
+	response, err := req.RequestWith(ctx, k.client)
+	if err != nil {
+		return err
+	}
+	// It is not registered after an earlier call, or if it is only a controller.
+	if err := kerr.ErrorForCode(response.ErrorCode); err != nil && !errors.Is(err, kerr.BrokerIDNotRegistered) {
+		return err
+	}
+	return nil
 }
 
 func brokerMetadataRequest() *kmsg.MetadataRequest {

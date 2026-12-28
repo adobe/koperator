@@ -252,7 +252,7 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 				log.Info("Cruise Control task running, requeuing", "error", err.Error())
 				return ctrl.Result{RequeueAfter: requeueAfter}, nil
 			case errors.As(err, &backoffErr):
-				log.Info("broker pod replacement is delayed", "requeueAfter", backoffErr.RequeueAfter)
+				log.Info("will reconcile again", "reason", err.Error(), "requeueAfter", backoffErr.RequeueAfter)
 				if recoveryBackoffRequeue == 0 || backoffErr.RequeueAfter < recoveryBackoffRequeue {
 					recoveryBackoffRequeue = backoffErr.RequeueAfter
 				}

@@ -405,7 +405,7 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 		return err
 	}
 
-	if err := result.end(len(r.pass.retained) > 0); err != nil {
+	if err := result.end(len(r.pass.retained) > 0 || r.pass.unregisterErr != nil); err != nil {
 		return err
 	}
 
@@ -1002,42 +1002,56 @@ func (r *Reconciler) deleteRemovedBroker(ctx context.Context, brokerID string, b
 		return err
 	}
 
-	drained := r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlState == banzaiv1beta1.GracefulDownscaleSucceeded
-	deletePod := func() error {
-		if broker == nil {
-			return nil
+	if broker != nil {
+		// Record first that the broker is drained: a pod that cannot be deleted, or a status that stays, then does not
+		// fall back to Cruise Control.
+		if r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlState != banzaiv1beta1.GracefulDownscaleSucceeded {
+			if err := k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetGracefulActionState(
+				banzaiv1beta1.GracefulActionState{CruiseControlState: banzaiv1beta1.GracefulDownscaleSucceeded}), log); err != nil {
+				return errors.WrapIfWithDetails(err, "could not update status for broker", "id", brokerID)
+			}
 		}
 		if err := r.Delete(ctx, broker, client.Preconditions{UID: &broker.UID}); err != nil {
-			if apierrors.IsNotFound(err) {
-				log.Info(fmt.Sprintf("Pod for Broker %s not found. Continue", brokerID))
-			} else {
+			if !apierrors.IsNotFound(err) {
 				return errors.WrapIfWithDetails(err, "could not delete broker", "id", brokerID)
 			}
+			log.Info(fmt.Sprintf("Pod for Broker %s not found. Continue", brokerID))
 		} else {
 			log.Info("broker pod deleted", banzaiv1beta1.BrokerIdLabelKey, brokerID, "pod", broker.GetName())
 		}
-		return nil
 	}
 
-	// Keep GracefulDownscaleSucceeded until the Pod is gone so a failed Pod delete
-	// does not fall back to Cruise Control; podless cleanup retries a failed status delete.
-	if drained {
-		if err := deletePod(); err != nil {
-			return err
+	if r.KafkaCluster.Spec.KRaftMode {
+		if broker != nil {
+			// Kafka may only forget a broker that is gone. The status stays until a reconcile finds no pod.
+			return nil
+		}
+		if err := r.unregisterBroker(brokerID); err != nil {
+			// The status stays, and the reconcile ends with a requeue to try again.
+			log.Error(err, "could not unregister the removed broker from Kafka", banzaiv1beta1.BrokerIdLabelKey, brokerID)
+			r.pass.unregisterErr = err
+			return nil
 		}
 	}
 
 	if err := k8sutil.DeleteBrokerStatus(r.Client, brokerID, r.KafkaCluster, log); err != nil {
 		return errors.WrapIfWithDetails(err, "could not delete status for broker", "id", brokerID)
 	}
-
-	if !drained {
-		if err := deletePod(); err != nil {
-			return err
-		}
-	}
-
 	return nil
+}
+
+// unregisterBroker makes Kafka forget a removed broker. A registration that stays can block a later upgrade of the
+// feature versions.
+func (r *Reconciler) unregisterBroker(brokerID string) error {
+	id, err := strconv.ParseInt(brokerID, 10, 32)
+	if err != nil {
+		return err
+	}
+	kClient, err := r.kafkaClient()
+	if err != nil {
+		return err
+	}
+	return kClient.UnregisterBroker(int32(id))
 }
 
 func (r *Reconciler) availableBrokersFromCruiseControl(ctx context.Context, log logr.Logger) ([]string, error) {
@@ -1163,17 +1177,11 @@ func (r *Reconciler) deleteControlledBrokerPVC(ctx context.Context, pvc *corev1.
 }
 
 func (r *Reconciler) deleteBrokerPodPVCs(ctx context.Context, brokerID string, log logr.Logger) error {
-	matchingLabels := client.MatchingLabels(
-		apiutil.MergeLabels(
-			apiutil.LabelsForKafka(r.KafkaCluster.Name),
-			map[string]string{banzaiv1beta1.BrokerIdLabelKey: brokerID},
-		),
-	)
-	var pvcList corev1.PersistentVolumeClaimList
-	if err := r.DirectClient.List(ctx, &pvcList, client.InNamespace(r.KafkaCluster.Namespace), matchingLabels); err != nil {
-		return errors.WrapIfWithDetails(err, "could not list pvcs for broker", "id", brokerID)
+	pvcs, err := r.brokerPVCs(ctx, brokerID)
+	if err != nil {
+		return err
 	}
-	clusterPVCs := kafkautils.FilterClusterDataPVCs(pvcList.Items, r.KafkaCluster)
+	clusterPVCs := kafkautils.FilterClusterDataPVCs(pvcs, r.KafkaCluster)
 	for i := range clusterPVCs {
 		pvc := &clusterPVCs[i]
 		if err := r.deleteControlledBrokerPVC(ctx, pvc, brokerID, log); err != nil {
@@ -2035,6 +2043,10 @@ func (r *Reconciler) finishDiskRemoval(ctx context.Context, pvc *corev1.Persiste
 		}
 		// The broker listed its replicas, so it is serving and another drain can do better.
 		r.diskDrainBackoff.GC()
+		// The finished operation can be deleted already, because of its ttlSecondsAfterFinished.
+		if r.diskDrainBackoff.IsInBackOffSinceUpdate(drainID, r.now()) {
+			return false, nil
+		}
 		mayStart, err := r.mayStartNewDrain(ctx, ref, max(drainRetryBackoff, r.diskDrainBackoff.Get(drainID)))
 		if err != nil || !mayStart {
 			return false, err
@@ -2421,8 +2433,8 @@ func (r *Reconciler) controllersBlockingKRaftQuorum(managedPods []corev1.Pod, cu
 	if !r.KafkaCluster.Spec.KRaftMode || currentPod.Labels[banzaiv1beta1.IsControllerNodeKey] != configValueTrue {
 		return nil
 	}
-	currentHasStoppedHelper := k8sutil.IsPodContainsTerminatedOtherContainer(currentPod, kafkaContainerName)
-	if currentHasStoppedHelper && !isContainerReady(currentPod, kafkaContainerName) {
+	currentHasStoppedHelper := k8sutil.IsPodContainsTerminatedOtherContainer(currentPod, ContainerName)
+	if currentHasStoppedHelper && !isContainerReady(currentPod, ContainerName) {
 		return nil
 	}
 
@@ -2466,8 +2478,8 @@ func isControllerPodReadyForQuorum(pod *corev1.Pod, allowPeerStoppedHelper bool)
 		return true
 	}
 	return allowPeerStoppedHelper &&
-		k8sutil.IsPodContainsTerminatedOtherContainer(pod, kafkaContainerName) &&
-		isContainerReady(pod, kafkaContainerName)
+		k8sutil.IsPodContainsTerminatedOtherContainer(pod, ContainerName) &&
+		isContainerReady(pod, ContainerName)
 }
 
 func isContainerReady(pod *corev1.Pod, containerName string) bool {

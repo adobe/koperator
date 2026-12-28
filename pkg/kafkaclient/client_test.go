@@ -357,12 +357,12 @@ func TestClientSurvivesTheRestartOfEachBroker(t *testing.T) {
 	require.Less(t, time.Since(started), 10*time.Second)
 }
 
-// supportDescribeQuorum makes the fake cluster, which does not know the request, list it as supported.
-func supportDescribeQuorum(cluster *kfake.Cluster) {
+// supportKRaftRequests makes the fake cluster, which does not know these requests, list them as supported.
+func supportKRaftRequests(cluster *kfake.Cluster) {
 	cluster.ControlKey(int16(kmsg.ApiVersions), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
 		response := req.ResponseKind().(*kmsg.ApiVersionsResponse)
-		for _, key := range []kmsg.Key{kmsg.ApiVersions, kmsg.Metadata, kmsg.DescribeQuorum} {
+		for _, key := range []kmsg.Key{kmsg.ApiVersions, kmsg.Metadata, kmsg.DescribeQuorum, kmsg.UnregisterBroker} {
 			response.ApiKeys = append(response.ApiKeys, kmsg.ApiVersionsResponseApiKey{ApiKey: int16(key), MaxVersion: 1})
 		}
 		return response, nil, true
@@ -373,7 +373,7 @@ func TestClientDoesNotWaitForeverForAFrozenBroker(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1))
-		supportDescribeQuorum(cluster)
+		supportKRaftRequests(cluster)
 		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		release := make(chan struct{})
 		defer close(release)
@@ -395,7 +395,7 @@ func TestClientDoesNotWaitForeverForAFrozenBroker(t *testing.T) {
 func TestActiveController(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	t.Cleanup(cluster.Close)
-	supportDescribeQuorum(cluster)
+	supportKRaftRequests(cluster)
 	client := openTestClient(t, cluster)
 	id, err := client.ActiveController(false)
 	require.NoError(t, err)
@@ -417,4 +417,24 @@ func TestActiveController(t *testing.T) {
 	errorCode = kerr.NotLeaderForPartition.Code
 	_, err = client.ActiveController(true)
 	require.ErrorIs(t, err, kerr.NotLeaderForPartition)
+}
+
+func TestUnregisterBroker(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	supportKRaftRequests(cluster)
+	client := openTestClient(t, cluster)
+	for _, tc := range []struct{ answer, want error }{
+		{nil, nil}, {kerr.BrokerIDNotRegistered, nil}, {kerr.ClusterAuthorizationFailed, kerr.ClusterAuthorizationFailed},
+	} {
+		cluster.ControlKey(int16(kmsg.UnregisterBroker), func(req kmsg.Request) (kmsg.Response, error, bool) {
+			require.Equal(t, int32(4), req.(*kmsg.UnregisterBrokerRequest).BrokerID)
+			response := req.ResponseKind().(*kmsg.UnregisterBrokerResponse)
+			if tc.answer != nil {
+				response.ErrorCode = tc.answer.(*kerr.Error).Code
+			}
+			return response, nil, true
+		})
+		require.ErrorIs(t, client.UnregisterBroker(4), tc.want)
+	}
 }

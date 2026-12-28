@@ -144,7 +144,7 @@ func describePassError(err error) string {
 	var backoff errorfactory.BrokerRecoveryBackoff
 	if errors.As(err, &backoff) {
 		what := "backoff"
-		if strings.Contains(backoff.Error(), "kept broker data") {
+		if strings.Contains(backoff.Error(), "removal of brokers or disks") {
 			what = "retained data"
 		}
 		parts = append(parts, what+" "+backoff.RequeueAfter.String())
@@ -237,7 +237,7 @@ func runPass(t *testing.T, outcomes passOutcomes) (v1beta1.KafkaClusterStatus, e
 	if outcomes.deferred {
 		removed := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "3")},
-			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		}
 		createPod("3", corev1.PodRunning, removed)
 	}

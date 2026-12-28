@@ -69,7 +69,7 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 				UID:       "uid-0",
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:old"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:old"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning},
 		}
 		setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -83,7 +83,7 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 				UID:       "uid-1",
 				Labels:    brokerTestLabels(cluster.Name, "1"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 		}
 		setClusterControllerOwnerRef(failedPod1, cluster)
@@ -97,7 +97,7 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 				UID:       "uid-2",
 				Labels:    brokerTestLabels(cluster.Name, "2"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning},
 		}
 		setClusterControllerOwnerRef(removedPod2, cluster)
@@ -174,7 +174,7 @@ func TestFailedPodOfRemovedBrokerRecoveredToContinueDownscale(t *testing.T) {
 			UID:       "uid-0",
 			Labels:    brokerTestLabels(cluster.Name, "0"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -187,7 +187,7 @@ func TestFailedPodOfRemovedBrokerRecoveredToContinueDownscale(t *testing.T) {
 			UID:       "uid-1",
 			Labels:    brokerTestLabels(cluster.Name, "1"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 	}
 	setClusterControllerOwnerRef(failedPod1, cluster)
@@ -295,7 +295,7 @@ func TestFailedBrokerRemovedFromSpecTransitionsToGracefulDownscaleRequired(t *te
 					UID:       "uid-0",
 					Labels:    brokerTestLabels(cluster.Name, "0"),
 				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 				Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 			}
 			setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -307,7 +307,7 @@ func TestFailedBrokerRemovedFromSpecTransitionsToGracefulDownscaleRequired(t *te
 					UID:       "uid-1-failed",
 					Labels:    brokerTestLabels(cluster.Name, "1"),
 				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 				Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 			}
 			setClusterControllerOwnerRef(failedPod1, cluster)
@@ -430,7 +430,7 @@ func TestFailedRemovedBrokerDeletedDirectly(t *testing.T) {
 					Labels:    labels,
 				},
 				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}},
+					Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
 					Volumes: []corev1.Volume{{
 						Name: kafkaDataVolumeMount + "0",
 						VolumeSource: corev1.VolumeSource{
@@ -471,6 +471,8 @@ func TestFailedRemovedBrokerDeletedDirectly(t *testing.T) {
 				"failed pod outside spec must be deleted directly")
 			require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{})),
 				"PVC of directly deleted broker must be deleted")
+			// In KRaft mode, the status goes once the pod is gone.
+			require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 			var latest v1beta1.KafkaCluster
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
 			_, stillInStatus := latest.Status.BrokersState["1"]
@@ -1006,7 +1008,7 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 		require.False(t, exists, "podless cleanup must remove drained broker status on retry")
 	})
 
-	t.Run("non-drained broker deletes status before Pod so failed status deletion keeps Pod for retry", func(t *testing.T) {
+	t.Run("non-drained broker is recorded as drained before its Pod is deleted, so a failed status update keeps the Pod for retry", func(t *testing.T) {
 		t.Parallel()
 		cluster := newRecoveryTestCluster(0)
 		cluster.Spec.KRaftMode = true
@@ -1044,18 +1046,19 @@ func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = newCCFactory(t)
 
-		// Pass 1: status delete fails before Pod delete; both Pod and status stay so the next pass can retry.
+		// Pass 1: the status update fails before the Pod delete; both Pod and status stay so the next pass can retry.
 		require.Error(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}),
-			"non-drained broker Pod must stay when status deletion fails")
+			"non-drained broker Pod must stay when the status update fails")
 		var latest v1beta1.KafkaCluster
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
 		require.Contains(t, latest.Status.BrokersState, "1")
 
-		// Pass 2: retry deletes status and Pod.
+		// Pass 2: the retry deletes the Pod. Pass 3 finds it gone and deletes the status.
 		r.KafkaCluster = &latest
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})))
+		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
 		require.NotContains(t, latest.Status.BrokersState, "1")
 	})
@@ -1093,7 +1096,7 @@ func TestLeavingBrokerWithDrainingDiskPreservesVolumeAndLogDirsOnRecovery(t *tes
 			UID:       "uid-0",
 			Labels:    brokerTestLabels(cluster.Name, "0"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -1105,7 +1108,7 @@ func TestLeavingBrokerWithDrainingDiskPreservesVolumeAndLogDirsOnRecovery(t *tes
 			UID:       "uid-1-failed",
 			Labels:    brokerTestLabels(cluster.Name, "1"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 	}
 	setClusterControllerOwnerRef(failedPod1, cluster)
@@ -1195,7 +1198,7 @@ func TestHeadlessRemovedBrokerWithStoppedHelperNotRestored(t *testing.T) {
 			UID:       "uid-0",
 			Labels:    brokerTestLabels(cluster.Name, "0"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -1211,7 +1214,7 @@ func TestHeadlessRemovedBrokerWithStoppedHelperNotRestored(t *testing.T) {
 			Subdomain:     fmt.Sprintf(kafkautils.HeadlessServiceTemplate, cluster.Name),
 			RestartPolicy: corev1.RestartPolicyNever,
 			Containers: []corev1.Container{
-				{Name: kafkaContainerName, Image: "kafka:3.9.0"},
+				{Name: ContainerName, Image: "kafka:3.9.0"},
 				{Name: "helper", Image: "helper:v1"},
 			},
 		},
@@ -1219,7 +1222,7 @@ func TestHeadlessRemovedBrokerWithStoppedHelperNotRestored(t *testing.T) {
 			Phase:      corev1.PodRunning,
 			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
 			ContainerStatuses: []corev1.ContainerStatus{
-				{Name: kafkaContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+				{Name: ContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 				{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
 			},
 		},
@@ -1307,7 +1310,7 @@ func TestLeavingBrokerWithStoppedHelperStaysReachable(t *testing.T) {
 					Subdomain:     tc.podSubdomain,
 					RestartPolicy: corev1.RestartPolicyNever,
 					Containers: []corev1.Container{
-						{Name: kafkaContainerName, Image: "kafka:3.9.0"},
+						{Name: ContainerName, Image: "kafka:3.9.0"},
 						{Name: "helper", Image: "helper:v1"},
 					},
 				},
@@ -1315,7 +1318,7 @@ func TestLeavingBrokerWithStoppedHelperStaysReachable(t *testing.T) {
 					Phase:      corev1.PodRunning,
 					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
 					ContainerStatuses: []corev1.ContainerStatus{
-						{Name: kafkaContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+						{Name: ContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 						{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
 					},
 				},
@@ -1378,7 +1381,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 							return l
 						}(),
 					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 				}
 				setClusterControllerOwnerRef(ctrlPod, cluster)
 
@@ -1389,7 +1392,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 						UID:       "uid-11",
 						Labels:    brokerTestLabels(cluster.Name, "11"),
 					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 				}
 				setClusterControllerOwnerRef(drainedPod, cluster)
 
@@ -1400,7 +1403,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 						UID:       "uid-12",
 						Labels:    brokerTestLabels(cluster.Name, "12"),
 					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 				}
 				setClusterControllerOwnerRef(upscalingPod, cluster)
 
@@ -1411,7 +1414,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 						UID:       "uid-13",
 						Labels:    brokerTestLabels(cluster.Name, "13"),
 					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 				}
 				setClusterControllerOwnerRef(noStatePod, cluster)
 
@@ -1451,8 +1454,10 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 
 				var latest v1beta1.KafkaCluster
 				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-				require.NotContains(t, latest.Status.BrokersState, "10")
-				require.NotContains(t, latest.Status.BrokersState, "11")
+				for _, id := range []string{"10", "11"} {
+					require.Equal(t, v1beta1.GracefulDownscaleSucceeded, latest.Status.BrokersState[id].GracefulActionState.CruiseControlState,
+						"the status stays until the next pass finds the pod gone")
+				}
 				require.Contains(t, latest.Status.BrokersState, "12")
 			})
 		}
@@ -1480,7 +1485,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 					return l
 				}(),
 			},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 		}
 		setClusterControllerOwnerRef(ctrlPod, cluster)
 
@@ -1491,7 +1496,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 				UID:       "uid-11",
 				Labels:    brokerTestLabels(cluster.Name, "11"),
 			},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 		}
 		setClusterControllerOwnerRef(drainedPod, cluster)
 
@@ -1550,7 +1555,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 						UID:       "uid-13",
 						Labels:    brokerTestLabels(cluster.Name, "13"),
 					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 				}
 				setClusterControllerOwnerRef(orphanPod, cluster)
 
@@ -1568,7 +1573,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 								return l
 							}(),
 						},
-						Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName}}},
+						Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
 					}
 					setClusterControllerOwnerRef(ctrlPod, cluster)
 					objs = append(objs, ctrlPod)
@@ -1632,7 +1637,7 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 				Labels:     brokerTestLabels(cluster.Name, brokerID),
 				Finalizers: finalizers,
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning},
 		}
 		setClusterControllerOwnerRef(p, cluster)
@@ -1841,7 +1846,7 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 				UID:       "uid-0",
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 		}
 		setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -1856,7 +1861,7 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 					UID:       "uid-1-failed",
 					Labels:    brokerTestLabels(cluster.Name, "1"),
 				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 				Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 			}
 			setClusterControllerOwnerRef(failedPod1, cluster)
@@ -1942,7 +1947,7 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 				UID:       "uid-0-failed",
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 		}
 		setClusterControllerOwnerRef(failedPod0, cluster)
@@ -2015,7 +2020,7 @@ func TestLeavingBrokerWithPVCAndEmptyDirRestoresAndMountsBoth(t *testing.T) {
 			UID:       "uid-0",
 			Labels:    brokerTestLabels(cluster.Name, "0"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -2044,7 +2049,7 @@ func TestLeavingBrokerWithPVCAndEmptyDirRestoresAndMountsBoth(t *testing.T) {
 	}
 	var kafkaContainer *corev1.Container
 	for i := range pod1.Spec.Containers {
-		if pod1.Spec.Containers[i].Name == kafkaContainerName {
+		if pod1.Spec.Containers[i].Name == ContainerName {
 			kafkaContainer = &pod1.Spec.Containers[i]
 			break
 		}
@@ -2105,7 +2110,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 				UID:       "uid-0",
 				Labels:    brokerTestLabels(cluster.Name, "0"),
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 		}
 		setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -2197,7 +2202,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 					UID:       "uid-0-failed",
 					Labels:    brokerTestLabels(cluster.Name, "0"),
 				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 				Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 			}
 			setClusterControllerOwnerRef(failedPod0, cluster)
@@ -2275,7 +2280,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 						UID:       "uid-0-failed",
 						Labels:    brokerTestLabels(cluster.Name, "0"),
 					},
-					Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+					Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 					Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 				}
 				setClusterControllerOwnerRef(failedPod0, cluster)
@@ -2367,7 +2372,7 @@ func TestLeavingBrokerWithRemovedConfigGroupDoesNotBlockRecovery(t *testing.T) {
 			UID:       "uid-0-failed",
 			Labels:    brokerTestLabels(cluster.Name, "0"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
 	}
 	setClusterControllerOwnerRef(failedPod0, cluster)
@@ -2499,7 +2504,7 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 				Labels:     brokerTestLabels(cluster.Name, "1"),
 				Finalizers: []string{"test.koperator.io/hold"},
 			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning},
 		}
 		setClusterControllerOwnerRef(pod1, cluster)
@@ -2564,7 +2569,7 @@ func newLeavingBrokerClusterFixture(t *testing.T, configure func(*v1beta1.KafkaC
 			UID:       "uid-0",
 			Labels:    brokerTestLabels(cluster.Name, "0"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	setClusterControllerOwnerRef(healthyPod0, cluster)
@@ -2638,7 +2643,7 @@ func TestCruiseControlOutageMarksTerminatingPodAndRestoresNextPass(t *testing.T)
 			Labels:     brokerTestLabels(cluster.Name, "1"),
 			Finalizers: []string{"test.koperator.io/hold"},
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	setClusterControllerOwnerRef(terminatingPod1, cluster)
@@ -2651,7 +2656,7 @@ func TestCruiseControlOutageMarksTerminatingPodAndRestoresNextPass(t *testing.T)
 			UID:       "uid-2",
 			Labels:    brokerTestLabels(cluster.Name, "2"),
 		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	setClusterControllerOwnerRef(runningPod2, cluster)
@@ -3113,7 +3118,7 @@ func TestLeavingBrokerScheduledPendingPodWaitsGraceThenReplaces(t *testing.T) {
 			LastTransitionTime: metav1.NewTime(scheduledAt),
 		}},
 		ContainerStatuses: []corev1.ContainerStatus{{
-			Name:  kafkaContainerName,
+			Name:  ContainerName,
 			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}},
 		}},
 	}
@@ -3329,7 +3334,7 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 						UID:       "uid-1-pending",
 						Labels:    brokerTestLabels(cluster.Name, "1"),
 					},
-					Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: kafkaContainerName, Image: "kafka:3.9.0"}}},
+					Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
 					Status: corev1.PodStatus{Phase: corev1.PodPending},
 				}
 				setClusterControllerOwnerRef(pendingPod1, cluster)
@@ -3368,7 +3373,7 @@ func TestLeavingBrokerDynamicKRaftQuorumFormatEnv(t *testing.T) {
 
 	findEnv := func(pod *corev1.Pod, name string) (string, bool) {
 		for _, c := range pod.Spec.Containers {
-			if c.Name != kafkaContainerName {
+			if c.Name != ContainerName {
 				continue
 			}
 			for _, env := range c.Env {

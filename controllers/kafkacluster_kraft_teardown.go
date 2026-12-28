@@ -30,6 +30,7 @@ import (
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/resources/kafka"
 )
 
 const (
@@ -120,7 +121,7 @@ func (r *KafkaClusterReconciler) shutdownBrokerPods(
 
 func kafkaExited(pod *corev1.Pod) bool {
 	return slices.ContainsFunc(pod.Status.ContainerStatuses, func(status corev1.ContainerStatus) bool {
-		return status.Name == "kafka" &&
+		return status.Name == kafka.ContainerName &&
 			status.State.Terminated != nil &&
 			status.State.Terminated.Reason != containerStatusUnknownReason
 	})
