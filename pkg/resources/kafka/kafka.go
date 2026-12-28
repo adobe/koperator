@@ -107,6 +107,8 @@ const (
 	nonControllerBrokerReconcilePriority
 	// controllerBrokerReconcilePriority the priority used for controller broker used to define its priority in the reconciliation order
 	controllerBrokerReconcilePriority
+	// brokerOnlyReconcilePriority the priority used for running KRaft nodes that cannot become the controller
+	brokerOnlyReconcilePriority
 )
 
 // Reconciler implements the Component Reconciler
@@ -345,9 +347,11 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 		}
 	}
 
-	// The controller is not taken into account when the brokers are reordered. In KRaft mode (KIP-590) the admin client
-	// cannot tell which node is the active controller, and its followers fail over without a lengthy reload.
+	// A pass that restarts no broker does not need to know the controller.
 	controllerID := int32(-1)
+	if !result.recoveryOnly() {
+		controllerID = r.activeController(brokerPods.Items, log)
+	}
 
 	quorumVoters, quorumBootstrapServers, standaloneBootstrapControllerID, err := r.reconcileKRaftQuorum(ctx, log,
 		controllerIntListenerStatuses, hasControllerNodes, brokerPods.Items)
@@ -364,7 +368,7 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 		brokerPodsForRecoveryCheck[id] = struct{}{}
 	}
 
-	reorderedBrokers := reorderBrokers(podStates.existing, brokerPodsForRecoveryCheck, podStates.stoppedHelper, boundPersistentVolumeClaims, r.KafkaCluster.Spec.Brokers, r.KafkaCluster.Status.BrokersState, controllerID, log)
+	reorderedBrokers := reorderBrokers(podStates.existing, brokerPodsForRecoveryCheck, podStates.stoppedHelper, boundPersistentVolumeClaims, r.KafkaCluster.Spec.Brokers, r.KafkaCluster.Status.BrokersState, controllerID, r.brokerOnlyNodes(), log)
 
 	if err := r.publishNotReadyBrokers(ctx, result.recoveryOnly()); err != nil {
 		return err
@@ -522,6 +526,36 @@ func (r *Reconciler) desiredBrokerPVCs() (map[string][]*corev1.PersistentVolumeC
 	}
 
 	return brokersVolumes, hasControllerNodes, nil
+}
+
+// activeController returns the ID of the active controller, or -1 if it is not known. That only affects the order of the
+// restarts, so an error does not stop the reconcile.
+func (r *Reconciler) activeController(brokerPods []corev1.Pod, log logr.Logger) int32 {
+	// Do not wait for Kafka while the cluster is created.
+	if !slices.ContainsFunc(brokerPods, func(pod corev1.Pod) bool { return isPodServing(&pod) }) {
+		return -1
+	}
+	kClient, err := r.kafkaClient()
+	if err != nil {
+		return -1
+	}
+	controllerID, err := kClient.ActiveController(r.KafkaCluster.Spec.KRaftMode)
+	if err != nil {
+		log.Info("could not determine the active controller, so it may not be restarted last", "error", err.Error())
+		return -1
+	}
+	return controllerID
+}
+
+// brokerOnlyNodes returns the IDs of the KRaft nodes that cannot become the active controller.
+func (r *Reconciler) brokerOnlyNodes() map[string]bool {
+	ids := map[string]bool{}
+	for _, broker := range r.KafkaCluster.Spec.Brokers {
+		if config, err := broker.GetBrokerConfig(r.KafkaCluster.Spec); err == nil && r.KafkaCluster.Spec.KRaftMode && config.IsBrokerOnlyNode() {
+			ids[strconv.Itoa(int(broker.Id))] = true
+		}
+	}
+	return ids
 }
 
 // reconcileKRaftQuorum keeps the cluster ID and the bootstrap state of the quorum in the status, and returns the
@@ -2567,11 +2601,13 @@ func firstBrokerOutsideSpec(runningBrokers map[string]struct{}, reorderedBrokers
 }
 
 // reorderBrokers returns the KafkaCluster brokers list reordered for reconciliation such that:
-//   - the controller broker is reconciled last
+//   - the active controller is reconciled last, so that a rolling upgrade moves the controller only once
+//   - in KRaft mode, the nodes that cannot become the controller come after the active controller
 //   - prioritize leaving brokers with an incomplete downscale whose pod is missing or queued for a recovery check (failed or never-started Pending, including while starting) so downscale can continue
 //   - prioritize upscale in order to allow upscaling the cluster even when there is a stuck RU
 //   - prioritize missing, failed, and never-started Pending broker pods ahead of stopped-helper pods and healthy brokers so recovery runs before rolling-upgrade checks
-func reorderBrokers(runningBrokers, brokerPodsForRecoveryCheck, stoppedHelperBrokerPods, boundPersistentVolumeClaims map[string]struct{}, desiredBrokers []banzaiv1beta1.Broker, brokersState map[string]banzaiv1beta1.BrokerState, controllerBrokerID int32, log logr.Logger) []banzaiv1beta1.Broker {
+func reorderBrokers(runningBrokers, brokerPodsForRecoveryCheck, stoppedHelperBrokerPods, boundPersistentVolumeClaims map[string]struct{}, desiredBrokers []banzaiv1beta1.Broker, brokersState map[string]banzaiv1beta1.BrokerState, controllerBrokerID int32,
+	brokerOnlyNodes map[string]bool, log logr.Logger) []banzaiv1beta1.Broker {
 	brokersReconcilePriority := make(map[string]brokerReconcilePriority, len(desiredBrokers))
 	missingBrokerDownScaleRunning := make(map[string]struct{})
 	desiredBrokerIDs := util.SpecBrokerIDs(desiredBrokers)
@@ -2621,6 +2657,8 @@ func reorderBrokers(runningBrokers, brokerPodsForRecoveryCheck, stoppedHelperBro
 			brokersReconcilePriority[brokerID] = stoppedHelperBrokerPodReconcilePriority
 		} else if b.Id == controllerBrokerID {
 			brokersReconcilePriority[brokerID] = controllerBrokerReconcilePriority
+		} else if brokerOnlyNodes[brokerID] {
+			brokersReconcilePriority[brokerID] = brokerOnlyReconcilePriority
 		}
 	}
 
