@@ -97,13 +97,15 @@ The leader election `Lease` is now named `<fullname>-leader-election`, and no lo
 
 The upgrade restarts each broker and controller pod once, because the pods get a readiness check, a shorter DNS cache, and a new way to start the metrics exporter. Writes can still stop for up to a minute during this restart, but not in later rolling upgrades. If `KAFKA_JVM_PERFORMANCE_OPTS` comes from a `Secret` or `ConfigMap`, add `-Dsun.net.inetaddr.ttl=5` there before you upgrade. See [Address cache of the brokers]({{< relref "/docs/operations.md#dns-cache" >}}).
 
+If you upgrade from a release older than 0.34.0, Envoy also restarts once, because its configuration changed in 0.34.0.
+
 ### Metrics exporter and `KAFKA_OPTS` {#metrics-exporter}
 
 You can now set `KAFKA_OPTS` in the `envs` of a broker configuration without switching off the metrics exporter. Set it after the upgrade, because in 0.34.0 it still switches the exporter off.
 
 If your own JVM options start a Prometheus JMX exporter, also a copy of the one from the operator, remove it from them after the upgrade. This is deprecated. It still works, because the operator then adds no exporter, but from 0.37 on Kafka does not start with both. To use your own exporter, see [Use your own metrics exporter]({{< relref "/docs/monitoring/_index.md#own-exporter" >}}).
 
-If you upgrade from a release older than 0.34.0, Envoy also restarts once, because its configuration changed in 0.34.0.
+Until you remove it, start the Kafka tools in a broker pod with `env KAFKA_OPTS= KAFKA_JVM_PERFORMANCE_OPTS= <tool>`. Otherwise they fail with "Address already in use".
 
 ### Orphan deletion with an older operator {#orphan-deletion-before-upgrade}
 

@@ -31,6 +31,8 @@ The following Cruise Control tasks are supported:
 You can follow the progress of the operation through the `KafkaCluster` custom resource's status and through the `CruiseControlOperation` custom resource's status.  
 The following example shows the steps of an `add_broker` (`GracefulUpscale*`) operation, but the same applies for the Kafka cluster `remove_broker` (`GracefulDownScale*`) and `rebalance` (when the `volumeState` is `GracefulDiskRebalance*`) operations.
 
+If your brokers are in several zones, add brokers in all zones at the same time, so that each zone has the same number. With uneven zones, Cruise Control cannot meet both `RackAwareDistributionGoal` and `ReplicaDistributionGoal`, and its self-healing moves the same partitions again and again.
+
 1. Upscale the Kafka cluster by adding a new broker with id "3" into the `KafkaCluster` CR:
 
     ```yaml
