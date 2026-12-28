@@ -238,7 +238,6 @@
       ],
       "matchManagers": [
         "github-actions",
-        "maven",
         "dockerfile",
         "docker-compose",
         "custom.regex",
@@ -260,7 +259,6 @@
       ],
       "matchManagers": [
         "github-actions",
-        "maven",
         "dockerfile",
         "docker-compose",
         "custom.regex",
