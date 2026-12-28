@@ -19,7 +19,7 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - The `ClusterDegraded` state, and `status.degraded`, `status.cruiseControlRetryState` and `status.retainedData`, which
   say why. See [Cluster health](https://github.com/adobe/koperator/blob/main/docs/operations.md#cluster-health) (#435).
 - `Warning` events on the `KafkaCluster`: `DataRetained`, `CruiseControlOperationFailing`, `NodeAccessForbidden` and
-  `EmptyBrokerList` (#435), and `BrokerShutdownWaitExpired` (#415).
+  `EmptyBrokerList` (#435), `BrokerShutdownWaitExpired` (#415), and `JVMOptionIgnored` (#454).
 - Broker pods without the KRaft controller role have a readiness check: they are ready once Kafka accepts connections.
   A broker whose log recovery takes more than 5 minutes shows as down until it is done. The upgrade restarts each of
   these pods once. See
@@ -75,6 +75,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   [Deleting a cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md#deleting-a-cluster) (#415).
 - All Services of the brokers now publish brokers that are not ready, so that a readiness check never cuts off a broker
   that still works. This includes the NodePort and Contour Services, and cannot be turned off (#443).
+- The operator sets `-Dsun.net.inetaddr.ttl=5` for brokers and controllers. It replaces another value in
+  `kafkaJvmPerfOpts` or `KAFKA_JVM_PERFORMANCE_OPTS`, but not one from `valueFrom`, and warns about it once.
+  To use another value, add `KAFKA_OPTS+` with `" -Dsun.net.inetaddr.ttl=10"` to the `envs` of the broker config (#454).
 - An empty `operator.namespaces` still watches all namespaces, but the chart no longer grants read access to the
   `Namespace` objects, which the operator does not need (#415).
 - Upgrading from 0.31.0 or older restarts every broker once, because the start script in the pod changed in 0.32.0, and
@@ -103,6 +106,9 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 
 ### Fixed
 
+- A rolling restart no longer stops writes for up to a minute. Brokers and controllers now cache the address of another
+  pod for 5 seconds instead of 60, so that they find it again after its restart. The upgrade restarts each broker and
+  controller pod once, and the pause can still happen during this restart (#454).
 - The data of a removed broker or disk is deleted only after Kafka confirms that it holds no replicas. Before, a failed,
   ignored or deleted drain could delete the only copy of a partition. See
   [Removing brokers and disks](https://github.com/adobe/koperator/blob/main/docs/operations.md#removing-brokers-and-disks)

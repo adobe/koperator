@@ -20,12 +20,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
-// Events are only for failures that need a person. Each reason has one fixed message, so that Kubernetes counts a
+// Events are only for what needs a person. Each reason has one fixed message, so that Kubernetes counts a
 // repeated event instead of adding one.
 const (
 	eventEmptyBrokerList        = "EmptyBrokerList"
@@ -44,23 +43,31 @@ const (
 	eventBrokerShutdownExpired        = "BrokerShutdownWaitExpired"
 	eventBrokerShutdownExpiredMessage = "a broker pod did not exit in time, so the deletion of the cluster goes on without " +
 		"it: check the pod and its node, see the operator log"
+
+	eventJVMOptionIgnored        = "JVMOptionIgnored"
+	eventJVMOptionIgnoredMessage = "-Dsun.net.inetaddr.ttl in the JVM options is ignored, because the operator always sets " +
+		"it to 5 seconds: remove it from kafkaJvmPerfOpts or KAFKA_JVM_PERFORMANCE_OPTS"
 )
 
 // problemEvents emits a warning event when a problem of a cluster starts, not on every pass. A nil recorder emits
 // nothing.
 type problemEvents struct {
-	current sync.Map // key: cluster and reason, value: what the problem is about
+	current sync.Map // key: UID of the cluster and reason, value: what the problem is about
 }
 
-func (e *problemEvents) set(recorder record.EventRecorder, cluster *v1beta1.KafkaCluster, reason, message, subject string) {
-	key := client.ObjectKeyFromObject(cluster).String() + "/" + reason
+// set reports whether the problem started.
+func (e *problemEvents) set(recorder record.EventRecorder, cluster *v1beta1.KafkaCluster, reason, message, subject string) bool {
+	key := string(cluster.UID) + "/" + reason
 	if subject == "" {
 		e.current.Delete(key)
-		return
+		return false
 	}
-	if previous, found := e.current.Swap(key, subject); (!found || previous != subject) && recorder != nil {
+	previous, found := e.current.Swap(key, subject)
+	started := !found || previous != subject
+	if started && recorder != nil {
 		recorder.Event(cluster, corev1.EventTypeWarning, reason, message)
 	}
+	return started
 }
 
 // keptMoreData reports whether a broker or disk is in now that was not in before.

@@ -113,6 +113,19 @@ func TestEmptyBrokerListStopsTheReconcile(t *testing.T) {
 	}
 }
 
+func TestIgnoredJVMOptionIsReportedOnce(t *testing.T) {
+	ctx := logr.NewContext(context.Background(), logr.Discard())
+	cluster := emptyCluster(v1beta1.KafkaClusterStatus{})
+	cluster.Spec.Brokers = []v1beta1.Broker{
+		{Id: 1, BrokerConfig: &v1beta1.BrokerConfig{KafkaJVMPerfOpts: "-Dsun.net.inetaddr.ttl=60"}}}
+	r, recorder, _ := emptyFixture(t, cluster)
+	for range 3 {
+		_, _ = r.Reconcile(ctx, healthRequest)
+	}
+	require.Len(t, recorder.Events, 1)
+	require.Equal(t, "Warning "+eventJVMOptionIgnored+" "+eventJVMOptionIgnoredMessage, <-recorder.Events)
+}
+
 func TestEmptyClusterCanBeDeleted(t *testing.T) {
 	ctx := logr.NewContext(context.Background(), logr.Discard())
 	cluster := emptyCluster(v1beta1.KafkaClusterStatus{})
