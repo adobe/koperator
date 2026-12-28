@@ -17,7 +17,6 @@ package k8sutil
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
@@ -63,11 +62,6 @@ func TestStatusWriters(t *testing.T) {
 			return UpdateClusterState(c, cr, v1beta1.KafkaClusterRollingUpgrading, logr.Discard())
 		}, func(t *testing.T, cr *v1beta1.KafkaCluster) {
 			require.Equal(t, v1beta1.KafkaClusterRollingUpgrading, cr.Status.State)
-		}},
-		{"rolling upgrade time", func(c client.Client, cr *v1beta1.KafkaCluster) error {
-			return UpdateRollingUpgradeState(c, cr, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), logr.Discard())
-		}, func(t *testing.T, cr *v1beta1.KafkaCluster) {
-			require.Equal(t, "2026-01-02 03:04:05", cr.Status.RollingUpgrade.LastSuccess)
 		}},
 		{"listeners", func(c client.Client, cr *v1beta1.KafkaCluster) error {
 			return UpdateListenerStatuses(context.Background(), c, cr,

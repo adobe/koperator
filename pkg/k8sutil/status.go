@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/client-go/util/retry"
@@ -316,23 +315,6 @@ func UpdateClusterStatus(ctx context.Context, c client.Client, cluster *banzaicl
 	})
 	cluster.TypeMeta = typeMeta
 	return errors.WrapIf(err, "could not update CR state")
-}
-
-// UpdateRollingUpgradeState updates the state of the cluster with rolling upgrade info
-func UpdateRollingUpgradeState(c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, time time.Time, logger logr.Logger) error {
-	timeStamp := time.Format("2006-01-02 15:04:05")
-	err := writeStatus(context.Background(), c, cluster, func(cluster *banzaicloudv1beta1.KafkaCluster) {
-		cluster.Status.RollingUpgrade.LastSuccess = timeStamp
-	}, statusErrors{
-		write:      "could not update rolling upgrade state",
-		read:       readForStatusFailed,
-		writeAgain: "could not update rolling upgrade state",
-	})
-	if err != nil {
-		return err
-	}
-	logger.Info("Rolling upgrade status updated", "status", timeStamp)
-	return nil
 }
 
 func UpdateListenerStatuses(ctx context.Context, c client.Client, cluster *banzaicloudv1beta1.KafkaCluster, intListenerStatuses, extListenerStatuses map[string]banzaicloudv1beta1.ListenerStatusList) error {

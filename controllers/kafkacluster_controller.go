@@ -313,13 +313,6 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		}, nil
 	}
 
-	// Update rolling upgrade last successful state
-	if instance.Status.State == v1beta1.KafkaClusterRollingUpgrading {
-		if err := k8sutil.UpdateRollingUpgradeState(r.Client, instance, time.Now(), log); err != nil {
-			return requeueWithError(log, err.Error(), err)
-		}
-	}
-
 	r.events.set(r.Recorder, instance, eventNodeAccessForbidden, eventNodeAccessForbiddenMessage, "")
 	return r.concludeReconcile(ctx, instance)
 }
@@ -343,7 +336,11 @@ func (r *KafkaClusterReconciler) concludeReconcile(ctx context.Context, instance
 		}
 	}
 	if err := k8sutil.UpdateClusterStatus(ctx, r.Client, instance, func(c *v1beta1.KafkaCluster) {
-		c.Status.State = report.StateAfterReconcile(c)
+		state := report.StateAfterReconcile(c)
+		if c.Status.State == v1beta1.KafkaClusterRollingUpgrading && state == v1beta1.KafkaClusterRunning {
+			c.Status.RollingUpgrade.LastSuccess = time.Now().Format(time.DateTime)
+		}
+		c.Status.State = state
 		// Without a check there is nothing to say about the reasons.
 		if r.Health != nil {
 			report.SetReasons(&c.Status)

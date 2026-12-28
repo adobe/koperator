@@ -187,6 +187,7 @@ func TestConcludeReconcile(t *testing.T) {
 			}
 			require.Equal(t, v1beta1.KafkaClusterRunning, cluster.Status.State)
 			require.LessOrEqual(t, updates, 1)
+			require.Equal(t, state == v1beta1.KafkaClusterRollingUpgrading, cluster.Status.RollingUpgrade.LastSuccess != "")
 
 			r.Health = fixedHealth{Starting: true}
 			c, cluster = healthFixture(t, state, interceptor.Funcs{})
@@ -196,6 +197,7 @@ func TestConcludeReconcile(t *testing.T) {
 			if cluster.Status.State != v1beta1.KafkaClusterRunning {
 				require.Equal(t, reconcilePendingRequeue, result.RequeueAfter)
 			}
+			require.Empty(t, cluster.Status.RollingUpgrade.LastSuccess, "the last pod is not ready yet")
 		})
 	}
 }

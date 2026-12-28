@@ -99,6 +99,8 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 - A rolling upgrade restarts the active controller last, so that another one takes over only once: after all brokers in
   ZooKeeper mode, and after the other controllers in KRaft mode. Separate KRaft controllers restart before the brokers
   (#454).
+- `status.rollingUpgradeStatus.lastSuccess` is set when the last pod of a rolling upgrade is ready and the cluster is
+  healthy. Before, it was set when the last pod was deleted (#454).
 - The KRaft samples use Kafka 4.2.2 with Java 25. The default image is still Kafka 3.9.2 (#440).
 - Samples detect uneven replica and disk load (`ReplicaDistributionGoal`, `DiskUsageDistributionGoal`) (#435).
 
