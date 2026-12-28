@@ -94,7 +94,7 @@ If replicas are left on a removed disk, the operator starts another removal afte
 
 - **Give up data:** If a broker or disk cannot come back, delete its `PersistentVolumeClaim`. The operator then finishes the removal.
 
-    {{< warning >}}**Hazard of data loss** If the volume holds the only copy of a partition, deleting its `PersistentVolumeClaim` deletes that data.{{< /warning >}}
+    {{< warning >}}**Hazard of data loss** If the volume holds the only replica of a partition, deleting its `PersistentVolumeClaim` deletes that data.{{< /warning >}}
 
 - **Stop a removal for a while:** [Pause the operation]({{< relref "/docs/cruisecontroloperation.md#pause-a-task" >}}). Do not delete it: a removal whose `CruiseControlOperation` was deleted does not count as done, and the operator creates a new one.
 - **Cancel a removal:** Add the broker or disk back to the `spec`. The operator cancels the `CruiseControlOperation` and makes Cruise Control forget that it removed the broker. The broker can hold fewer replicas than before, so run a rebalance. The operator does the same after you drain a broker that stays in the `spec` with your own `remove_broker` operation.
@@ -149,18 +149,18 @@ After the deletion, check for these resources:
 
 ## Topics of Cruise Control {#cruise-control-topics}
 
-Cruise Control keeps its metrics in three Kafka topics. The [example clusters]({{< relref "/docs/configurations/examples/_index.md" >}}) use two copies and `min.insync.replicas=1`, so that Cruise Control can write while a broker restarts. If another broker fails at that moment, some metrics can be lost. Cruise Control collects them again, and your data is not affected.
+Cruise Control keeps its metrics in three Kafka topics. The [example clusters]({{< relref "/docs/configurations/examples/_index.md" >}}) use two replicas and `min.insync.replicas=1`, so that Cruise Control can write while a broker restarts. If another broker fails at that moment, some metrics can be lost. Cruise Control collects them again, and your data is not affected.
 
-For more reliability in production, use three copies and `min.insync.replicas=2`:
+For more reliability in production, use three replicas and `min.insync.replicas=2`:
 
-| Topic | Copies | `min.insync.replicas` |
+| Topic | Replicas | `min.insync.replicas` |
 | --- | --- | --- |
 | `__CruiseControlMetrics` | `cruise.control.metrics.topic.replication.factor` in `readOnlyConfig` | `cruise.control.metrics.topic.min.insync.replicas` in `readOnlyConfig` |
 | `__KafkaCruiseControlPartitionMetricSamples`, `__KafkaCruiseControlModelTrainingSamples` | `sample.store.topic.replication.factor` in `cruiseControlConfig.config` | The value of the brokers. Cruise Control has no setting for it. |
 
-The settings of `__CruiseControlMetrics` apply only with `cruise.control.metrics.topic.auto.create=true` in `readOnlyConfig`, as in the example clusters. Without it, the operator creates this topic from `cruiseControlConfig.topicConfig`, by default with 12 partitions and three copies.
+The settings of `__CruiseControlMetrics` apply only with `cruise.control.metrics.topic.auto.create=true` in `readOnlyConfig`, as in the example clusters. Without it, the operator creates this topic from `cruiseControlConfig.topicConfig`, by default with 12 partitions and three replicas.
 
-Do not use two copies with `min.insync.replicas=2`. Kafka then refuses the metrics while a broker restarts, and Cruise Control logs an error for each one. This also happens if you set `min.insync.replicas=2` for all brokers and keep two copies.
+Do not use two replicas with `min.insync.replicas=2`. Kafka then refuses the metrics while a broker restarts, and Cruise Control logs an error for each one. This also happens if you set `min.insync.replicas=2` for all brokers and keep two replicas.
 
 These settings apply only when a topic is created. To change `min.insync.replicas` of an existing topic, run this command in a broker pod:
 
