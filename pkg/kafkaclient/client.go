@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -70,6 +71,9 @@ type KafkaClient interface {
 
 	Brokers() map[int32]string
 	DescribeCluster() ([]Broker, int32, error)
+	// ActiveController returns the ID of the active controller. The controller of DescribeCluster is any broker in a KRaft
+	// cluster, which forwards requests.
+	ActiveController(kRaft bool) (int32, error)
 
 	// ReplicaHealth returns both sets of broker IDs from the same validated metadata snapshot.
 	ReplicaHealth() (offline, outOfSync []int32, err error)
@@ -251,6 +255,30 @@ func (k *kafkaClient) DescribeCluster() ([]Broker, int32, error) {
 		return nil, -1, err
 	}
 	return clusterBrokers(meta), meta.ControllerID, nil
+}
+
+func (k *kafkaClient) ActiveController(kRaft bool) (int32, error) {
+	if !kRaft {
+		return k.controllerID.Load(), nil
+	}
+	// Nobody depends on the answer, so do not wait long for it.
+	ctx, cancel := context.WithTimeout(context.Background(), min(k.timeout, kafkaStartupTimeout))
+	defer cancel()
+	req := kmsg.NewPtrDescribeQuorumRequest()
+	req.Topics = []kmsg.DescribeQuorumRequestTopic{{Topic: "__cluster_metadata",
+		Partitions: []kmsg.DescribeQuorumRequestTopicPartition{{Partition: 0}}}}
+	response, err := req.RequestWith(ctx, k.client)
+	if err != nil {
+		return -1, err
+	}
+	if err := kerr.ErrorForCode(response.ErrorCode); err != nil {
+		return -1, err
+	}
+	if len(response.Topics) != 1 || len(response.Topics[0].Partitions) != 1 {
+		return -1, errors.New("the answer does not describe the quorum")
+	}
+	quorum := response.Topics[0].Partitions[0]
+	return quorum.LeaderID, kerr.ErrorForCode(quorum.ErrorCode)
 }
 
 func brokerMetadataRequest() *kmsg.MetadataRequest {

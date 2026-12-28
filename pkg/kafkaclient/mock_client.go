@@ -49,6 +49,8 @@ func (m *mockKafkaClient) DescribeCluster() ([]Broker, int32, error) {
 	return []Broker{{ID: 0}}, 0, nil
 }
 
+func (m *mockKafkaClient) ActiveController(bool) (int32, error) { return -1, nil }
+
 func (m *mockKafkaClient) ListTopics() (map[string]TopicDetail, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

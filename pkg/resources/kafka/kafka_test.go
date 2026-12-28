@@ -514,8 +514,28 @@ func TestReorderBrokers(t *testing.T) {
 		desiredBrokers           []v1beta1.Broker
 		brokersState             map[string]v1beta1.BrokerState
 		controllerBrokerID       int32
+		brokerOnlyNodes          map[string]bool
 		expectedReorderedBrokers []v1beta1.Broker
 	}{
+		{
+			testName: "separate KRaft controllers: the active one is the last controller, before the brokers",
+			brokerPods: corev1.PodList{
+				Items: []corev1.Pod{
+					{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1beta1.BrokerIdLabelKey: "0"}}},
+					{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1beta1.BrokerIdLabelKey: "1"}}},
+					{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1beta1.BrokerIdLabelKey: "100"}}},
+					{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1beta1.BrokerIdLabelKey: "101"}}},
+				},
+			},
+			desiredBrokers: []v1beta1.Broker{{Id: 100}, {Id: 0}, {Id: 1}, {Id: 101}, {Id: 102}},
+			brokersState: map[string]v1beta1.BrokerState{
+				"0": {}, "1": {}, "100": {}, "101": {}, "102": {},
+			},
+			controllerBrokerID: 0,
+			brokerOnlyNodes:    map[string]bool{"100": true, "101": true, "102": true},
+			// 102 has no pod, so it comes first.
+			expectedReorderedBrokers: []v1beta1.Broker{{Id: 102}, {Id: 1}, {Id: 0}, {Id: 100}, {Id: 101}},
+		},
 		{
 			testName: "all broker pods are up an running with no controller broker",
 			brokerPods: corev1.PodList{
@@ -966,7 +986,7 @@ func TestReorderBrokers(t *testing.T) {
 				}
 			}
 
-			reorderedBrokers := reorderBrokers(runningBrokers, brokerPodsForRecoveryCheck, nil, boundPersistentVolumeClaims, test.desiredBrokers, test.brokersState, test.controllerBrokerID, logr.Discard())
+			reorderedBrokers := reorderBrokers(runningBrokers, brokerPodsForRecoveryCheck, nil, boundPersistentVolumeClaims, test.desiredBrokers, test.brokersState, test.controllerBrokerID, test.brokerOnlyNodes, logr.Discard())
 
 			g.Expect(reorderedBrokers).To(gomega.Equal(test.expectedReorderedBrokers))
 		})

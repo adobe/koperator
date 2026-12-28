@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
@@ -333,4 +334,87 @@ func TestCloseAndReopen(t *testing.T) {
 	require.NoError(t, client.Open(t.Context()))
 	_, err = client.ListTopics()
 	require.NoError(t, err)
+}
+
+// One client is used for a whole reconcile, which can restart any of the brokers.
+func TestClientSurvivesTheRestartOfEachBroker(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(3), kfake.SeedTopics(3, "topic"))
+	t.Cleanup(cluster.Close)
+	client := openTestClient(t, cluster)
+	started := time.Now()
+	for id := range int32(3) {
+		require.NoError(t, cluster.RemoveNode(id))
+		for range 5 {
+			_, listed, err := client.PartitionHealth()
+			require.NoError(t, err)
+			require.Len(t, listed, 2)
+		}
+		_, _, err := cluster.AddNode(id, 0) // on another port, like a new pod with a new address
+		require.NoError(t, err)
+		_, err = client.DescribePerBrokerConfig(id, nil)
+		require.NoError(t, err)
+	}
+	require.Less(t, time.Since(started), 10*time.Second)
+}
+
+// supportDescribeQuorum makes the fake cluster, which does not know the request, list it as supported.
+func supportDescribeQuorum(cluster *kfake.Cluster) {
+	cluster.ControlKey(int16(kmsg.ApiVersions), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		response := req.ResponseKind().(*kmsg.ApiVersionsResponse)
+		for _, key := range []kmsg.Key{kmsg.ApiVersions, kmsg.Metadata, kmsg.DescribeQuorum} {
+			response.ApiKeys = append(response.ApiKeys, kmsg.ApiVersionsResponseApiKey{ApiKey: int16(key), MaxVersion: 1})
+		}
+		return response, nil, true
+	})
+}
+
+func TestClientDoesNotWaitForeverForAFrozenBroker(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1))
+		supportDescribeQuorum(cluster)
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
+		release := make(chan struct{})
+		defer close(release)
+		cluster.Control(func(kmsg.Request) (kmsg.Response, error, bool) {
+			<-release
+			return nil, nil, false
+		})
+		started := time.Now()
+		_, err := client.ActiveController(true)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, kafkaStartupTimeout, time.Since(started))
+		started = time.Now()
+		_, _, err = client.ReplicaHealth()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, time.Duration(kafkaDefaultTimeout)*time.Second, time.Since(started))
+	})
+}
+
+func TestActiveController(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	supportDescribeQuorum(cluster)
+	client := openTestClient(t, cluster)
+	id, err := client.ActiveController(false)
+	require.NoError(t, err)
+	require.Equal(t, int32(0), id)
+
+	var errorCode int16
+	cluster.ControlKey(int16(kmsg.DescribeQuorum), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		request := req.(*kmsg.DescribeQuorumRequest)
+		require.Equal(t, "__cluster_metadata", request.Topics[0].Topic)
+		response := req.ResponseKind().(*kmsg.DescribeQuorumResponse)
+		response.Topics = []kmsg.DescribeQuorumResponseTopic{{Topic: request.Topics[0].Topic,
+			Partitions: []kmsg.DescribeQuorumResponseTopicPartition{{LeaderID: 7, ErrorCode: errorCode}}}}
+		return response, nil, true
+	})
+	id, err = client.ActiveController(true)
+	require.NoError(t, err)
+	require.Equal(t, int32(7), id)
+	errorCode = kerr.NotLeaderForPartition.Code
+	_, err = client.ActiveController(true)
+	require.ErrorIs(t, err, kerr.NotLeaderForPartition)
 }

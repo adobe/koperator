@@ -49,6 +49,8 @@ type dataKafka struct {
 	connections int
 }
 
+func (k *dataKafka) ActiveController(bool) (int32, error) { return -1, nil }
+
 func (k *dataKafka) NewFromCluster(client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 	k.connections++
 	return k, func() {}, nil
