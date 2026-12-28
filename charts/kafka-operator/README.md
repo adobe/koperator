@@ -142,8 +142,9 @@ helm upgrade kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
 
 ## Operating a cluster
 
-For cluster health, rack awareness and the removal of brokers and disks, see
-[Operating a Kafka cluster](https://github.com/adobe/koperator/blob/main/docs/operations.md).
+For cluster health, and for the removal of brokers and disks, see
+[Operate a Kafka cluster](https://opensource.adobe.com/koperator/docs/operations/). For racks and zones, see
+[Rack awareness](https://opensource.adobe.com/koperator/docs/rackawareness/).
 
 ## Uninstalling the Chart
 

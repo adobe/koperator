@@ -87,7 +87,7 @@ Koperator must run in a regular user namespace, without cluster-admin and withou
 │   └── samples/                  # Example KafkaCluster configs
 ├── charts/                       # Helm chart
 ├── tests/e2e/                    # End-to-end tests
-├── docs/                         # Documentation
+├── docs/                         # Documentation for contributors (user documentation: `gh-pages` branch)
 └── main.go                       # Operator entry point
 ```
 
@@ -369,7 +369,8 @@ Expect(client.IgnoreNotFound(err)).NotTo(HaveOccurred())
 - `CHANGELOG.md` - What users notice in each release, see [Changelog](#changelog)
 
 ### Documentation
-- `docs/operations.md` - Cluster health, rack awareness, removal of brokers and disks
+- `docs/test.md` - The test targets and what they run
+- [User documentation](https://opensource.adobe.com/koperator/docs/) - Its source is the `gh-pages` branch.
 - `GLOSSARY.md` - The words for broker data and Cruise Control operations
 
 ### Entry Points
@@ -510,8 +511,8 @@ kubectl get crd kafkaclusters.kafka.banzaicloud.io
 ## Changelog
 
 `CHANGELOG.md` follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Every change that a user notices
-adds an entry under `[Unreleased]` in the same PR. Release and upgrade notes go there, not into a README. Lasting
-explanations go to `docs/`.
+adds an entry under `[Unreleased]` in the same PR. Release and upgrade notes go there, not into a README. User
+documentation goes to the `gh-pages` branch. Only what a contributor needs next to the code stays in `docs/`.
 
 - Use only the groups Added, Changed, Deprecated, Removed, Fixed and Security, in this order, and only where needed.
 - Breaking entries come first in their group and start with `**Breaking:**`.
@@ -555,7 +556,7 @@ BASE=<commit or tag>` shows how the objects of the working tree differ from thos
 
 ## Resources
 
-- **Main Docs**: `/docs/` directory
+- **User documentation**: https://opensource.adobe.com/koperator/docs/ (`gh-pages` branch)
 - **API Reference**: `/api/v1beta1/` Go struct definitions
 - **Examples**: `/config/samples/` for KafkaCluster manifests
 - **Helm Chart**: `/charts/kafka-operator/`
