@@ -65,6 +65,7 @@ const (
 	kafkaClusterResourceCleanupTimeout     = 600 * time.Second
 	kclPodRunningTimeout                   = 180 * time.Second // Time kubectl run waits for the one-shot kcl pod to start (image pull included)
 	kclConsumeTimeout                      = 60 * time.Second  // kcl consume --timeout: bounds the wait for a record so a missing message fails the assertion instead of hanging
+	kclProduceTimeout                      = 60 * time.Second  // kcl produce --delivery-timeout: without it, kcl tries again forever when it cannot reach Kafka
 	kclPodCompletionTimeout                = 120 * time.Second // Must exceed kclConsumeTimeout: kcl exits on its own when that elapses, and only then is its output complete
 	kclPodDeletionTimeout                  = 120 * time.Second // Increased for kind environments
 	kclPodPhasePollInterval                = 2 * time.Second   // How often the one-shot kcl pod is polled for a terminal phase

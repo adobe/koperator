@@ -26,25 +26,29 @@ import (
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
 type e2eScenario struct {
-	name           string
-	manifest       string
-	readOnlyConfig string
-	register       func()
-	uninstall      func()
+	name      string
+	manifest  string
+	change    func(*v1beta1.KafkaCluster) // adapts the cluster of the manifest
+	register  func()
+	uninstall func()
 }
 
 var zookeeperScenarios = []e2eScenario{
 	{
 		name:     "plaintext",
 		manifest: "../../config/samples/simplekafkacluster.yaml",
+		change:   addEnvoyListener,
 		register: func() {
 			testProduceConsumeInternal()
 			testJmxExporter()
 			testBrokerRecovery("0")
 			testBrokerLabelUpdate()
+			testMessagesThroughEnvoy(0, 1, 2)
 		},
 	},
 	{
@@ -75,7 +79,9 @@ var kraftScenarios = []e2eScenario{
 		name:     "kraft",
 		manifest: "../../config/samples/kraft/simplekafkacluster_kraft.yaml",
 		// Enable ACL administration on the plaintext test cluster.
-		readOnlyConfig: "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer\nsuper.users=User:ANONYMOUS\n",
+		change: func(cluster *v1beta1.KafkaCluster) {
+			cluster.Spec.ReadOnlyConfig += "\nauthorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer\nsuper.users=User:ANONYMOUS\n"
+		},
 		register: func() {
 			testProduceConsumeInternal()
 			testJmxExporter()
@@ -134,7 +140,7 @@ func selectScenarios(scenarios []e2eScenario, name string) []e2eScenario {
 func registerScenarios(scenarios []e2eScenario) {
 	for _, scenario := range scenarios {
 		ginkgo.When(scenario.name, func() {
-			testInstallKafkaCluster(scenario.manifest, scenario.readOnlyConfig)
+			testInstallKafkaCluster(scenario.manifest, scenario.change)
 			scenario.register()
 			if scenario.uninstall != nil {
 				scenario.uninstall()
