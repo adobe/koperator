@@ -601,6 +601,52 @@ func TestReconcileDiskRemovalMatchesExactLogDir(t *testing.T) {
 	}
 }
 
+// A rebalance before the new disk is online leaves that disk empty.
+func TestReconcileDiskRebalanceWaitsForExactLogDir(t *testing.T) {
+	const mountPath = "/kafka-logs1"
+	for _, tc := range []struct {
+		name           string
+		onlineDirs     []string
+		wantOperations int
+	}{
+		{name: "only a sibling path is online", onlineDirs: []string{"/kafka-logs10/kafka"}},
+		{name: "online", onlineDirs: []string{"/kafka-logs10/kafka", "/kafka-logs1/kafka"}, wantOperations: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, v1beta1.AddToScheme(scheme))
+			require.NoError(t, banzaiv1alpha1.AddToScheme(scheme))
+			cluster := &v1beta1.KafkaCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+				Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{
+					Id: 1, BrokerConfig: &v1beta1.BrokerConfig{StorageConfigs: []v1beta1.StorageConfig{{MountPath: mountPath}}},
+				}}},
+				Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{
+					"1": {GracefulActionState: v1beta1.GracefulActionState{VolumeStates: map[string]v1beta1.VolumeState{
+						mountPath: {CruiseControlVolumeState: v1beta1.GracefulDiskRebalanceRequired},
+					}}},
+				}},
+			}
+			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
+				WithStatusSubresource(cluster, &banzaiv1alpha1.CruiseControlOperation{}).Build()
+			scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+			scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
+			scaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{
+				"1": {scale.LogDirStateOnline: tc.onlineDirs},
+			}, nil)
+			r := &CruiseControlTaskReconciler{
+				Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+			}
+
+			_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			require.NoError(t, err)
+			operations := &banzaiv1alpha1.CruiseControlOperationList{}
+			require.NoError(t, kube.List(t.Context(), operations))
+			require.Len(t, operations.Items, tc.wantOperations)
+		})
+	}
+}
+
 func TestGetActiveTasksFromClusterSkipsDiskTasksForBrokersOutsideSpec(t *testing.T) {
 	t.Parallel()
 

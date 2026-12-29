@@ -1047,6 +1047,20 @@ func TestGenerateCapacityConfigFallsBackToMinimumWithoutDesiredDisks(t *testing.
 	}
 }
 
+// The size limit of an emptyDir is optional, but without it nobody knows the capacity of the disk.
+func TestGenerateCapacityConfigNeedsSizeOfEmptyDir(t *testing.T) {
+	cluster := v1beta1.KafkaCluster{
+		Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{
+			StorageConfigs: []v1beta1.StorageConfig{{MountPath: "/kafka-logs", EmptyDir: &v1.EmptyDirVolumeSource{}}},
+		}}}},
+		Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{"0": {}}},
+	}
+	_, err := GenerateCapacityConfig(&cluster, logr.Discard(), nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "emptyDir.sizeLimit") {
+		t.Fatal("expected an error that says what to set, got:", err)
+	}
+}
+
 //nolint:funlen
 func TestGenerateCapacityConfigParsesOldBrokerEntriesIndependently(t *testing.T) {
 	quantity, _ := resource.ParseQuantity("10Gi")

@@ -34,6 +34,10 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
   brokers of such a cluster once (#457).
 - (operator) A write of the cluster status that ends in a time-out is reported and tried again. Before, the operator
   could go on as if the status were stored (#457).
+- (cruisecontrol) With an `emptyDir` without `sizeLimit` as storage, the error says what to set for the capacity of
+  Cruise Control. Before, the reconcile panicked again and again (#457).
+- (cruisecontrol) After a disk is added, the rebalance waits for that disk also if the path of another disk starts with
+  the same name, for example `/kafka-logs1` and `/kafka-logs10` (#457).
 
 ## [0.35.0] - 2026-12-29
 
