@@ -3,7 +3,7 @@
 ![Koperator](https://img.shields.io/github/v/release/adobe/koperator?label=Koperator)
 ![Released](https://img.shields.io/github/release-date/adobe/koperator?label=Released)
 ![License](https://img.shields.io/github/license/adobe/koperator?label=License)
-![Go version (latest release)](https://img.shields.io/github/go-mod/go-version/adobe/koperator/0.34.0)
+![Go version (latest release)](https://img.shields.io/github/go-mod/go-version/adobe/koperator/0.35.0)
 
 </p>
 
@@ -131,7 +131,7 @@ kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.c
 OCI registries have no floating "latest" tag, so `--version` is required (replace with your desired version, see available versions above):
 
 ```sh
-helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version 0.34.0 --namespace=kafka --create-namespace --skip-crds
+helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator --version 0.35.0 --namespace=kafka --create-namespace --skip-crds
 ```
 
 With default values, the chart needs only namespaced permissions, and the operator watches the release namespace.
@@ -143,10 +143,10 @@ See [Permissions](charts/kafka-operator/README.md#permissions). If you upgrade a
 
 ```sh
 # Pull the chart locally
-helm pull oci://ghcr.io/adobe/helm-charts/kafka-operator --version 0.34.0
+helm pull oci://ghcr.io/adobe/helm-charts/kafka-operator --version 0.35.0
 
 # Extract and inspect
-tar -xzf kafka-operator-0.34.0.tgz
+tar -xzf kafka-operator-0.35.0.tgz
 helm template kafka-operator ./kafka-operator/
 
 # Install from local chart

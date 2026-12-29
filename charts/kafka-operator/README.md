@@ -31,7 +31,7 @@ OCI registries have no floating "latest" tag, so `--version` is required (see av
 
 ```bash
 helm install kafka-operator oci://ghcr.io/adobe/helm-charts/kafka-operator \
-  --version 0.34.0 --namespace=kafka --create-namespace --skip-crds
+  --version 0.35.0 --namespace=kafka --create-namespace --skip-crds
 ```
 
 ## Permissions
@@ -180,7 +180,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | operator.developmentLogging | bool | `false` | Enable development logging |
 | operator.image.pullPolicy | string | `"IfNotPresent"` | Operator container image pull policy |
 | operator.image.repository | string | `"ghcr.io/adobe/koperator"` | Operator container image repository |
-| operator.image.tag | string | `"0.34.0"` | Operator container image tag |
+| operator.image.tag | string | `"0.35.0"` | Operator container image tag |
 | operator.namespaces | string | `"{{ .Release.Namespace }}"` | Comma separated list of namespaces that the operator watches. The default is the release namespace. Empty means all namespaces, which needs cluster-admin to install. Otherwise the operator gets a Role in each listed namespace, so they must exist before the install. `certManager.namespace` is added when `certManager.enabled` or `certSigning.enabled` is true. |
 | operator.resources.limits | object | `{"cpu":"200m","memory":"256Mi"}` | CPU/Memory limits |
 | operator.resources.requests | object | `{"cpu":"200m","memory":"256Mi"}` | CPU/Memory requests |
