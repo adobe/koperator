@@ -439,18 +439,15 @@ func Test_resizePvc(t *testing.T) {
 }
 
 func Test_addPvc(t *testing.T) {
-	testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
-
-	// Setup test kafka cluster and pvc
-	setupEnvironment(t, testClient)
-
 	testCase := []struct {
 		name      string
 		alertList []model.Alert
 		pvcList   *corev1.PersistentVolumeClaimList
+		wantAdded bool
 	}{
 		{
-			name: "addPvc alert successfully creates pvc",
+			name:      "addPvc alert successfully creates pvc",
+			wantAdded: true,
 			alertList: []model.Alert{
 				{
 					Labels: model.LabelSet{
@@ -463,6 +460,7 @@ func Test_addPvc(t *testing.T) {
 						"command":         "addPvc",
 						"mountPathPrefix": "/kafka-logs",
 						"diskSize":        "2G",
+						"storageClass":    "fast",
 					},
 				},
 			},
@@ -568,10 +566,10 @@ func Test_addPvc(t *testing.T) {
 		},
 	}
 
-	for testCaseIndex, tt := range testCase {
-		tt := tt
-		testCaseIndex := testCaseIndex
+	for _, tt := range testCase {
 		t.Run(tt.name, func(t *testing.T) {
+			testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
+			setupEnvironment(t, testClient)
 			for _, pvc := range tt.pvcList.Items {
 				pvc := pvc
 				err := testClient.Create(context.Background(), &pvc)
@@ -596,35 +594,19 @@ func Test_addPvc(t *testing.T) {
 				t.Errorf("kafka cr was not found, error = %v", err)
 			}
 
-			if len(tt.pvcList.Items) <= 1 {
-				brokerStorageConfig := &kafkaCluster.Spec.Brokers[0].BrokerConfig.StorageConfigs[0]
-
-				if brokerStorageConfig.MountPath == string(testCase[testCaseIndex].alertList[0].Annotations["mountPathPrefix"]) {
-					t.Error("Broker storage config mountpath should not be the same as the original mountPathPrefix")
-				}
-
-				storageRequest := brokerStorageConfig.PvcSpec.Resources.Requests["storage"]
-				if storageRequest.String() !=
-					string(testCase[testCaseIndex].alertList[0].Annotations["diskSize"]) {
-					t.Error("Broker storage config memory request should be same as in the alert")
-				}
-			} else {
-				brokerStorageConfig := &kafkaCluster.Spec.Brokers[0].BrokerConfig.StorageConfigs[0]
-
-				for alertListIndex := range testCase[testCaseIndex].alertList {
-					if brokerStorageConfig.MountPath == string(testCase[testCaseIndex].alertList[alertListIndex].Annotations["mountPathPrefix"]) {
-						t.Error("Broker storage config mountpath should not be the same as the original mountPathPrefix")
-					}
-
-					storageRequest := brokerStorageConfig.PvcSpec.Resources.Requests["storage"]
-					if storageRequest.String() == string(testCase[testCaseIndex].alertList[1].Annotations["diskSize"]) {
-						t.Error("Broker storage config memory request should not be same as in the second alert")
-					}
-				}
+			var storage []v1beta1.StorageConfig
+			if config := kafkaCluster.Spec.Brokers[0].BrokerConfig; config != nil {
+				storage = config.StorageConfigs
 			}
-
-			// Cleanup Pvcs from previous tests
-			cleanupPvcs(testClient, tt, t)
+			if !tt.wantAdded {
+				require.Empty(t, storage)
+				return
+			}
+			require.Len(t, storage, 1)
+			require.Regexp(t, "^/kafka-logs-.{6}$", storage[0].MountPath)
+			require.Equal(t, "2G", storage[0].PvcSpec.Resources.Requests.Storage().String())
+			require.Equal(t, util.StringPointer("fast"), storage[0].PvcSpec.StorageClassName)
+			require.Nil(t, kafkaCluster.Spec.Brokers[1].BrokerConfig, "only the broker of the PVC gets a disk")
 		})
 	}
 }
@@ -876,24 +858,6 @@ func Test_downScale(t *testing.T) {
 	}
 }
 
-func cleanupPvcs(testClient client.Client, tt struct {
-	name      string
-	alertList []model.Alert
-	pvcList   *corev1.PersistentVolumeClaimList
-}, t *testing.T) {
-	for _, pvc := range tt.pvcList.Items {
-		err := testClient.Delete(context.TODO(), &corev1.PersistentVolumeClaim{
-			ObjectMeta: v1.ObjectMeta{
-				Name:      pvc.Name,
-				Namespace: pvc.Namespace,
-			},
-		})
-		if err != nil {
-			t.Error("Pvc cleanup failed")
-		}
-	}
-}
-
 func setupEnvironment(t *testing.T, testClient client.Client) {
 	storageResourceQuantity, err := resource.ParseQuantity("10Gi")
 	if err != nil {
@@ -947,27 +911,42 @@ func setupEnvironment(t *testing.T, testClient client.Client) {
 	}
 }
 
-// A degraded cluster gets capacity added, but no broker removed.
-func TestExamineAlertByClusterState(t *testing.T) {
+// A degraded cluster gets capacity added, but no broker removed. The limits and an open Cruise Control task stop both.
+func TestExamineAlertChangesNumberOfBrokers(t *testing.T) {
+	limits := func(down, up int) *v1beta1.AlertManagerConfig {
+		return &v1beta1.AlertManagerConfig{DownScaleLimit: down, UpScaleLimit: up}
+	}
 	for _, tc := range []struct {
 		state   v1beta1.ClusterState
+		task    v1beta1.CruiseControlState // of broker 0
 		command model.LabelValue
-		brokers int
+		limits  *v1beta1.AlertManagerConfig
+		brokers int // 2 at the start
 	}{
-		{v1beta1.KafkaClusterRunning, UpScaleCommand, 3},
-		{v1beta1.KafkaClusterDegraded, UpScaleCommand, 3},
-		{v1beta1.KafkaClusterDegraded, DownScaleCommand, 2},
-		{v1beta1.KafkaClusterReconciling, UpScaleCommand, 2},
-		{v1beta1.KafkaClusterRollingUpgrading, UpScaleCommand, 2},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleSucceeded, UpScaleCommand, nil, 3},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleSucceeded, DownScaleCommand, nil, 1},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleSucceeded, UpScaleCommand, limits(0, 3), 3},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleSucceeded, UpScaleCommand, limits(0, 2), 2},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleSucceeded, DownScaleCommand, limits(1, 0), 1},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleSucceeded, DownScaleCommand, limits(2, 0), 2},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleRequired, UpScaleCommand, nil, 2},
+		{v1beta1.KafkaClusterRunning, v1beta1.GracefulUpscaleRequired, DownScaleCommand, nil, 2},
+		{v1beta1.KafkaClusterDegraded, v1beta1.GracefulUpscaleSucceeded, UpScaleCommand, nil, 3},
+		{v1beta1.KafkaClusterDegraded, v1beta1.GracefulUpscaleSucceeded, DownScaleCommand, nil, 2},
+		{v1beta1.KafkaClusterReconciling, v1beta1.GracefulUpscaleSucceeded, UpScaleCommand, nil, 2},
+		{v1beta1.KafkaClusterRollingUpgrading, v1beta1.GracefulUpscaleSucceeded, UpScaleCommand, nil, 2},
 	} {
-		t.Run(string(tc.state)+" "+string(tc.command), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s %s %s %+v", tc.state, tc.task, tc.command, tc.limits), func(t *testing.T) {
 			cluster := &v1beta1.KafkaCluster{
 				ObjectMeta: v1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
 				Spec: v1beta1.KafkaClusterSpec{
+					AlertManagerConfig: tc.limits,
 					BrokerConfigGroups: map[string]v1beta1.BrokerConfig{"default": {}},
-					Brokers:            []v1beta1.Broker{{Id: 0, BrokerConfigGroup: "default"}, {Id: 1, BrokerConfigGroup: "default"}},
+					Brokers:            []v1beta1.Broker{{Id: 1, BrokerConfigGroup: "default"}, {Id: 0, BrokerConfigGroup: "default"}},
 				},
-				Status: v1beta1.KafkaClusterStatus{State: tc.state},
+				Status: v1beta1.KafkaClusterStatus{State: tc.state, BrokersState: map[string]v1beta1.BrokerState{
+					"0": {GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: tc.task}},
+				}},
 			}
 			kubeClient := newDownScaleTestClient(t, cluster)
 			e := &examiner{Client: kubeClient, Log: logr.Discard(), Alert: &currentAlertStruct{
@@ -979,6 +958,11 @@ func TestExamineAlertByClusterState(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, kubeClient.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster))
 			require.Len(t, cluster.Spec.Brokers, tc.brokers)
+			ids := map[int32]bool{}
+			for _, broker := range cluster.Spec.Brokers {
+				ids[broker.Id] = true
+			}
+			require.Len(t, ids, tc.brokers, "each broker has its own ID")
 		})
 	}
 }

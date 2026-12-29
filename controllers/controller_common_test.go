@@ -16,6 +16,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -152,7 +153,9 @@ func TestNewBrokerConnection(t *testing.T) {
 	// reset the newKafkaFromCluster var - will attempt to connect to a cluster
 	// that doesn't exist
 	SetNewKafkaFromCluster(kafkaclient.NewFromCluster)
-	if _, _, err = newKafkaFromCluster(t.Context(), client, cluster); err == nil {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, _, err = newKafkaFromCluster(ctx, client, cluster); err == nil {
 		t.Error("Expected error got nil")
 	} else if !emperrors.As(err, &errorfactory.BrokersUnreachable{}) {
 		t.Error("Expected brokers unreachable error, got:", err)

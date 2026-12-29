@@ -59,8 +59,7 @@ func newTimedKafka(t *testing.T, timeout int64, opts ...kfake.Opt) (*kfake.Clust
 			return nil, ctx.Err()
 		}
 	}
-	cluster := kfake.MustCluster(append(opts, kfake.ListenFn(listen))...)
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, append(opts, kfake.ListenFn(listen))...)
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: timeout}).(*kafkaClient)
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	return cluster, client, dial

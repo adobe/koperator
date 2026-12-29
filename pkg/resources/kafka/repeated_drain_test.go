@@ -44,7 +44,7 @@ func TestRepeatedDrainsDoNotPileUp(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			cluster := newRecoveryTestCluster(0)
-			objects := []client.Object{cluster}
+			var objects []client.Object
 			status := corev1.ConditionFalse
 			if ready {
 				status = corev1.ConditionTrue
@@ -55,16 +55,11 @@ func TestRepeatedDrainsDoNotPileUp(t *testing.T) {
 				}
 				pvc := makeBoundTestPVC(t, cluster, "storage-"+id, id, "/kafka-logs")
 				setClusterControllerOwnerRef(pvc, cluster)
-				pod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{Name: "broker-" + id, Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, id)},
-					Status: corev1.PodStatus{Phase: corev1.PodRunning,
-						Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}},
-				}
-				setClusterControllerOwnerRef(pod, cluster)
+				pod := newTestPod(cluster, id, "broker-"+id, corev1.PodStatus{Phase: corev1.PodRunning,
+					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}})
 				objects = append(objects, pvc, pod)
 			}
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).
-				WithObjects(objects...).Build()
+			c := newTestClient(t, cluster, objects...)
 
 			now := time.Now()
 			reconcile := func() {
@@ -137,6 +132,45 @@ func TestRepeatedDrainsDoNotPileUp(t *testing.T) {
 				require.Len(t, cluster.Status.RetainedData, 2)
 			}
 		})
+	}
+}
+
+// A removed disk that still has replicas after its drain is kept and drained again.
+func TestDiskWithReplicasIsDrainedAgain(t *testing.T) {
+	t.Parallel()
+	cluster := newRecoveryTestCluster(0)
+	finished := &v1alpha1.CruiseControlOperation{
+		ObjectMeta: metav1.ObjectMeta{Name: "finished", Namespace: cluster.Namespace, Labels: apiutil.LabelsForKafka(cluster.Name)},
+		Status: v1alpha1.CruiseControlOperationStatus{CurrentTask: &v1alpha1.CruiseControlTask{
+			Operation: v1alpha1.OperationRemoveDisks, State: v1beta1.CruiseControlTaskCompleted,
+			Finished:   &metav1.Time{Time: time.Now().Add(-drainRetryBackoff)},
+			Parameters: map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs/kafka"},
+		}},
+	}
+	setClusterControllerOwnerRef(finished, cluster)
+	cluster.Status.BrokersState["0"] = v1beta1.BrokerState{GracefulActionState: v1beta1.GracefulActionState{
+		VolumeStates: map[string]v1beta1.VolumeState{"/kafka-logs": {
+			CruiseControlVolumeState:        v1beta1.GracefulDiskRemovalSucceeded,
+			CruiseControlOperationReference: &corev1.LocalObjectReference{Name: finished.Name},
+		}},
+	}}
+	kept := makeBoundTestPVC(t, cluster, "kept", "0", "/kafka-data")
+	removed := makeBoundTestPVC(t, cluster, "removed", "0", "/kafka-logs")
+	c := newTestClient(t, cluster, kept, removed, finished)
+
+	// The second pass runs while the disk is drained again.
+	for range 2 {
+		r := New(c, c, cluster, &dataKafka{assignments: kafkaclient.ReplicaAssignments{Live: []int32{0}}, logDirs: oneLogDir(3)})
+		wait, err := r.reconcileKafkaPvc(t.Context(), logr.Discard(), map[string][]*corev1.PersistentVolumeClaim{"0": {kept.DeepCopy()}})
+		require.NoError(t, err)
+		require.True(t, wait)
+		require.NoError(t, r.recordRetainedData(t.Context(), false))
+
+		cluster = reload(t, c, cluster)
+		require.Equal(t, v1beta1.VolumeState{CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRequired},
+			cluster.Status.BrokersState["0"].GracefulActionState.VolumeStates["/kafka-logs"])
+		require.Len(t, cluster.Status.RetainedData, 1)
+		requireGone(t, c, finished, "the new drain replaces it")
 	}
 }
 

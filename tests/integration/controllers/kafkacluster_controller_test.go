@@ -250,7 +250,7 @@ var _ = Describe("KafkaCluster", func() {
 		It("reconciles objects for ZooKeeper and KRaft clusters", func(ctx SpecContext) {
 			for _, cluster := range []*v1beta1.KafkaCluster{kafkaCluster, kafkaClusterKRaft} {
 				By("checking reconciled objects for " + cluster.Name)
-				expectEnvoy(ctx, cluster, []string{"test"})
+				expectEnvoy(ctx, cluster, envoyIngress{Name: "test", Brokers: envoyBrokers(cluster)})
 				expectKafkaMonitoring(ctx, cluster)
 				expectCruiseControlMonitoring(ctx, cluster)
 				expectKafka(ctx, cluster, count)
@@ -306,10 +306,10 @@ var _ = Describe("KafkaCluster", func() {
 		})
 		It("should reconcile object properly", func(ctx SpecContext) {
 			expectDefaultBrokerSettingsForExternalListenerBinding(ctx, kafkaCluster, count)
-			expectEnvoy(ctx, kafkaCluster, []string{"test-az1"})
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az1", Brokers: envoyBrokers(kafkaCluster)})
 
 			expectDefaultBrokerSettingsForExternalListenerBinding(ctx, kafkaClusterKRaft, count)
-			expectEnvoy(ctx, kafkaClusterKRaft, []string{"test-az1"})
+			expectEnvoy(ctx, kafkaClusterKRaft, envoyIngress{Name: "test-az1", Brokers: envoyBrokers(kafkaClusterKRaft)})
 		})
 	})
 	When("configuring two ingress envoy controller config inside the external listener without bindings", func() {
@@ -353,10 +353,10 @@ var _ = Describe("KafkaCluster", func() {
 		})
 		It("should reconcile object properly", func(ctx SpecContext) {
 			expectDefaultBrokerSettingsForExternalListenerBinding(ctx, kafkaCluster, count)
-			expectEnvoy(ctx, kafkaCluster, []string{"test-az1"})
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az1", Brokers: envoyBrokers(kafkaCluster)})
 
 			expectDefaultBrokerSettingsForExternalListenerBinding(ctx, kafkaClusterKRaft, count)
-			expectEnvoy(ctx, kafkaClusterKRaft, []string{"test-az1"})
+			expectEnvoy(ctx, kafkaClusterKRaft, envoyIngress{Name: "test-az1", Brokers: envoyBrokers(kafkaClusterKRaft)})
 		})
 	})
 	When("configuring two ingress envoy controller config inside the external listener without using the default", func() {
@@ -405,8 +405,8 @@ var _ = Describe("KafkaCluster", func() {
 			externalListenerHostNameKRaft = "external.az2.host.com"
 		})
 		It("should reconcile object properly", func(ctx SpecContext) {
-			expectEnvoy(ctx, kafkaCluster, []string{"test-az2"})
-			expectEnvoy(ctx, kafkaClusterKRaft, []string{"test-az2"})
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az2", Brokers: envoyBrokers(kafkaCluster)})
+			expectEnvoy(ctx, kafkaClusterKRaft, envoyIngress{Name: "test-az2", Brokers: envoyBrokers(kafkaClusterKRaft)})
 		})
 	})
 })
@@ -570,13 +570,13 @@ var _ = Describe("KafkaCluster with two config external listener", func() {
 			kafkaClusterKRaft.Spec.Brokers[1].BrokerConfig.BrokerIngressMapping = []string{"az2"}
 		})
 		It("should reconcile object properly", func(ctx SpecContext) {
-			expectEnvoyWithConfigAz1(ctx, kafkaCluster)
-			expectEnvoyWithConfigAz2(ctx, kafkaCluster)
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az1", Brokers: []int32{0}, HTTP10: true})
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az2", Brokers: []int32{1, 2}, HTTP10: true})
 			expectBrokerConfigmapForAz1ExternalListener(ctx, kafkaCluster, count)
 			expectBrokerConfigmapForAz2ExternalListener(ctx, kafkaCluster, count)
 
-			expectEnvoyWithConfigAz1(ctx, kafkaClusterKRaft)
-			expectEnvoyWithConfigAz2KRaft(ctx, kafkaClusterKRaft)
+			expectEnvoy(ctx, kafkaClusterKRaft, envoyIngress{Name: "test-az1", Brokers: []int32{0}, HTTP10: true})
+			expectEnvoy(ctx, kafkaClusterKRaft, envoyIngress{Name: "test-az2", Brokers: []int32{2}, HTTP10: true})
 			expectBrokerConfigmapForAz1ExternalListener(ctx, kafkaClusterKRaft, count)
 			expectBrokerConfigmapForAz2ExternalListener(ctx, kafkaClusterKRaft, count)
 		})
@@ -654,9 +654,9 @@ var _ = Describe("KafkaCluster with two config external listener and tls", func(
 			kafkaCluster.Spec.Brokers[0].BrokerConfig = &v1beta1.BrokerConfig{BrokerIngressMapping: []string{"az1"}}
 			kafkaCluster.Spec.Brokers[1].BrokerConfig = &v1beta1.BrokerConfig{BrokerIngressMapping: []string{"az2"}}
 		})
-		It("should reconcile object properly", func() {
-			expectEnvoyWithConfigAz1Tls(kafkaCluster)
-			expectEnvoyWithConfigAz2Tls(kafkaCluster)
+		It("should reconcile object properly", func(ctx SpecContext) {
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az1", Brokers: []int32{0}, TLS: true, AnycastHost: "all-brokers-az1"})
+			expectEnvoy(ctx, kafkaCluster, envoyIngress{Name: "test-az2", Brokers: []int32{1, 2}, TLS: true, AnycastHost: "all-brokers-az2"})
 			expectBrokerConfigmapForAz1ExternalListenerTls(kafkaCluster, count)
 			expectBrokerConfigmapForAz2ExternalListenerTls(kafkaCluster, count)
 		})

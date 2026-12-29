@@ -792,3 +792,19 @@ func TestIsCombinedNode(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		protocol             SecurityProtocol
+		ssl, sasl, plaintext bool
+	}{
+		{protocol: SecurityProtocolSSL, ssl: true},
+		{protocol: SecurityProtocolSaslSSL, ssl: true, sasl: true},
+		{protocol: SecurityProtocolPlaintext, plaintext: true},
+		{protocol: SecurityProtocolSaslPlaintext, sasl: true, plaintext: true},
+	} {
+		require.Equal(t, tc.ssl, tc.protocol.IsSSL(), tc.protocol)
+		require.Equal(t, tc.sasl, tc.protocol.IsSasl(), tc.protocol)
+		require.Equal(t, tc.plaintext, tc.protocol.IsPlaintext(), tc.protocol)
+	}
+}

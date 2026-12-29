@@ -48,6 +48,10 @@ func TestForgetRemovedBrokers(t *testing.T) {
 			Parameters: map[string]string{scale.ParamBrokerID: "1"},
 		}},
 	}
+	finishedDrain := drain.DeepCopy()
+	finishedDrain.Status.CurrentTask.State = v1beta1.CruiseControlTaskCompleted
+	otherOperation := drain.DeepCopy()
+	otherOperation.Status.CurrentTask.Operation = banzaiv1alpha1.OperationRebalance
 	testCases := []struct {
 		name      string
 		removed   []int32 // recently removed, according to Cruise Control
@@ -64,6 +68,8 @@ func TestForgetRemovedBrokers(t *testing.T) {
 		{name: "only returned brokers are dropped", removed: []int32{1, 7}, executor: idle, wantDrop: []string{"1"}},
 		{name: "not while the drain still runs", removed: []int32{1}, executor: busy, wantRetry: true},
 		{name: "not while its drain can still run", removed: []int32{1}, executor: idle, operation: drain, wantRetry: true},
+		{name: "a finished drain does not count", removed: []int32{1}, executor: idle, operation: finishedDrain, wantDrop: []string{"1"}},
+		{name: "an operation that is no drain does not count", removed: []int32{1}, executor: idle, operation: otherOperation, wantDrop: []string{"1"}},
 		{name: "not before the removal is cancelled", removed: []int32{1}, executor: idle, state: v1beta1.GracefulDownscaleRunning, wantRetry: true},
 		{name: "Cruise Control down", down: true, wantRetry: true},
 		{name: "drop fails", removed: []int32{1}, executor: idle, dropFails: true, wantDrop: []string{"1"}, wantRetry: true},

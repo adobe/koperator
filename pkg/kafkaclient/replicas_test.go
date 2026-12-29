@@ -32,8 +32,7 @@ import (
 
 func newReplicaCluster(t *testing.T, opts ...kfake.Opt) (*kfake.Cluster, KafkaClient) {
 	t.Helper()
-	cluster := kfake.MustCluster(append([]kfake.Opt{kfake.NumBrokers(3)}, opts...)...)
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, append([]kfake.Opt{kfake.NumBrokers(3)}, opts...)...)
 	return cluster, openTestClient(t, cluster)
 }
 
@@ -169,9 +168,7 @@ func TestReplicaAssignments(t *testing.T) {
 
 func TestLogDirs(t *testing.T) {
 	t.Parallel()
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(4, "topic"))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	_, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(4, "topic"))
 
 	dirs, err := client.LogDirs(0)
 	require.NoError(t, err)

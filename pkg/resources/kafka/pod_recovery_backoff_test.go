@@ -27,7 +27,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -549,7 +548,7 @@ func TestReconcileMultiBrokerRecoveryBackoffContinuesAndReturnsShortestRequeue(t
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &got))
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod1), &got))
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod2), &got))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod3), &got)))
+	requireGone(t, c, pod3)
 }
 
 func TestPodRecoveryBackoffClusterUIDIsolationAndPruning(t *testing.T) {

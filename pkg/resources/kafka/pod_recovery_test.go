@@ -340,7 +340,7 @@ func TestHandleRollingUpgradeFailedPodRecovery(t *testing.T) {
 			}
 			setClusterControllerOwnerRef(desiredPod, cluster)
 			currentPod := desiredPod.DeepCopy()
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+			setLastApplied(t, currentPod)
 			currentPod.Status = tc.status
 
 			// Bypassing the rolling-upgrade gate means Delete is called directly with no status update or health check.
@@ -373,7 +373,7 @@ func TestHandleRollingUpgradeLogsFailedPodDetailsBeforeDeletion(t *testing.T) {
 	}
 	setClusterControllerOwnerRef(desiredPod, cluster)
 	currentPod := desiredPod.DeepCopy()
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+	setLastApplied(t, currentPod)
 	currentPod.Status = corev1.PodStatus{
 		Phase:   corev1.PodFailed,
 		Reason:  "Evicted",
@@ -588,308 +588,138 @@ func TestIsNeverStartedPendingBrokerPod(t *testing.T) {
 	}
 }
 
+// A pod that never started, and that the spec would build differently now, is replaced at once. Any other pod waits for
+// its turn in the rolling upgrade.
 func TestHandleRollingUpgradeObsoletePendingPod(t *testing.T) {
 	t.Parallel()
 
-	makeCluster := func(cfgState v1beta1.ConfigurationState) *v1beta1.KafkaCluster {
-		cluster := newRecoveryTestCluster(0)
-		cluster.Status.State = v1beta1.KafkaClusterRollingUpgrading
-		bs := cluster.Status.BrokersState["0"]
-		bs.ConfigurationState = cfgState
-		cluster.Status.BrokersState["0"] = bs
-		return cluster
+	always := corev1.ContainerRestartPolicyAlways
+	sidecar := corev1.Container{Name: "istio-proxy", RestartPolicy: &always}
+	pending := func(kafka ...corev1.ContainerStatus) corev1.PodStatus {
+		return corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: kafka}
 	}
-
-	makePod := func(cpu, image string) *corev1.Pod {
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "kafka-0-abc",
-				Namespace: "kafka",
-				Labels:    map[string]string{v1beta1.BrokerIdLabelKey: "0"},
-			},
-			Spec: corev1.PodSpec{
-				Containers: []corev1.Container{{
-					Name:  "kafka",
-					Image: image,
-					Resources: corev1.ResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceCPU: resource.MustParse(cpu),
-						},
-					},
-				}},
-			},
-		}
-		setClusterControllerOwnerRef(pod, makeCluster(v1beta1.ConfigInSync))
-		return pod
+	waiting := func(reason string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: ContainerName, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}
 	}
+	crashed := waiting("CrashLoopBackOff")
+	crashed.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ExitCode: 1}
+	restarted := waiting("CrashLoopBackOff")
+	restarted.RestartCount = 1
+	pullingWithSidecar := pending(waiting("ImagePullBackOff"))
+	pullingWithSidecar.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name: sidecar.Name, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+	unschedulable := pending()
+	unschedulable.Conditions = []corev1.PodCondition{{
+		Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable,
+		Message: "0/3 nodes are available: 3 Insufficient cpu.",
+	}}
 
-	t.Run("FailedScheduling pod with reverted CPU request is deleted bypassing rolling-upgrade gate", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-		mockKafkaClientProvider := new(kafkaclient.MockedProvider)
-
-		currentPod := makePod("15", "kafka:3.9.0")
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Status = corev1.PodStatus{
-			Phase: corev1.PodPending,
-			Conditions: []corev1.PodCondition{{
-				Type:    corev1.PodScheduled,
-				Status:  corev1.ConditionFalse,
-				Reason:  corev1.PodReasonUnschedulable,
-				Message: "0/3 nodes are available: 3 Insufficient cpu.",
-			}},
-		}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		var logs []string
-		logger := funcr.New(func(prefix, args string) {
-			logs = append(logs, args)
-		}, funcr.Options{})
-
-		mockClient.EXPECT().Delete(context.TODO(), currentPod, client.Preconditions{UID: &currentPod.UID, ResourceVersion: &currentPod.ResourceVersion}).Return(nil)
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), mockKafkaClientProvider)
-		err := r.reconcileBrokerPodUpdate(logger, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.NoError(t, err)
-		mockKafkaClientProvider.AssertNotCalled(t, "NewFromCluster", mock.Anything, mock.Anything)
-		joined := strings.Join(logs, "\n")
-		require.Contains(t, joined, `"scheduleReason"="Unschedulable"`)
-		require.Contains(t, joined, "Insufficient cpu")
-	})
-
-	t.Run("ImagePullBackOff pod with reverted image is deleted bypassing rolling-upgrade gate", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-		mockKafkaClientProvider := new(kafkaclient.MockedProvider)
-
-		currentPod := makePod("2", "kafka:does-not-exist")
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Spec.NodeName = "node-1"
-		currentPod.Status = corev1.PodStatus{
-			Phase: corev1.PodPending,
-			ContainerStatuses: []corev1.ContainerStatus{{
-				Name:  "kafka",
-				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "Back-off pulling image"}},
-			}},
-		}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		mockClient.EXPECT().Delete(context.TODO(), currentPod, client.Preconditions{UID: &currentPod.UID, ResourceVersion: &currentPod.ResourceVersion}).Return(nil)
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), mockKafkaClientProvider)
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.NoError(t, err)
-		mockKafkaClientProvider.AssertNotCalled(t, "NewFromCluster", mock.Anything, mock.Anything)
-	})
-
-	t.Run("already-terminating obsolete Pending pod is not deleted again", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-
-		now := metav1.Now()
-		currentPod := makePod("15", "kafka:3.9.0")
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.DeletionTimestamp = &now
-		currentPod.Status = corev1.PodStatus{Phase: corev1.PodPending}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), new(kafkaclient.MockedProvider))
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.NoError(t, err)
-	})
-
-	t.Run("Pending pod with unchanged spec (ConfigOutOfSync only) stays behind rolling-upgrade gate", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-
-		currentPod := makePod("2", "kafka:3.9.0")
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Status = corev1.PodStatus{Phase: corev1.PodPending}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		mockClient.EXPECT().List(
-			context.TODO(),
-			gomock.AssignableToTypeOf(&corev1.PodList{}),
-			gomock.Any(),
-			gomock.Any(),
-		).DoAndReturn(func(_ context.Context, list *corev1.PodList, _ ...client.ListOption) error {
-			list.Items = []corev1.Pod{*currentPod}
-			return nil
-		})
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigOutOfSync), new(kafkaclient.MockedProvider))
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
-	})
-
-	t.Run("Running pod with changed spec stays behind rolling-upgrade gate", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-
-		currentPod := makePod("15", "kafka:3.9.0")
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Spec.NodeName = "node-1"
-		currentPod.Status = corev1.PodStatus{Phase: corev1.PodRunning}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		cluster := makeCluster(v1beta1.ConfigInSync)
-		otherPending := corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "kafka-1-xyz", Namespace: cluster.Namespace},
-			Status:     corev1.PodStatus{Phase: corev1.PodPending},
-		}
-		setClusterControllerOwnerRef(&otherPending, cluster)
-
-		mockClient.EXPECT().List(
-			context.TODO(),
-			gomock.AssignableToTypeOf(&corev1.PodList{}),
-			gomock.Any(),
-			gomock.Any(),
-		).DoAndReturn(func(_ context.Context, list *corev1.PodList, _ ...client.ListOption) error {
-			list.Items = []corev1.Pod{*currentPod, otherPending}
-			return nil
-		})
-
-		r := New(mockClient, mockClient, cluster, new(kafkaclient.MockedProvider))
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
-	})
-
-	t.Run("obsolete Pending pod delete passes UID and ResourceVersion preconditions and requeues on Conflict", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-
-		uid := types.UID("pending-uid-1")
-		rv := "42"
-		currentPod := makePod("15", "kafka:3.9.0")
-		currentPod.UID = uid
-		currentPod.ResourceVersion = rv
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Status = corev1.PodStatus{Phase: corev1.PodPending}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		wantPrecond := client.Preconditions{UID: &uid, ResourceVersion: &rv}
-		mockClient.EXPECT().Delete(context.TODO(), currentPod, wantPrecond).Return(
-			apierrors.NewConflict(corev1.Resource("pods"), currentPod.Name, errors.New("resourceVersion mismatch")),
-		)
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), new(kafkaclient.MockedProvider))
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.ErrorAs(t, err, &errorfactory.ResourceNotReady{})
-	})
-
-	t.Run("obsolete Pending pod delete treats NotFound as success", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-
-		uid := types.UID("pending-uid-nf")
-		rv := "43"
-		currentPod := makePod("15", "kafka:3.9.0")
-		currentPod.UID = uid
-		currentPod.ResourceVersion = rv
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Status = corev1.PodStatus{Phase: corev1.PodPending}
-		desiredPod := makePod("2", "kafka:3.9.0")
-
-		wantPrecond := client.Preconditions{UID: &uid, ResourceVersion: &rv}
-		mockClient.EXPECT().Delete(context.TODO(), currentPod, wantPrecond).Return(
-			apierrors.NewNotFound(corev1.Resource("pods"), currentPod.Name),
-		)
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), new(kafkaclient.MockedProvider))
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.NoError(t, err)
-	})
-
-	t.Run("obsolete Pending pod with running native sidecar is deleted with preconditions when kafka image is fixed", func(t *testing.T) {
-		t.Parallel()
-		mockCtrl := gomock.NewController(t)
-		mockClient := mocks.NewMockClient(mockCtrl)
-		always := corev1.ContainerRestartPolicyAlways
-
-		uid := types.UID("pending-sidecar-uid")
-		rv := "77"
-		currentPod := makePod("2", "kafka:bad-image")
-		currentPod.UID = uid
-		currentPod.ResourceVersion = rv
-		currentPod.Spec.InitContainers = []corev1.Container{{Name: "istio-proxy", RestartPolicy: &always}}
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-		currentPod.Spec.NodeName = "node-1"
-		currentPod.Status = corev1.PodStatus{
-			Phase: corev1.PodPending,
-			InitContainerStatuses: []corev1.ContainerStatus{{
-				Name:  "istio-proxy",
-				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-			}},
-			ContainerStatuses: []corev1.ContainerStatus{{
-				Name:  "kafka",
-				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}},
-			}},
-		}
-		desiredPod := makePod("2", "kafka:3.9.0")
-		desiredPod.Spec.InitContainers = []corev1.Container{{Name: "istio-proxy", RestartPolicy: &always}}
-
-		wantPrecond := client.Preconditions{UID: &uid, ResourceVersion: &rv}
-		mockClient.EXPECT().Delete(context.TODO(), currentPod, wantPrecond).Return(nil)
-
-		r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), new(kafkaclient.MockedProvider))
-		err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-		require.NoError(t, err)
-	})
-
-	for _, tc := range []struct {
-		name   string
-		status corev1.ContainerStatus
+	const spec, otherCPU, otherImage = "2", "15", "kafka:does-not-exist"
+	for name, tc := range map[string]struct {
+		cpu, image  string
+		sidecar     bool
+		node        string
+		status      corev1.PodStatus
+		terminating bool
+		otherPod    bool
+		configState v1beta1.ConfigurationState
+		deleteErr   error
+		wantDelete  bool
+		wantLogs    []string
+		wantErr     any
 	}{
-		{
-			name: "waiting Pending pod with prior termination stays behind rolling-upgrade gate",
-			status: corev1.ContainerStatus{
-				Name:                 "kafka",
-				State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
-			},
+		"unschedulable with an old CPU request is deleted": {
+			cpu: otherCPU, status: unschedulable, wantDelete: true,
+			wantLogs: []string{`"scheduleReason"="Unschedulable"`, "Insufficient cpu"},
 		},
-		{
-			name: "waiting Pending pod with positive restart count stays behind rolling-upgrade gate",
-			status: corev1.ContainerStatus{
-				Name:         "kafka",
-				RestartCount: 1,
-				State:        corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-			},
+		"cannot pull an old image is deleted": {
+			image: otherImage, node: "node-1", status: pending(waiting("ImagePullBackOff")), wantDelete: true,
 		},
+		"cannot pull an old image next to a running sidecar is deleted": {
+			image: otherImage, sidecar: true, node: "node-1", status: pullingWithSidecar, wantDelete: true,
+		},
+		"changed in the meantime is tried again": {
+			cpu: otherCPU, status: pending(), wantDelete: true,
+			deleteErr: apierrors.NewConflict(corev1.Resource("pods"), "pod", errors.New("resourceVersion mismatch")),
+			wantErr:   &errorfactory.ResourceNotReady{},
+		},
+		"already gone is fine": {
+			cpu: otherCPU, status: pending(), wantDelete: true, deleteErr: apierrors.NewNotFound(corev1.Resource("pods"), "pod"),
+		},
+		"already terminating is not deleted again": {cpu: otherCPU, status: pending(), terminating: true},
+		"pending with the current spec waits": {
+			status: pending(), configState: v1beta1.ConfigOutOfSync, wantErr: &errorfactory.ReconcileRollingUpgrade{},
+		},
+		"running waits": {
+			cpu: otherCPU, node: "node-1", status: corev1.PodStatus{Phase: corev1.PodRunning}, otherPod: true,
+			wantErr: &errorfactory.ReconcileRollingUpgrade{},
+		},
+		"started before and ended waits":    {cpu: otherCPU, status: pending(crashed), wantErr: &errorfactory.ReconcileRollingUpgrade{}},
+		"started before and restarts waits": {cpu: otherCPU, status: pending(restarted), wantErr: &errorfactory.ReconcileRollingUpgrade{}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			mockCtrl := gomock.NewController(t)
-			mockClient := mocks.NewMockClient(mockCtrl)
-
-			currentPod := makePod("15", "kafka:3.9.0")
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
-			currentPod.Status = corev1.PodStatus{
-				Phase:             corev1.PodPending,
-				ContainerStatuses: []corev1.ContainerStatus{tc.status},
+			cluster := newRecoveryTestCluster(0)
+			cluster.Status.State = v1beta1.KafkaClusterRollingUpgrading
+			if tc.configState != "" {
+				state := cluster.Status.BrokersState["0"]
+				state.ConfigurationState = tc.configState
+				cluster.Status.BrokersState["0"] = state
 			}
-			desiredPod := makePod("2", "kafka:3.9.0")
+			desired := newTestPod(cluster, "0", "pod", corev1.PodStatus{})
+			desired.Spec.Containers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(spec)}
+			if tc.sidecar {
+				desired.Spec.InitContainers = []corev1.Container{sidecar}
+			}
 
-			mockClient.EXPECT().List(
-				context.TODO(),
-				gomock.AssignableToTypeOf(&corev1.PodList{}),
-				gomock.Any(),
-				gomock.Any(),
-			).DoAndReturn(func(_ context.Context, list *corev1.PodList, _ ...client.ListOption) error {
-				list.Items = []corev1.Pod{*currentPod}
-				return nil
-			})
+			pod := desired.DeepCopy()
+			if tc.cpu != "" {
+				pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse(tc.cpu)
+			}
+			if tc.image != "" {
+				pod.Spec.Containers[0].Image = tc.image
+			}
+			setLastApplied(t, pod)
+			pod.Spec.NodeName = tc.node
+			pod.Status = tc.status
+			objects := []client.Object{pod}
+			if tc.otherPod {
+				objects = append(objects, newTestPod(cluster, "1", "other", corev1.PodStatus{Phase: corev1.PodPending}))
+			}
 
-			r := New(mockClient, mockClient, makeCluster(v1beta1.ConfigInSync), new(kafkaclient.MockedProvider))
-			err := r.reconcileBrokerPodUpdate(logf.Log, desiredPod, currentPod, reflect.TypeOf(desiredPod), false)
-			require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
+			var deleted []*metav1.Preconditions
+			c := newInterceptedTestClient(t, interceptor.Funcs{
+				Delete: func(_ context.Context, _ client.WithWatch, _ client.Object, opts ...client.DeleteOption) error {
+					deleted = append(deleted, (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions)
+					return tc.deleteErr
+				},
+			}, cluster, objects...)
+			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(pod), pod))
+			if tc.terminating {
+				pod.DeletionTimestamp = new(metav1.Now())
+			}
+
+			var logs strings.Builder
+			logger := funcr.New(func(_, args string) { logs.WriteString(args) }, funcr.Options{})
+			provider := new(kafkaclient.MockedProvider)
+			err := New(c, c, cluster, provider).reconcileBrokerPodUpdate(logger, desired, pod, reflect.TypeOf(desired), false)
+
+			if tc.wantErr != nil {
+				require.ErrorAs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.wantDelete {
+				require.Equal(t, []*metav1.Preconditions{{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion}}, deleted)
+				require.NotEmpty(t, pod.ResourceVersion)
+			} else {
+				require.Empty(t, deleted)
+			}
+			for _, want := range tc.wantLogs {
+				require.Contains(t, logs.String(), want)
+			}
+			provider.AssertNotCalled(t, "NewFromCluster", mock.Anything, mock.Anything)
 		})
 	}
 }
@@ -897,7 +727,6 @@ func TestHandleRollingUpgradeObsoletePendingPod(t *testing.T) {
 func TestReconcileDiskRemovalRecoversFailedPodWithoutRestartingHealthyBrokers(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1)
 	cluster.Spec.Brokers[1].BrokerConfig.Image = "kafka:3.9.1"
@@ -910,28 +739,9 @@ func TestReconcileDiskRemovalRecoversFailedPodWithoutRestartingHealthyBrokers(t 
 	bs1.ConfigurationState = v1beta1.ConfigOutOfSync
 	cluster.Status.BrokersState["1"] = bs1
 
-	failedPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-failed",
-			Namespace: cluster.Namespace,
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-	}
-	setClusterControllerOwnerRef(failedPod0, cluster)
-	healthyPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-running",
-			Namespace: cluster.Namespace,
-			Labels:    brokerTestLabels(cluster.Name, "1"),
-		},
-		Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}},
-		},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(healthyPod1, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod1))
+	failedPod0 := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+	healthyPod1 := newTestPod(cluster, "1", "test-cluster-1-running", corev1.PodStatus{Phase: corev1.PodRunning})
+	setLastApplied(t, healthyPod1)
 
 	existingConfigMap0 := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -945,26 +755,18 @@ func TestReconcileDiskRemovalRecoversFailedPodWithoutRestartingHealthyBrokers(t 
 	}
 	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(existingConfigMap0))
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			existingConfigMap0,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-			failedPod0,
-			healthyPod1,
-		).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster,
+		existingConfigMap0, makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+		makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), failedPod0, healthyPod1,
+	)
 
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
 
 	// Failed broker-0 pod must be deleted for recovery.
-	var gotPod0 corev1.Pod
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod0), &gotPod0)))
+	requireGone(t, c, failedPod0)
 	// Healthy broker-1 pod must remain untouched despite ConfigOutOfSync/image change while disk removal is pending.
 	var gotPod1 corev1.Pod
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod1), &gotPod1))
@@ -1001,7 +803,6 @@ func TestReconcileDiskRemovalRecoversFailedPodWithoutRestartingHealthyBrokers(t 
 func TestReconcileDiskRemovalRecoversObsoletePendingPodAndPreservesDiskState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1)
 	cluster.Spec.Brokers[0].BrokerConfig.Resources = &corev1.ResourceRequirements{
@@ -1017,40 +818,21 @@ func TestReconcileDiskRemovalRecoversObsoletePendingPodAndPreservesDiskState(t *
 	bs1.ConfigurationState = v1beta1.ConfigOutOfSync
 	cluster.Status.BrokersState["1"] = bs1
 
-	obsoletePendingPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-pending",
-			Namespace: cluster.Namespace,
-			UID:       types.UID("pending-0-uid"),
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{
-				Name:  "kafka",
-				Image: "kafka:3.9.0",
-				Resources: corev1.ResourceRequirements{
-					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("15")},
-				},
-			}},
-		},
-		Status: corev1.PodStatus{Phase: corev1.PodPending},
+	obsoletePendingPod0 := newTestPod(cluster, "0", "test-cluster-0-pending", corev1.PodStatus{Phase: corev1.PodPending})
+	obsoletePendingPod0.UID = types.UID("pending-0-uid")
+	obsoletePendingPod0.Spec = corev1.PodSpec{
+		Containers: []corev1.Container{{
+			Name:  "kafka",
+			Image: "kafka:3.9.0",
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("15")},
+			},
+		}},
 	}
-	setClusterControllerOwnerRef(obsoletePendingPod0, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(obsoletePendingPod0))
+	setLastApplied(t, obsoletePendingPod0)
 
-	healthyPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-running",
-			Namespace: cluster.Namespace,
-			Labels:    brokerTestLabels(cluster.Name, "1"),
-		},
-		Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}},
-		},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(healthyPod1, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod1))
+	healthyPod1 := newTestPod(cluster, "1", "test-cluster-1-running", corev1.PodStatus{Phase: corev1.PodRunning})
+	setLastApplied(t, healthyPod1)
 
 	existingConfigMap0 := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1064,26 +846,18 @@ func TestReconcileDiskRemovalRecoversObsoletePendingPodAndPreservesDiskState(t *
 	}
 	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(existingConfigMap0))
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			existingConfigMap0,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-			obsoletePendingPod0,
-			healthyPod1,
-		).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster,
+		existingConfigMap0, makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+		makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), obsoletePendingPod0, healthyPod1,
+	)
 
 	// Reconcile 1 deletes the obsolete Pending pod while keeping healthy broker-1 untouched.
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
 
-	var gotPod0 corev1.Pod
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(obsoletePendingPod0), &gotPod0)))
+	requireGone(t, c, obsoletePendingPod0)
 	var gotPod1 corev1.Pod
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod1), &gotPod1))
 
@@ -1135,7 +909,6 @@ func TestReconcileMixedActiveAndStalledDiskRemovalBlocksRollingRestart(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			scheme := newKafkaTestScheme(t)
 
 			cluster := newRecoveryTestCluster(0, 1)
 			cluster.Spec.Brokers[1].BrokerConfig.Image = "kafka:3.9.1"
@@ -1150,27 +923,20 @@ func TestReconcileMixedActiveAndStalledDiskRemovalBlocksRollingRestart(t *testin
 				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
 				Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 			}
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+			setLastApplied(t, healthyPod0)
 			healthyPod1 := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1-running", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1")},
 				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
 				Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 			}
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod1))
+			setLastApplied(t, healthyPod1)
 
-			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(cluster).
-				WithObjects(
-					cluster,
-					makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-					makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-					makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-					makeBoundTestPVC(t, cluster, "test-cluster-1-storage-1", "1", "/kafka-logs-1"),
-					healthyPod0,
-					healthyPod1,
-				).Build()
-
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster,
+				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+				makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
+				makeBoundTestPVC(t, cluster, "test-cluster-1-storage-1", "1", "/kafka-logs-1"), healthyPod0, healthyPod1,
+			)
 			r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 			err := r.Reconcile(logr.Discard())
 			require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
@@ -1197,7 +963,6 @@ func TestReconcileCrossBrokerDiskRemovalRecoversFailedAndMissingBroker(t *testin
 
 	t.Run("recovers evicted broker 1 while broker 0 drains a disk", func(t *testing.T) {
 		t.Parallel()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := buildCluster()
 		healthyPod0 := &corev1.Pod{
@@ -1205,7 +970,7 @@ func TestReconcileCrossBrokerDiskRemovalRecoversFailedAndMissingBroker(t *testin
 			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
 			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 		}
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+		setLastApplied(t, healthyPod0)
 		// Pre-create broker 0's ConfigMap with a sentinel value; during active disk removal the
 		// healthy broker loop must skip broker 0 without overwriting its ConfigMap.
 		broker0ConfigMap := &corev1.ConfigMap{
@@ -1216,31 +981,19 @@ func TestReconcileCrossBrokerDiskRemovalRecoversFailedAndMissingBroker(t *testin
 			},
 			Data: map[string]string{"broker-config": "sentinel-unchanged"},
 		}
-		failedPod1 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1-failed", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1")},
-			Status:     corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-		}
-		setClusterControllerOwnerRef(failedPod1, cluster)
+		failedPod1 := newTestPod(cluster, "1", "test-cluster-1-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
 
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(
-				cluster,
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-				makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-				broker0ConfigMap,
-				healthyPod0,
-				failedPod1,
-			).Build()
-
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster,
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), broker0ConfigMap, healthyPod0, failedPod1,
+		)
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
 
 		var got corev1.Pod
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &got)),
+		requireGone(t, c, failedPod1,
 			"evicted broker 1 must be deleted even while broker 0 is draining a disk")
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod0), &got),
 			"healthy broker 0 must not be restarted during its disk removal")
@@ -1252,7 +1005,6 @@ func TestReconcileCrossBrokerDiskRemovalRecoversFailedAndMissingBroker(t *testin
 
 	t.Run("recreates missing broker 1 while broker 0 drains a disk", func(t *testing.T) {
 		t.Parallel()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := buildCluster()
 		healthyPod0 := &corev1.Pod{
@@ -1260,19 +1012,13 @@ func TestReconcileCrossBrokerDiskRemovalRecoversFailedAndMissingBroker(t *testin
 			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
 			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 		}
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+		setLastApplied(t, healthyPod0)
 
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(
-				cluster,
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-				makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-				healthyPod0,
-			).Build()
-
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster,
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), healthyPod0,
+		)
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
@@ -1289,7 +1035,6 @@ func TestReconcileCrossBrokerDiskRemovalRecoversFailedAndMissingBroker(t *testin
 func TestReconcileDiskRemovalDoesNotRestartPodThatStartedBetweenReads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0)
 	cluster.Spec.Brokers[0].BrokerConfig.Resources = &corev1.ResourceRequirements{
@@ -1316,48 +1061,37 @@ func TestReconcileDiskRemovalDoesNotRestartPodThatStartedBetweenReads(t *testing
 		},
 		Status: corev1.PodStatus{Phase: corev1.PodPending},
 	}
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pod0))
+	setLastApplied(t, pod0)
 
 	transitioned := false
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			pod0,
-		).
-		WithInterceptorFuncs(interceptor.Funcs{
-			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-				if err := cl.List(ctx, list, opts...); err != nil {
-					return err
-				}
-				podList, ok := list.(*corev1.PodList)
-				if !ok || len(podList.Items) != 1 {
-					return nil
-				}
-				listOpts := &client.ListOptions{}
-				for _, opt := range opts {
-					opt.ApplyToList(listOpts)
-				}
-				// Simulate pod 0 starting between the initial cluster-wide Pod list and reconcileKafkaPod's per-broker list.
-				if listOpts.LabelSelector != nil && strings.Contains(listOpts.LabelSelector.String(), v1beta1.BrokerIdLabelKey+"=0") {
-					transitioned = true
-					podList.Items[0].Spec.NodeName = "node-1"
-					podList.Items[0].Status.Phase = corev1.PodRunning
-				}
+	c := newInterceptedTestClient(t, interceptor.Funcs{
+		List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if err := cl.List(ctx, list, opts...); err != nil {
+				return err
+			}
+			podList, ok := list.(*corev1.PodList)
+			if !ok || len(podList.Items) != 1 {
 				return nil
-			},
-		}).Build()
+			}
+			listOpts := &client.ListOptions{}
+			for _, opt := range opts {
+				opt.ApplyToList(listOpts)
+			}
+			// Simulate pod 0 starting between the initial cluster-wide Pod list and reconcileKafkaPod's per-broker list.
+			if listOpts.LabelSelector != nil && strings.Contains(listOpts.LabelSelector.String(), v1beta1.BrokerIdLabelKey+"=0") {
+				transitioned = true
+				podList.Items[0].Spec.NodeName = "node-1"
+				podList.Items[0].Status.Phase = corev1.PodRunning
+			}
+			return nil
+		},
+	}, cluster, makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"), makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"), pod0)
 
-	provider := &kafkaclient.MockedProvider{}
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 	r := New(c, c, cluster, provider)
-	err = r.Reconcile(logr.Discard())
+	err := r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
 	require.True(t, transitioned, "interceptor must simulate pod 0 transitioning to Running before reconcileKafkaPod")
 
@@ -1372,7 +1106,6 @@ func TestReconcileDiskRemovalDoesNotRestartPodThatStartedBetweenReads(t *testing
 func TestReconcileUnschedulableConfigOutOfSyncDoesNotBlockFailedOrObsoleteBrokerRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1, 2)
 	for i := range cluster.Spec.Brokers {
@@ -1388,29 +1121,20 @@ func TestReconcileUnschedulableConfigOutOfSyncDoesNotBlockFailedOrObsoleteBroker
 	broker0Cfg, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
 	require.NoError(t, err)
 	pendingPod0 := tmpReconciler.pod(0, broker0Cfg, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard()).(*corev1.Pod)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pendingPod0))
+	setLastApplied(t, pendingPod0)
 	pendingPod0.Name = "test-cluster-0-pending"
 	pendingPod0.UID = types.UID("pod-0-uid")
 	pendingPod0.Status = corev1.PodStatus{Phase: corev1.PodPending}
 
-	failedPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1-failed", Namespace: cluster.Namespace, UID: types.UID("pod-1-uid"), Labels: brokerTestLabels(cluster.Name, "1")},
-		Status:     corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-	}
-	setClusterControllerOwnerRef(failedPod1, cluster)
+	failedPod1 := newTestPod(cluster, "1", "test-cluster-1-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+	failedPod1.UID = types.UID("pod-1-uid")
 
-	obsoletePendingPod2 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-2-pending", Namespace: cluster.Namespace, UID: types.UID("pod-2-uid"), Labels: brokerTestLabels(cluster.Name, "2")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:bad-image"}}},
-		Status:     corev1.PodStatus{Phase: corev1.PodPending},
-	}
-	setClusterControllerOwnerRef(obsoletePendingPod2, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(obsoletePendingPod2))
+	obsoletePendingPod2 := newTestPod(cluster, "2", "test-cluster-2-pending", corev1.PodStatus{Phase: corev1.PodPending})
+	obsoletePendingPod2.UID = types.UID("pod-2-uid")
+	obsoletePendingPod2.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:bad-image"}}}
+	setLastApplied(t, obsoletePendingPod2)
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pendingPod0, failedPod1, obsoletePendingPod2).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, pendingPod0, failedPod1, obsoletePendingPod2)
 
 	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
@@ -1424,15 +1148,14 @@ func TestReconcileUnschedulableConfigOutOfSyncDoesNotBlockFailedOrObsoleteBroker
 	// Both failed broker-1 and obsolete Pending broker-2 must be deleted before broker-0's
 	// rolling-upgrade wait stops the loop; non-obsolete Pending broker-0 remains untouched.
 	var got corev1.Pod
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &got)))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(obsoletePendingPod2), &got)))
+	requireGone(t, c, failedPod1)
+	requireGone(t, c, obsoletePendingPod2)
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod0), &got))
 }
 
 func TestReconcilePersistsKRaftBootstrapBeforeBrokerBackoff(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1)
 	cluster.Spec.KRaftMode = true
@@ -1481,32 +1204,26 @@ func TestReconcilePersistsKRaftBootstrapBeforeBrokerBackoff(t *testing.T) {
 		},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, failedController0, readyController1).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, failedController0, readyController1)
 
 	now := time.Unix(1000, 0)
 	backoff := NewPodRecoveryBackoff()
 	backoff.now = func() time.Time { return now }
 
-	provider := &kafkaclient.MockedProvider{}
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 
 	r := New(c, c, cluster, provider).WithPodRecoveryBackoff(backoff)
 	// Match desired pod specs so neither pod triggers a spec-change reset or rolling upgrade,
 	// and pre-record a prior failure so controller-0 hits BrokerRecoveryBackoff.
 	desiredPod0 := r.pod(0, cluster.Spec.Brokers[0].BrokerConfig, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard()).(*corev1.Pod)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod0))
+	setLastApplied(t, desiredPod0)
 	failedController0.Labels = desiredPod0.Labels
 	failedController0.OwnerReferences = desiredPod0.OwnerReferences
 	failedController0.Spec = desiredPod0.Spec
 	failedController0.Annotations = desiredPod0.Annotations
 	require.NoError(t, c.Update(ctx, failedController0))
 	desiredPod1 := r.pod(1, cluster.Spec.Brokers[1].BrokerConfig, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard()).(*corev1.Pod)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod1))
+	setLastApplied(t, desiredPod1)
 	readyController1.Labels = desiredPod1.Labels
 	readyController1.OwnerReferences = desiredPod1.OwnerReferences
 	readyController1.Spec = desiredPod1.Spec
@@ -1514,7 +1231,7 @@ func TestReconcilePersistsKRaftBootstrapBeforeBrokerBackoff(t *testing.T) {
 	require.NoError(t, c.Update(ctx, readyController1))
 	backoff.AllowDelete(brokerRecoveryKey(cluster.Namespace, cluster.Name, cluster.UID, "0"), types.UID("ctrl-0-uid-1"))
 
-	err = r.Reconcile(logr.Discard())
+	err := r.Reconcile(logr.Discard())
 	var backoffErr errorfactory.BrokerRecoveryBackoff
 	require.ErrorAs(t, err, &backoffErr)
 
@@ -1526,27 +1243,17 @@ func TestReconcilePersistsKRaftBootstrapBeforeBrokerBackoff(t *testing.T) {
 
 func TestReconcileKafkaPodDeletesFailedPodWhenRackAwarenessNodeDeleted(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0)
 	cluster.Spec.RackAwareness = &v1beta1.RackAwareness{Labels: []string{"topology.kubernetes.io/zone"}}
 
-	failedPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-failed",
-			Namespace: cluster.Namespace,
-			UID:       types.UID("pod-0-uid"),
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec: corev1.PodSpec{
-			NodeName:   "deleted-node",
-			Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}},
-		},
-		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
+	failedPod := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+	failedPod.UID = types.UID("pod-0-uid")
+	failedPod.Spec = corev1.PodSpec{
+		NodeName:   "deleted-node",
+		Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}},
 	}
-	setClusterControllerOwnerRef(failedPod, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod))
+	setLastApplied(t, failedPod)
 
 	desiredPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1560,23 +1267,19 @@ func TestReconcileKafkaPodDeletesFailedPodWhenRackAwarenessNodeDeleted(t *testin
 	}
 
 	// Node "deleted-node" is intentionally absent from the fake client.
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, failedPod).Build()
+	c := newTestClient(t, cluster, failedPod)
 
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.reconcileKafkaPod(logr.Discard(), desiredPod, cluster.Spec.Brokers[0].BrokerConfig, false)
 	require.NoError(t, err)
 
-	var got corev1.Pod
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod), &got)),
+	requireGone(t, c, failedPod,
 		"failed pod on a deleted node must still be deleted when RackAwareness is configured")
 }
 
 func TestReconcileKafkaPodPreservesNewerVolumeStatesOnStatusConflict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0)
 	cluster.Status.CruiseControlTopicStatus = v1beta1.CruiseControlTopicReady
@@ -1586,34 +1289,29 @@ func TestReconcileKafkaPodPreservesNewerVolumeStatesOnStatusConflict(t *testing.
 	setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRebalanceSucceeded)
 
 	conflictInjected := false
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster).
-		WithInterceptorFuncs(interceptor.Funcs{
-			SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-				kc, ok := obj.(*v1beta1.KafkaCluster)
-				if ok && !conflictInjected && kc.Status.BrokersState["0"].GracefulActionState.CruiseControlState == v1beta1.GracefulUpscaleRequired {
-					conflictInjected = true
-					// Simulate a concurrent writer advancing VolumeStates on the API server before returning 409 Conflict.
-					latest := &v1beta1.KafkaCluster{}
-					if err := cl.Get(ctx, client.ObjectKeyFromObject(kc), latest); err != nil {
-						return err
-					}
-					bs := latest.Status.BrokersState["0"]
-					bs.GracefulActionState.VolumeStates = map[string]v1beta1.VolumeState{
-						"/kafka-logs-1": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
-					}
-					latest.Status.BrokersState["0"] = bs
-					if err := cl.Status().Update(ctx, latest); err != nil {
-						return err
-					}
-					return apierrors.NewConflict(v1beta1.GroupVersion.WithResource("kafkaclusters").GroupResource(), kc.Name, errors.New("concurrent volume state update"))
+	c := newInterceptedTestClient(t, interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			kc, ok := obj.(*v1beta1.KafkaCluster)
+			if ok && !conflictInjected && kc.Status.BrokersState["0"].GracefulActionState.CruiseControlState == v1beta1.GracefulUpscaleRequired {
+				conflictInjected = true
+				// Simulate a concurrent writer advancing VolumeStates on the API server before returning 409 Conflict.
+				latest := &v1beta1.KafkaCluster{}
+				if err := cl.Get(ctx, client.ObjectKeyFromObject(kc), latest); err != nil {
+					return err
 				}
-				return cl.Status().Update(ctx, obj, opts...)
-			},
-		}).Build()
-
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+				bs := latest.Status.BrokersState["0"]
+				bs.GracefulActionState.VolumeStates = map[string]v1beta1.VolumeState{
+					"/kafka-logs-1": {CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning},
+				}
+				latest.Status.BrokersState["0"] = bs
+				if err := cl.Status().Update(ctx, latest); err != nil {
+					return err
+				}
+				return apierrors.NewConflict(v1beta1.GroupVersion.WithResource("kafkaclusters").GroupResource(), kc.Name, errors.New("concurrent volume state update"))
+			}
+			return cl.Status().Update(ctx, obj, opts...)
+		},
+	}, cluster)
 	desiredPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: "test-cluster-0-",
@@ -1640,7 +1338,6 @@ func TestReconcileKafkaPodPreservesNewerVolumeStatesOnStatusConflict(t *testing.
 func TestReconcileDiskRemovalTakesPrecedenceOverRecoveryBackoff(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1)
 	setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
@@ -1650,23 +1347,17 @@ func TestReconcileDiskRemovalTakesPrecedenceOverRecoveryBackoff(t *testing.T) {
 		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
 		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 	}
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+	setLastApplied(t, healthyPod0)
 	failedPod1 := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1-failed", Namespace: cluster.Namespace, UID: types.UID("pod-1-uid-2"), Labels: brokerTestLabels(cluster.Name, "1")},
 		Status:     corev1.PodStatus{Phase: corev1.PodFailed, Reason: "OOMKilled"},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-			healthyPod0,
-			failedPod1,
-		).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster,
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+		makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), healthyPod0, failedPod1,
+	)
 
 	now := time.Unix(1000, 0)
 	backoff := NewPodRecoveryBackoff()
@@ -1677,7 +1368,7 @@ func TestReconcileDiskRemovalTakesPrecedenceOverRecoveryBackoff(t *testing.T) {
 	desiredPod1 := r.pod(1, cluster.Spec.Brokers[1].BrokerConfig, []corev1.PersistentVolumeClaim{
 		*makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
 	}, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard()).(*corev1.Pod)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod1))
+	setLastApplied(t, desiredPod1)
 	failedPod1.Labels = desiredPod1.Labels
 	failedPod1.OwnerReferences = desiredPod1.OwnerReferences
 	failedPod1.Spec = desiredPod1.Spec
@@ -1704,14 +1395,13 @@ func TestReconcileCreatesAllPodsWithRackAwarenessAndBrokerConfig(t *testing.T) {
 	cluster := newRecoveryTestCluster(0, 1, 2)
 	cluster.Status.BrokersState = nil
 	cluster.Spec.RackAwareness = &v1beta1.RackAwareness{Labels: []string{"topology.kubernetes.io/zone"}}
-	objects := []client.Object{cluster}
+	var objects []client.Object
 	for i := range cluster.Spec.Brokers {
 		cluster.Spec.Brokers[i].BrokerConfig.Config = "sasl.enabled.mechanisms=PLAIN"
 		id := strconv.Itoa(i)
 		objects = append(objects, makeBoundTestPVC(t, cluster, "storage-"+id, id, "/kafka-logs-0"))
 	}
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(objects...).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, objects...)
 
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).
@@ -1728,7 +1418,6 @@ func TestReconcileCreatesAllPodsWithRackAwarenessAndBrokerConfig(t *testing.T) {
 func TestReconcileRackAwarenessNewBrokerDuringDiskRemovalGetsConfigMap(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1)
 	cluster.Spec.RackAwareness = &v1beta1.RackAwareness{Labels: []string{"topology.kubernetes.io/zone"}}
@@ -1740,13 +1429,9 @@ func TestReconcileRackAwarenessNewBrokerDuringDiskRemovalGetsConfigMap(t *testin
 	bs1.GracefulActionState = v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulUpscaleRequired}
 	cluster.Status.BrokersState["1"] = bs1
 
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-0-running", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "0")},
-		Spec:       corev1.PodSpec{NodeName: "node-0", Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
+	healthyPod0.Spec = corev1.PodSpec{NodeName: "node-0", Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}}
+	setLastApplied(t, healthyPod0)
 	node0 := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: "node-0", Labels: map[string]string{"topology.kubernetes.io/zone": "az-0"}},
 	}
@@ -1754,17 +1439,11 @@ func TestReconcileRackAwarenessNewBrokerDuringDiskRemovalGetsConfigMap(t *testin
 		ObjectMeta: metav1.ObjectMeta{Name: "node-1", Labels: map[string]string{"topology.kubernetes.io/zone": "az-1"}},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			node0,
-			node1,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-			healthyPod0,
-		).Build()
+	c := newTestClient(t, cluster,
+		node0, node1, makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+		makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), healthyPod0,
+	)
 
 	reconcilePass := func() {
 		t.Helper()
@@ -1806,8 +1485,6 @@ func TestReconcileRackAwarenessNewBrokerDuringDiskRemovalGetsConfigMap(t *testin
 
 func TestReconcileTaintedNeverScheduledPendingBrokerPodReplaced(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0)
 	cluster.Spec.TaintedBrokersSelector = &metav1.LabelSelector{
@@ -1823,7 +1500,7 @@ func TestReconcileTaintedNeverScheduledPendingBrokerPodReplaced(t *testing.T) {
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
 	}
 	currentPod := desiredPod.DeepCopy()
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+	setLastApplied(t, currentPod)
 	// Live pod gets tainted label without any CR spec change, and is unscheduled Pending (filling its own restart slot).
 	currentPod.Labels["tainted"] = "true"
 	currentPod.UID = types.UID("tainted-pending-uid")
@@ -1832,25 +1509,21 @@ func TestReconcileTaintedNeverScheduledPendingBrokerPodReplaced(t *testing.T) {
 	setClusterControllerOwnerRef(currentPod, cluster)
 
 	var deletePreconditions *metav1.Preconditions
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, currentPod).
-		WithInterceptorFuncs(interceptor.Funcs{
-			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-				delOpts := &client.DeleteOptions{}
-				for _, opt := range opts {
-					opt.ApplyToDelete(delOpts)
-				}
-				deletePreconditions = delOpts.Preconditions
-				return cl.Delete(ctx, obj, opts...)
-			},
-		}).Build()
+	c := newInterceptedTestClient(t, interceptor.Funcs{
+		Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			delOpts := &client.DeleteOptions{}
+			for _, opt := range opts {
+				opt.ApplyToDelete(delOpts)
+			}
+			deletePreconditions = delOpts.Preconditions
+			return cl.Delete(ctx, obj, opts...)
+		},
+	}, cluster, currentPod)
 
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
 
-	var got corev1.Pod
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(currentPod), &got)),
+	requireGone(t, c, currentPod,
 		"tainted never-scheduled Pending pod must be replaced even when unchanged and filling its own restart slot")
 	require.NotNil(t, deletePreconditions)
 	require.NotNil(t, deletePreconditions.UID)
@@ -1861,8 +1534,6 @@ func TestReconcileTaintedNeverScheduledPendingBrokerPodReplaced(t *testing.T) {
 
 func TestReconcilePendingPodWithRunningSidecarAndImagePullBackOffKafkaReplaced(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0)
 	cluster.Spec.Brokers[0].BrokerConfig.Image = "kafka:good"
@@ -1881,7 +1552,7 @@ func TestReconcilePendingPodWithRunningSidecarAndImagePullBackOffKafkaReplaced(t
 			},
 		},
 	}
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(oldPod))
+	setLastApplied(t, oldPod)
 	startedTrue := true
 	oldPod.UID = types.UID("sidecar-running-uid")
 	oldPod.ResourceVersion = "9"
@@ -1906,46 +1577,31 @@ func TestReconcilePendingPodWithRunningSidecarAndImagePullBackOffKafkaReplaced(t
 	desiredPod.Spec.NodeName = ""
 	desiredPod.Spec.Containers[0].Image = "kafka:good"
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, oldPod).Build()
+	c := newTestClient(t, cluster, oldPod)
 
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, oldPod, reflect.TypeOf(desiredPod), false))
 
-	var got corev1.Pod
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(oldPod), &got)),
+	requireGone(t, c, oldPod,
 		"Pending pod with running regular sidecar and ImagePullBackOff kafka container must be replaced after image fix")
 }
 
 func TestReconcileDiskRemovalRecreatesMissingBrokerWithRebalancingDisk(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0, 1)
 	setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
 	setVolumeState(cluster, "1", "/kafka-logs-0", v1beta1.GracefulDiskRebalanceRunning)
 
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-0-running", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "0")},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
+	setLastApplied(t, healthyPod0)
 
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-			healthyPod0,
-		).Build()
-
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster,
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+		makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), healthyPod0,
+	)
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
@@ -1960,21 +1616,15 @@ func TestReconcileDiskRemovalRecreatesMissingBrokerWithRebalancingDisk(t *testin
 func TestReconcileDiskRemovalRebuildsMissingConfigMapAndMountsDrainingPVC(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
 
 	cluster := newRecoveryTestCluster(0)
 	setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
 
 	// No existing ConfigMap and no broker 0 Pod: full Reconcile must rebuild ConfigMap with draining log.dir AND mount draining PVC.
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0-aaa", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1-bbb", "0", "/kafka-logs-1"),
-		).Build()
-
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster,
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0-aaa", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1-bbb", "0", "/kafka-logs-1"),
+	)
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
@@ -2004,38 +1654,29 @@ func TestReconcileUnreadableLastAppliedFallbackRecoversUnscheduledPodWithRemoved
 
 	buildEnv := func(t *testing.T, currentClaim, desiredClaim string) (client.Client, *Reconciler, *corev1.Pod, *corev1.Pod, **metav1.Preconditions) {
 		t.Helper()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := newRecoveryTestCluster(0)
 
-		currentPod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            "test-cluster-0-pending",
-				Namespace:       cluster.Namespace,
-				UID:             types.UID("corrupt-ann-uid"),
-				ResourceVersion: "77",
-				Labels:          brokerTestLabels(cluster.Name, "0"),
-				Annotations:     map[string]string{patch.LastAppliedConfig: "{invalid-json"},
-			},
-			Spec: corev1.PodSpec{
-				Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}},
-				Volumes: []corev1.Volume{{
-					Name: "data",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: currentClaim},
-					},
-				}},
-			},
-			Status: corev1.PodStatus{
-				Phase: corev1.PodPending,
-				Conditions: []corev1.PodCondition{{
-					Type:   corev1.PodScheduled,
-					Status: corev1.ConditionFalse,
-					Reason: corev1.PodReasonUnschedulable,
-				}},
-			},
+		currentPod := newTestPod(cluster, "0", "test-cluster-0-pending", corev1.PodStatus{
+			Phase: corev1.PodPending,
+			Conditions: []corev1.PodCondition{{
+				Type:   corev1.PodScheduled,
+				Status: corev1.ConditionFalse,
+				Reason: corev1.PodReasonUnschedulable,
+			}},
+		})
+		currentPod.UID = types.UID("corrupt-ann-uid")
+		currentPod.ResourceVersion = "77"
+		currentPod.Annotations = map[string]string{patch.LastAppliedConfig: "{invalid-json"}
+		currentPod.Spec = corev1.PodSpec{
+			Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}},
+			Volumes: []corev1.Volume{{
+				Name: "data",
+				VolumeSource: corev1.VolumeSource{
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: currentClaim},
+				},
+			}},
 		}
-		setClusterControllerOwnerRef(currentPod, cluster)
 
 		desiredPod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
@@ -2055,19 +1696,16 @@ func TestReconcileUnreadableLastAppliedFallbackRecoversUnscheduledPodWithRemoved
 		}
 
 		var precond *metav1.Preconditions
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, currentPod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					delOpts := &client.DeleteOptions{}
-					for _, opt := range opts {
-						opt.ApplyToDelete(delOpts)
-					}
-					precond = delOpts.Preconditions
-					return cl.Delete(ctx, obj, opts...)
-				},
-			}).Build()
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				delOpts := &client.DeleteOptions{}
+				for _, opt := range opts {
+					opt.ApplyToDelete(delOpts)
+				}
+				precond = delOpts.Preconditions
+				return cl.Delete(ctx, obj, opts...)
+			},
+		}, cluster, currentPod)
 		return c, New(c, c, cluster, &kafkaclient.MockedProvider{}), currentPod, desiredPod, &precond
 	}
 
@@ -2076,8 +1714,7 @@ func TestReconcileUnreadableLastAppliedFallbackRecoversUnscheduledPodWithRemoved
 		c, r, currentPod, desiredPod, precondPtr := buildEnv(t, "old-removed-pvc", "new-desired-pvc")
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
 
-		var got corev1.Pod
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(currentPod), &got)))
+		requireGone(t, c, currentPod)
 		require.NotNil(t, *precondPtr)
 		require.Equal(t, currentPod.UID, *(*precondPtr).UID)
 		require.Equal(t, currentPod.ResourceVersion, *(*precondPtr).ResourceVersion)
@@ -2102,7 +1739,6 @@ func TestReconcileScheduledPendingPodRecoveryGracePeriodAndEvidence(t *testing.T
 
 	setupPod := func(t *testing.T, nodeName, waitingReason string, now time.Time) (client.Client, *Reconciler, *v1beta1.KafkaCluster, *corev1.Pod, *corev1.Pod) {
 		t.Helper()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := newRecoveryTestCluster(0)
 		cluster.Spec.RollingUpgradeConfig.ConcurrentBrokerRestartCountPerRack = 2
@@ -2122,7 +1758,7 @@ func TestReconcileScheduledPendingPodRecoveryGracePeriodAndEvidence(t *testing.T
 				Containers: []corev1.Container{{Name: "kafka", Image: "kafka:v1"}},
 			},
 		}
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+		setLastApplied(t, currentPod)
 		currentPod.Status.Phase = corev1.PodPending
 		if nodeName != "" {
 			currentPod.Status.Conditions = []corev1.PodCondition{{
@@ -2144,9 +1780,7 @@ func TestReconcileScheduledPendingPodRecoveryGracePeriodAndEvidence(t *testing.T
 		desiredPod.Spec.NodeName = ""
 		desiredPod.Spec.Containers[0].Image = "kafka:v2"
 
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, currentPod).Build()
+		c := newTestClient(t, cluster, currentPod)
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		r.now = func() time.Time { return now }
 		return c, r, cluster, currentPod, desiredPod
@@ -2174,8 +1808,7 @@ func TestReconcileScheduledPendingPodRecoveryGracePeriodAndEvidence(t *testing.T
 		c, r, _, currentPod, desiredPod := setupPod(t, "node-1", "ContainerCreating", scheduledAt.Add(61*time.Second))
 
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
-		var got corev1.Pod
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(currentPod), &got)))
+		requireGone(t, c, currentPod)
 	})
 
 	t.Run("scheduled Pending pod with ImagePullBackOff IS deleted immediately", func(t *testing.T) {
@@ -2183,8 +1816,7 @@ func TestReconcileScheduledPendingPodRecoveryGracePeriodAndEvidence(t *testing.T
 		c, r, _, currentPod, desiredPod := setupPod(t, "node-1", "ImagePullBackOff", scheduledAt.Add(5*time.Second))
 
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
-		var got corev1.Pod
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(currentPod), &got)))
+		requireGone(t, c, currentPod)
 	})
 
 	t.Run("unscheduled Pending pod IS deleted immediately", func(t *testing.T) {
@@ -2192,8 +1824,7 @@ func TestReconcileScheduledPendingPodRecoveryGracePeriodAndEvidence(t *testing.T
 		c, r, _, currentPod, desiredPod := setupPod(t, "", "", scheduledAt.Add(1*time.Second))
 
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
-		var got corev1.Pod
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(currentPod), &got)))
+		requireGone(t, c, currentPod)
 	})
 
 	t.Run("pod created minutes before scheduling waits 1m from PodScheduled transition time", func(t *testing.T) {
@@ -2220,7 +1851,6 @@ func TestReconcileSkipsPodDeletionWhenControlledByAnotherOwner(t *testing.T) {
 
 	runForeignOwnerCase := func(t *testing.T, phase corev1.PodPhase, desiredImage string, extraLabel string) {
 		t.Helper()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := newRecoveryTestCluster(0)
 		cluster.Spec.Brokers[0].BrokerConfig.Image = desiredImage
@@ -2239,7 +1869,7 @@ func TestReconcileSkipsPodDeletionWhenControlledByAnotherOwner(t *testing.T) {
 			Status: corev1.PodStatus{Phase: phase},
 		}
 		setClusterControllerOwnerRef(foreignPod, otherCluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(foreignPod))
+		setLastApplied(t, foreignPod)
 
 		desiredPod := foreignPod.DeepCopy()
 		desiredPod.Annotations = nil
@@ -2257,19 +1887,16 @@ func TestReconcileSkipsPodDeletionWhenControlledByAnotherOwner(t *testing.T) {
 
 		updateCalled := false
 		patchCalled := false
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, foreignPod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-					updateCalled = true
-					return cl.Update(ctx, obj, opts...)
-				},
-				Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
-					patchCalled = true
-					return cl.Patch(ctx, obj, p, opts...)
-				},
-			}).Build()
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				updateCalled = true
+				return cl.Update(ctx, obj, opts...)
+			},
+			Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
+				patchCalled = true
+				return cl.Patch(ctx, obj, p, opts...)
+			},
+		}, cluster, foreignPod)
 
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
@@ -2312,11 +1939,9 @@ func TestReconcileSkipsPodDeletionWhenControlledByAnotherOwner(t *testing.T) {
 
 func TestReconcileManagesOwnerlessBrokerPods(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	t.Run("ownerless running pods are replaced through the rolling gate", func(t *testing.T) {
 		t.Parallel()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := newRecoveryTestCluster(0, 1)
 		cluster.Spec.Brokers[0].BrokerConfig.Image = "kafka:v1"
@@ -2336,7 +1961,7 @@ func TestReconcileManagesOwnerlessBrokerPods(t *testing.T) {
 					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
 				},
 			}
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pod))
+			setLastApplied(t, pod)
 			return pod
 		}
 		pod0 := makeOwnerlessRunningPod("0")
@@ -2346,25 +1971,21 @@ func TestReconcileManagesOwnerlessBrokerPods(t *testing.T) {
 		desiredPod0.Annotations = nil
 		setClusterControllerOwnerRef(desiredPod0, cluster)
 
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod0, pod1).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, pod0, pod1)
 
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
 
 		r := New(c, c, cluster, provider)
 		require.NoError(t, r.reconcileKafkaPod(logr.Discard(), desiredPod0, cluster.Spec.Brokers[0].BrokerConfig, false))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})),
+		requireGone(t, c, pod0,
 			"ownerless running pod must be replaced through the rolling gate")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}),
+		requireExists(t, c, pod1,
 			"other broker pod stays untouched during single-broker rolling replacement")
 	})
 
 	t.Run("ownerless failed pod is recovered", func(t *testing.T) {
 		t.Parallel()
-		scheme := newKafkaTestScheme(t)
 
 		cluster := newRecoveryTestCluster(0)
 		cluster.Spec.Brokers[0].BrokerConfig.Image = "kafka:v1"
@@ -2385,17 +2006,14 @@ func TestReconcileManagesOwnerlessBrokerPods(t *testing.T) {
 		desiredPod0.Annotations = nil
 		setClusterControllerOwnerRef(desiredPod0, cluster)
 
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, ownerlessFailed).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, ownerlessFailed)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		states := r.collectBrokerPodStates([]corev1.Pod{*ownerlessFailed})
 		require.Contains(t, states.failed, "0", "collectBrokerPodStates must include ownerless failed pod")
 
 		require.NoError(t, r.reconcileKafkaPod(logr.Discard(), desiredPod0, cluster.Spec.Brokers[0].BrokerConfig, true))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ownerlessFailed), &corev1.Pod{})),
+		requireGone(t, c, ownerlessFailed,
 			"ownerless failed pod must be deleted for recovery")
 	})
 }
@@ -2411,19 +2029,11 @@ func TestBrokerPodMutationsUseOptimisticConcurrencyAndRequeueOnConflict(t *testi
 	}
 
 	makePod := func(cluster *v1beta1.KafkaCluster, phase corev1.PodPhase) *corev1.Pod {
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            "test-cluster-0-abc",
-				Namespace:       cluster.Namespace,
-				UID:             types.UID("pod-uid-1"),
-				ResourceVersion: "77",
-				Labels:          brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:v1"}}},
-			Status: corev1.PodStatus{Phase: phase},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pod))
+		pod := newTestPod(cluster, "0", "test-cluster-0-abc", corev1.PodStatus{Phase: phase})
+		pod.UID = types.UID("pod-uid-1")
+		pod.ResourceVersion = "77"
+		pod.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:v1"}}}
+		setLastApplied(t, pod)
 		return pod
 	}
 
@@ -2515,9 +2125,7 @@ func TestBrokerPodMutationsUseOptimisticConcurrencyAndRequeueOnConflict(t *testi
 		desiredPod.Annotations = nil
 		desiredPod.Labels["custom"] = "label-only"
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, currentPod).Build()
+		c := newTestClient(t, cluster, currentPod)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
@@ -2540,7 +2148,7 @@ func TestLogBrokerPodUpdateReasonAndPendingRecoveryLogs(t *testing.T) {
 		}
 		setClusterControllerOwnerRef(desiredPod, cluster)
 		currentPod := desiredPod.DeepCopy()
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+		setLastApplied(t, currentPod)
 		currentPod.Status.Phase = corev1.PodFailed
 
 		var logs []string
@@ -2603,7 +2211,6 @@ func TestLogBrokerPodUpdateReasonAndPendingRecoveryLogs(t *testing.T) {
 
 func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
@@ -2643,9 +2250,7 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 
 	reconcileWithPod := func(t *testing.T, desired, current *corev1.Pod) (client.Client, error) {
 		t.Helper()
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, current).Build()
+		c := newTestClient(t, cluster, current)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
 		r := New(c, c, cluster, provider).WithPodRecoveryBackoff(backoff)
@@ -2656,7 +2261,7 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 	desired1, pod1 := makeFailedHelperPod("test-cluster-0-a", "uid-1", "kafka:3.9.0", nil)
 	c1, err := reconcileWithPod(t, desired1, pod1)
 	require.NoError(t, err)
-	require.True(t, apierrors.IsNotFound(c1.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
+	requireGone(t, c1, pod1)
 
 	// 2. Second pod UID with unchanged spec backs off for 10s without deleting.
 	desired2, pod2 := makeFailedHelperPod("test-cluster-0-b", "uid-2", "kafka:3.9.0", nil)
@@ -2664,32 +2269,33 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 	var backoffErr errorfactory.BrokerRecoveryBackoff
 	require.ErrorAs(t, err, &backoffErr)
 	require.Equal(t, 10*time.Second, backoffErr.RequeueAfter)
-	require.NoError(t, c2.Get(ctx, client.ObjectKeyFromObject(pod2), &corev1.Pod{}))
+	requireExists(t, c2, pod2)
 
 	// 3. After 10s, second pod UID deletes; third pod UID backs off for 20s.
 	now = now.Add(10 * time.Second)
 	desired2Retry, pod2Retry := makeFailedHelperPod("test-cluster-0-b", "uid-2", "kafka:3.9.0", nil)
 	c2Retry, err := reconcileWithPod(t, desired2Retry, pod2Retry)
 	require.NoError(t, err)
-	require.True(t, apierrors.IsNotFound(c2Retry.Get(ctx, client.ObjectKeyFromObject(pod2Retry), &corev1.Pod{})))
+	requireGone(t, c2Retry, pod2Retry)
 
 	desired3, pod3 := makeFailedHelperPod("test-cluster-0-c", "uid-3", "kafka:3.9.0", nil)
 	c3, err := reconcileWithPod(t, desired3, pod3)
 	require.ErrorAs(t, err, &backoffErr)
 	require.Equal(t, 20*time.Second, backoffErr.RequeueAfter)
-	require.NoError(t, c3.Get(ctx, client.ObjectKeyFromObject(pod3), &corev1.Pod{}))
+	requireExists(t, c3, pod3)
 
 	// 4. Spec change bypasses & resets backoff immediately.
 	desiredSpecFix, podSpecFix := makeFailedHelperPod("test-cluster-0-c", "uid-3", "kafka:3.9.0", nil)
 	desiredSpecFix.Spec.Containers[1].Image = "helper:v2"
 	cSpec, err := reconcileWithPod(t, desiredSpecFix, podSpecFix)
 	require.NoError(t, err)
-	require.True(t, apierrors.IsNotFound(cSpec.Get(ctx, client.ObjectKeyFromObject(podSpecFix), &corev1.Pod{})))
+	requireGone(t, cSpec, podSpecFix)
 
 	// 5. Re-arm backoff, then verify ConfigOutOfSync bypasses & resets backoff immediately.
 	desiredArm, podArm := makeFailedHelperPod("test-cluster-0-d", "uid-4", "kafka:3.9.0", nil)
-	_, err = reconcileWithPod(t, desiredArm, podArm)
+	cArm, err := reconcileWithPod(t, desiredArm, podArm)
 	require.NoError(t, err)
+	requireGone(t, cArm, podArm)
 	desiredCheck, podCheck := makeFailedHelperPod("test-cluster-0-e", "uid-5", "kafka:3.9.0", nil)
 	_, err = reconcileWithPod(t, desiredCheck, podCheck)
 	require.ErrorAs(t, err, &backoffErr)
@@ -2698,13 +2304,14 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 	desiredCfg, podCfg := makeFailedHelperPod("test-cluster-0-e", "uid-5", "kafka:3.9.0", nil)
 	cCfg, err := reconcileWithPod(t, desiredCfg, podCfg)
 	require.NoError(t, err)
-	require.True(t, apierrors.IsNotFound(cCfg.Get(ctx, client.ObjectKeyFromObject(podCfg), &corev1.Pod{})))
+	requireGone(t, cCfg, podCfg)
 	cluster.Status.BrokersState["0"] = v1beta1.BrokerState{ConfigurationState: v1beta1.ConfigInSync}
 
 	// 6. Re-arm backoff, then verify TaintedBrokersSelector does NOT bypass active backoff.
 	desiredArm2, podArm2 := makeFailedHelperPod("test-cluster-0-f", "uid-6", "kafka:3.9.0", map[string]string{"taint": "true"})
-	_, err = reconcileWithPod(t, desiredArm2, podArm2)
+	cArm2, err := reconcileWithPod(t, desiredArm2, podArm2)
 	require.NoError(t, err)
+	requireGone(t, cArm2, podArm2)
 	desiredCheck2, podCheck2 := makeFailedHelperPod("test-cluster-0-g", "uid-7", "kafka:3.9.0", map[string]string{"taint": "true"})
 	_, err = reconcileWithPod(t, desiredCheck2, podCheck2)
 	require.ErrorAs(t, err, &backoffErr)
@@ -2713,13 +2320,13 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 	desiredTaint, podTaint := makeFailedHelperPod("test-cluster-0-g", "uid-7", "kafka:3.9.0", map[string]string{"taint": "true"})
 	cTaint, err := reconcileWithPod(t, desiredTaint, podTaint)
 	require.ErrorAs(t, err, &backoffErr)
-	require.NoError(t, cTaint.Get(ctx, client.ObjectKeyFromObject(podTaint), &corev1.Pod{}))
+	requireExists(t, cTaint, podTaint)
 
 	now = now.Add(backoffErr.RequeueAfter)
 	desiredTaintAfter, podTaintAfter := makeFailedHelperPod("test-cluster-0-g", "uid-7", "kafka:3.9.0", map[string]string{"taint": "true"})
 	cTaintAfter, err := reconcileWithPod(t, desiredTaintAfter, podTaintAfter)
 	require.NoError(t, err)
-	require.True(t, apierrors.IsNotFound(cTaintAfter.Get(ctx, client.ObjectKeyFromObject(podTaintAfter), &corev1.Pod{})))
+	requireGone(t, cTaintAfter, podTaintAfter)
 	cluster.Spec.TaintedBrokersSelector = nil
 
 	// 7. Terminating pod with failed helper is not re-deleted and does not charge backoff.
@@ -2759,7 +2366,6 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 
 func TestFailedHelperContainerWithUnreadableAnnotationWaitsForBackoff(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
@@ -2796,9 +2402,7 @@ func TestFailedHelperContainerWithUnreadableAnnotationWaitsForBackoff(t *testing
 
 	backoff.AllowDelete(brokerRecoveryKey(cluster.Namespace, cluster.Name, cluster.UID, "0"), types.UID("uid-1"))
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, currentPod).Build()
+	c := newTestClient(t, cluster, currentPod)
 	provider := &kafkaclient.MockedProvider{}
 	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
 
@@ -2807,12 +2411,12 @@ func TestFailedHelperContainerWithUnreadableAnnotationWaitsForBackoff(t *testing
 	var backoffErr errorfactory.BrokerRecoveryBackoff
 	require.ErrorAs(t, err, &backoffErr)
 	require.Equal(t, 10*time.Second, backoffErr.RequeueAfter)
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(currentPod), &corev1.Pod{}),
+	requireExists(t, c, currentPod,
 		"failed helper pod with unreadable last-applied annotation must wait for backoff")
 
 	now = now.Add(10 * time.Second)
 	require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desiredPod, currentPod, reflect.TypeOf(desiredPod), false))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(currentPod), &corev1.Pod{})))
+	requireGone(t, c, currentPod)
 }
 
 func TestFindPendingBrokersForRecoveryExcludesGracePeriodPod(t *testing.T) {
@@ -2825,19 +2429,12 @@ func TestFindPendingBrokersForRecoveryExcludesGracePeriodPod(t *testing.T) {
 	cluster.Spec.Brokers[1].BrokerConfig.Image = "kafka:v2"
 
 	makePending := func(name, brokerID, nodeName, waitingReason string) *corev1.Pod {
-		p := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              name,
-				Namespace:         cluster.Namespace,
-				CreationTimestamp: metav1.NewTime(scheduledAt),
-				Labels:            brokerTestLabels(cluster.Name, brokerID),
-			},
-			Spec: corev1.PodSpec{
-				NodeName:   nodeName,
-				Containers: []corev1.Container{{Name: "kafka", Image: "kafka:v1"}},
-			},
+		p := newTestPod(cluster, brokerID, name, corev1.PodStatus{})
+		p.CreationTimestamp = metav1.NewTime(scheduledAt)
+		p.Spec = corev1.PodSpec{
+			NodeName:   nodeName,
+			Containers: []corev1.Container{{Name: "kafka", Image: "kafka:v1"}},
 		}
-		setClusterControllerOwnerRef(p, cluster)
 		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(p))
 		p.Status.Phase = corev1.PodPending
 		if nodeName != "" {
@@ -2908,32 +2505,19 @@ func TestReconcileMissingDiskOwnerPodAcrossDiskRemovalStates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			scheme := newKafkaTestScheme(t)
 
 			cluster := newRecoveryTestCluster(0, 1)
 			cluster.Spec.Brokers[1].BrokerConfig.Image = "kafka:3.9.1-desired-update"
 			setVolumeState(cluster, "0", "/kafka-logs-1", tc.initialVolumeState)
 
-			healthyPod1 := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1-running", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1")},
-				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "kafka", Image: "kafka:3.9.0"}}},
-				Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-			}
-			setClusterControllerOwnerRef(healthyPod1, cluster)
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod1))
+			healthyPod1 := newTestPod(cluster, "1", "test-cluster-1-running", corev1.PodStatus{Phase: corev1.PodRunning})
+			setLastApplied(t, healthyPod1)
 
 			drainingPVC := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1")
-			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(cluster).
-				WithObjects(
-					cluster,
-					makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-					drainingPVC,
-					makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-					healthyPod1,
-				).Build()
-
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster,
+				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"), drainingPVC,
+				makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), healthyPod1,
+			)
 			r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 			err := r.Reconcile(logr.Discard())
 			require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
@@ -3103,7 +2687,6 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			scheme := newKafkaTestScheme(t)
 
 			cluster := newRecoveryTestCluster(0)
 			cluster.Spec.HeadlessServiceEnabled = tc.headless
@@ -3137,7 +2720,7 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 				desiredPod.Spec.InitContainers = []corev1.Container{{Name: "init-setup", Image: "busybox"}}
 			}
 			currentPod := desiredPod.DeepCopy()
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+			setLastApplied(t, currentPod)
 			currentPod.UID = types.UID("pod-0-uid")
 			setClusterControllerOwnerRef(currentPod, cluster)
 
@@ -3171,9 +2754,7 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 				}
 			}
 
-			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(cluster).
-				WithObjects(cluster, currentPod).Build()
+			c := newTestClient(t, cluster, currentPod)
 
 			healthStub := &replicaHealthStub{allOfflineReplicas: tc.offlineReplicas}
 			provider := &kafkaclient.MockedProvider{}
@@ -3187,12 +2768,10 @@ func TestReconcileHelperContainerExitHandling(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			var got corev1.Pod
-			getErr := c.Get(ctx, client.ObjectKeyFromObject(currentPod), &got)
 			if tc.wantDeleted {
-				require.True(t, apierrors.IsNotFound(getErr), "expected pod to be deleted")
+				requireGone(t, c, currentPod)
 			} else {
-				require.NoError(t, getErr, "expected pod NOT to be deleted")
+				requireExists(t, c, currentPod)
 			}
 
 			var gotCluster v1beta1.KafkaCluster
@@ -3224,21 +2803,19 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		desired1, pod1 := makeControllerPod(cluster, "1", true, false, true, true, "ContainersNotReady")
 		_, pod2 := makeControllerPod(cluster, "2", true, true, true, false, "")
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod0, pod1, pod2).Build()
+		c := newTestClient(t, cluster, pod0, pod1, pod2)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
 
 		r := New(c, c, cluster, provider)
 		// First controller is deleted because controller 1's Kafka container is still Ready (only helper stopped).
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})))
+		requireGone(t, c, pod0)
 
 		// While controller 0 is gone, controller 1 is blocked by the KRaft quorum check.
 		err := r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false)
 		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}))
+		requireExists(t, c, pod1)
 
 		// Once controller 0 is recreated and Ready, controller 1 can be replaced.
 		_, pod0Ready := makeControllerPod(cluster, "0", true, true, true, false, "")
@@ -3247,7 +2824,7 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		require.NoError(t, c.Create(ctx, pod0Ready))
 
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
+		requireGone(t, c, pod1)
 	})
 
 	t.Run("headless controller on lost node still blocks rolling upgrade", func(t *testing.T) {
@@ -3258,16 +2835,14 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		_, pod1Lost := makeControllerPod(cluster, "1", true, false, true, false, "NodeNotReady")
 		_, pod2 := makeControllerPod(cluster, "2", true, true, true, false, "")
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod0, pod1Lost, pod2).Build()
+		c := newTestClient(t, cluster, pod0, pod1Lost, pod2)
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
 
 		r := New(c, c, cluster, provider)
 		err := r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false)
 		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
+		requireExists(t, c, pod0)
 	})
 
 	t.Run("non-headless two controllers with stopped helpers and Kafka Ready replace sequentially even with stale cache", func(t *testing.T) {
@@ -3300,12 +2875,12 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		r := New(staleCacheClient, directClient, cluster, provider)
 		// Controllers 1 and 2 count as Ready.
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false))
-		require.True(t, apierrors.IsNotFound(directClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})))
+		requireGone(t, directClient, pod0)
 
 		// Even though staleCacheClient still lists pod0, DirectClient sees pod0 is missing, so controller 1 MUST block.
 		err := r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false)
 		require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
-		require.NoError(t, directClient.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}))
+		requireExists(t, directClient, pod1)
 
 		// Once controller 0 returns Ready on DirectClient, controller 1 is replaced.
 		_, pod0Ready := makeControllerPod(cluster, "0", true, true, true, false, "")
@@ -3314,7 +2889,7 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		require.NoError(t, directClient.Create(ctx, pod0Ready))
 
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false))
-		require.True(t, apierrors.IsNotFound(directClient.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
+		requireGone(t, directClient, pod1)
 	})
 
 	t.Run("non-headless two controllers with stopped helpers and Kafka not Ready are replaced one after the other", func(t *testing.T) {
@@ -3324,9 +2899,7 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		desired1, pod1 := makeControllerPod(cluster, "1", true, false, false, true, "ContainersNotReady")
 		_, pod2 := makeControllerPod(cluster, "2", true, true, true, false, "")
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod0, pod1, pod2).Build()
+		c := newTestClient(t, cluster, pod0, pod1, pod2)
 
 		provider := &kafkaclient.MockedProvider{}
 		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(&replicaHealthStub{}, func() {}, nil)
@@ -3335,8 +2908,8 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false))
 		require.ErrorAs(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false),
 			&errorfactory.ReconcileRollingUpgrade{})
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}))
+		requireGone(t, c, pod0)
+		requireExists(t, c, pod1)
 	})
 
 	t.Run("non-headless controller with stopped helper blocks when another controller is terminating or missing", func(t *testing.T) {
@@ -3365,7 +2938,7 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 				r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 				err := r.reconcileBrokerPodUpdate(logr.Discard(), desired0, pod0, reflect.TypeOf(desired0), false)
 				require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
+				requireExists(t, c, pod0)
 			})
 		}
 	})
@@ -3393,7 +2966,7 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		}
 		failedPod3.Labels[v1beta1.IsControllerNodeKey] = "false"
 		setClusterControllerOwnerRef(failedPod3, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod3))
+		setLastApplied(t, failedPod3)
 
 		_, pod1Terminating := makeControllerPod(cluster, "1", true, false, false, false, "ContainersNotReady")
 		now := metav1.Now()
@@ -3401,7 +2974,6 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 		pod1Terminating.Finalizers = []string{"test.finalizer"}
 
 		objs := []client.Object{
-			cluster,
 			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
 			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
 			makeBoundTestPVC(t, cluster, "test-cluster-2-storage-0", "2", "/kafka-logs-0"),
@@ -3412,19 +2984,15 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 			pod2,
 			failedPod3,
 		}
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(objs...).Build()
-
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, objs...)
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
 
 		// Controller 0 was NOT deleted.
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
+		requireExists(t, c, pod0)
 		// Broker 3's failed Pod WAS deleted despite the disk removal.
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod3), &corev1.Pod{})))
+		requireGone(t, c, failedPod3)
 	})
 }
 
@@ -3468,18 +3036,11 @@ func TestBlockedKRaftControllerDoesNotBlockLaterFailedBrokerRecovery(t *testing.
 	}
 	failedPod3.Labels[v1beta1.IsControllerNodeKey] = "false"
 	setClusterControllerOwnerRef(failedPod3, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod3))
+	setLastApplied(t, failedPod3)
 
-	objs := []client.Object{cluster, pvc0, pvc1, pvc2, pvc3, pod0, pod1Terminating, pod2, failedPod3}
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(objs...).Build()
-
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	objs := []client.Object{pvc0, pvc1, pvc2, pvc3, pod0, pod1Terminating, pod2, failedPod3}
+	c := newTestClient(t, cluster, objs...)
+	provider := newTestKafkaProvider(t, c, cluster)
 
 	r := New(c, c, cluster, provider)
 	// Align pod1 and pod2 last-applied annotations with desired pods so they do not trigger rolling upgrades.
@@ -3499,18 +3060,17 @@ func TestBlockedKRaftControllerDoesNotBlockLaterFailedBrokerRecovery(t *testing.
 		require.NoError(t, c.Update(ctx, pair.pod))
 	}
 
-	err = r.Reconcile(logr.Discard())
+	err := r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
 
 	// Controller 0 was NOT deleted because controller 1 is terminating/not Ready.
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
+	requireExists(t, c, pod0)
 	// Broker 3's failed Pod WAS deleted in the same reconcile.
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod3), &corev1.Pod{})))
+	requireGone(t, c, failedPod3)
 }
 
 func TestTaintedPendingPodRecoveryBackoff(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	scheme := newKafkaTestScheme(t)
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -3544,7 +3104,7 @@ func TestTaintedPendingPodRecoveryBackoff(t *testing.T) {
 	c1 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).WithObjects(cluster.DeepCopy(), pod1).Build()
 	r1 := New(c1, c1, cluster.DeepCopy(), &kafkaclient.MockedProvider{}).WithPodRecoveryBackoff(backoff)
 	require.NoError(t, r1.reconcileBrokerPodUpdate(logr.Discard(), desired1, pod1, reflect.TypeOf(desired1), false))
-	require.True(t, apierrors.IsNotFound(c1.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
+	requireGone(t, c1, pod1)
 
 	// Second distinct UID backs off for 10s instead of churning in a tight loop.
 	desired2, pod2 := makeTaintedPendingPod("test-cluster-0-pending-2", "uid-pending-2")
@@ -3554,17 +3114,16 @@ func TestTaintedPendingPodRecoveryBackoff(t *testing.T) {
 	var backoffErr errorfactory.BrokerRecoveryBackoff
 	require.ErrorAs(t, err, &backoffErr)
 	require.Equal(t, 10*time.Second, backoffErr.RequeueAfter)
-	require.NoError(t, c2.Get(ctx, client.ObjectKeyFromObject(pod2), &corev1.Pod{}))
+	requireExists(t, c2, pod2)
 
 	// After 10s elapse, the second tainted Pending pod is replaced.
 	now = now.Add(10 * time.Second)
 	require.NoError(t, r2.reconcileBrokerPodUpdate(logr.Discard(), desired2, pod2, reflect.TypeOf(desired2), false))
-	require.True(t, apierrors.IsNotFound(c2.Get(ctx, client.ObjectKeyFromObject(pod2), &corev1.Pod{})))
+	requireGone(t, c2, pod2)
 }
 
 func TestPodFailedPhaseWithAllContainersRestartingIsRecovered(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	cluster := newRecoveryTestCluster(0)
 	desired := &corev1.Pod{
@@ -3594,12 +3153,10 @@ func TestPodFailedPhaseWithAllContainersRestartingIsRecovered(t *testing.T) {
 
 	require.True(t, isBrokerPodFailed(current), "PodFailed phase must remain terminal even if AllContainersRestarting is True")
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, current).Build()
+	c := newTestClient(t, cluster, current)
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired, current, reflect.TypeOf(desired), false))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(current), &corev1.Pod{})))
+	requireGone(t, c, current)
 }
 
 func newRecordingLogger(verbosity int, lines *[]string) logr.Logger {
@@ -3676,7 +3233,6 @@ func TestBrokerPodPatchLoggedAtDebugLevelOnly(t *testing.T) {
 
 func TestTerminatingStoppedHelperPodNotRedelectedOrBackedOff(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	cases := []struct {
 		name     string
@@ -3774,7 +3330,7 @@ func TestTerminatingStoppedHelperPodNotRedelectedOrBackedOff(t *testing.T) {
 			rFresh := New(cFresh, cFresh, cluster.DeepCopy(), provider).WithPodRecoveryBackoff(backoff)
 			rFresh.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(mockCC)
 			require.NoError(t, rFresh.reconcileBrokerPodUpdate(logr.Discard(), desiredFresh, podFresh, reflect.TypeOf(desiredFresh), false))
-			require.True(t, apierrors.IsNotFound(cFresh.Get(ctx, client.ObjectKeyFromObject(podFresh), &corev1.Pod{})),
+			requireGone(t, cFresh, podFresh,
 				"subsequent distinct UID must be deleted immediately because terminating pod must not charge backoff")
 		})
 	}
@@ -3805,33 +3361,17 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 			},
 		)
 
-		healthyPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(healthyPod0, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+		healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
+		setLastApplied(t, healthyPod0)
 
 		// Broker 1 has an older scheduled Pending pod still within the 60s startup grace period.
-		pendingPod1 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              "test-cluster-1-pending",
-				Namespace:         cluster.Namespace,
-				CreationTimestamp: metav1.NewTime(scheduledAt),
-				Labels:            brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				NodeName:   "node-1",
-				Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
-			},
+		pendingPod1 := newTestPod(cluster, "1", "test-cluster-1-pending", corev1.PodStatus{})
+		pendingPod1.CreationTimestamp = metav1.NewTime(scheduledAt)
+		pendingPod1.Spec = corev1.PodSpec{
+			NodeName:   "node-1",
+			Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
 		}
-		setClusterControllerOwnerRef(pendingPod1, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pendingPod1))
+		setLastApplied(t, pendingPod1)
 		pendingPod1.Status = corev1.PodStatus{
 			Phase: corev1.PodPending,
 			Conditions: []corev1.PodCondition{{
@@ -3846,7 +3386,6 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 		}
 
 		objs := []client.Object{
-			cluster,
 			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
 			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
 			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
@@ -3870,10 +3409,7 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 			objs = append(objs, cm1)
 		}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(objs...).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, objs...)
 		return cluster, c, pendingPod1, cm1
 	}
 
@@ -3893,7 +3429,7 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &gotCM))
 		require.Equal(t, "log.dirs=/kafka-logs-0/kafka\n", gotCM.Data["broker-config"],
 			"existing ConfigMap of a Pending broker not being replaced must not be updated during disk removal")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}))
+		requireExists(t, c, pendingPod1)
 	})
 
 	t.Run("missing ConfigMap of Pending broker is still created during disk removal", func(t *testing.T) {
@@ -3909,14 +3445,13 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 		require.NoError(t, c.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: "test-cluster-config-1"}, &gotCM),
 			"missing ConfigMap of a Pending broker must still be created during disk removal")
 		require.Contains(t, gotCM.Data["broker-config"], "/kafka-logs-0/kafka")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}))
+		requireExists(t, c, pendingPod1)
 	})
 
 	t.Run("replaced Pending broker keeps existing ConfigMap on delete pass and updates it before creating new Pod on next pass", func(t *testing.T) {
 		t.Parallel()
 		cluster, _, pendingPod1, cm1 := makeSetup(t, true)
 		objs := []client.Object{
-			cluster,
 			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
 			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
 			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
@@ -3924,38 +3459,25 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 			pendingPod1,
 			cm1,
 		}
-		healthyPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(healthyPod0, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+		healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
+		setLastApplied(t, healthyPod0)
 		objs = append(objs, healthyPod0)
 
 		podCreateCheckedCM := false
 		var cmDataAtPodCreate string
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(objs...).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-					if pod, ok := obj.(*corev1.Pod); ok && pod.Labels[v1beta1.BrokerIdLabelKey] == "1" {
-						var storedCM corev1.ConfigMap
-						if err := cl.Get(ctx, client.ObjectKeyFromObject(cm1), &storedCM); err != nil {
-							return err
-						}
-						podCreateCheckedCM = true
-						cmDataAtPodCreate = storedCM.Data["broker-config"]
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if pod, ok := obj.(*corev1.Pod); ok && pod.Labels[v1beta1.BrokerIdLabelKey] == "1" {
+					var storedCM corev1.ConfigMap
+					if err := cl.Get(ctx, client.ObjectKeyFromObject(cm1), &storedCM); err != nil {
+						return err
 					}
-					return cl.Create(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+					podCreateCheckedCM = true
+					cmDataAtPodCreate = storedCM.Data["broker-config"]
+				}
+				return cl.Create(ctx, obj, opts...)
+			},
+		}, cluster, objs...)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		// Past the 60s startup grace period so pendingPod1 is replaced now.
@@ -3965,7 +3487,7 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{})
 
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{})),
+		requireGone(t, c, pendingPod1,
 			"obsolete Pending pod must be deleted")
 		var gotCM corev1.ConfigMap
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &gotCM))
@@ -4025,7 +3547,7 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 		require.ErrorAs(t, err, &backoffErr)
 
 		// Pod still exists (in backoff) and its existing ConfigMap must not be touched.
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}))
+		requireExists(t, c, pendingPod1)
 		var gotCM corev1.ConfigMap
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &gotCM))
 		require.Equal(t, "log.dirs=/kafka-logs-0/kafka\n", gotCM.Data["broker-config"],
@@ -4035,7 +3557,6 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 
 func TestDiskRemovalPendingBrokerConfigMapGetErrorReturned(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	cluster := newRecoveryTestCluster(0, 1)
 	cluster.Status.BrokersState["0"] = v1beta1.BrokerState{
@@ -4053,46 +3574,22 @@ func TestDiskRemovalPendingBrokerConfigMapGetErrorReturned(t *testing.T) {
 	pvc0a := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc0b := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1")
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-ok",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
-	pendingPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-pending",
-			Namespace: cluster.Namespace,
-			UID:       "uid-1-pending",
-			Labels:    brokerTestLabels(cluster.Name, "1"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodPending},
-	}
-	setClusterControllerOwnerRef(pendingPod1, cluster)
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-ok", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
+	pendingPod1 := newTestPod(cluster, "1", "test-cluster-1-pending", corev1.PodStatus{Phase: corev1.PodPending})
 
 	cmGetErr := apierrors.NewInternalError(errors.New("apiserver unavailable"))
 	var getCalls int
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc0a, pvc0b, pvc1, healthyPod0, pendingPod1).
-		WithInterceptorFuncs(interceptor.Funcs{
-			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-				if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == "test-cluster-config-1" {
-					getCalls++
-					if getCalls == 1 {
-						return cmGetErr
-					}
+	c := newInterceptedTestClient(t, interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == "test-cluster-config-1" {
+				getCalls++
+				if getCalls == 1 {
+					return cmGetErr
 				}
-				return cl.Get(ctx, key, obj, opts...)
-			},
-		}).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			}
+			return cl.Get(ctx, key, obj, opts...)
+		},
+	}, cluster, pvc0a, pvc0b, pvc1, healthyPod0, pendingPod1)
 
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.Reconcile(logr.Discard())
@@ -4152,15 +3649,9 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 		pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 		pvc2 := makeBoundTestPVC(t, cluster, "test-cluster-2-storage-0", "2", "/kafka-logs-0")
 
-		baseClient := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pvc0, pvc1, pvc2).Build()
-		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		baseClient := newTestClient(t, cluster, pvc0, pvc1, pvc2)
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), baseClient, cluster)
-		require.NoError(t, err)
-		provider := &kafkaclient.MockedProvider{}
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, baseClient, cluster)
 
 		r := New(baseClient, baseClient, cluster, provider)
 		pod0 := buildControllerPod(t, r, cluster, cluster.Spec.Brokers[0], true, true, false)
@@ -4171,12 +3662,12 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 		require.NoError(t, baseClient.Create(ctx, pod2))
 
 		// Pass 1: controller 2 (stopped helper) must be replaced first while 0 and 1 stay intact.
-		err = r.Reconcile(logr.Discard())
+		err := r.Reconcile(logr.Discard())
 		require.Error(t, err, "rolling upgrade gates should stop after deleting controller 2")
-		require.True(t, apierrors.IsNotFound(baseClient.Get(ctx, client.ObjectKeyFromObject(pod2), &corev1.Pod{})),
+		requireGone(t, baseClient, pod2,
 			"controller 2 with stopped helper must be deleted first")
-		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}), "controller 0 must remain until controller 2 is Ready")
-		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}), "controller 1 must remain until controller 2 is Ready")
+		requireExists(t, baseClient, pod0, "controller 0 must remain until controller 2 is Ready")
+		requireExists(t, baseClient, pod1, "controller 1 must remain until controller 2 is Ready")
 
 		// Pass 2: recreates controller 2; mark it Ready, then Pass 3 continues with controller 0.
 		_ = r.Reconcile(logr.Discard())
@@ -4194,9 +3685,9 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 		require.NoError(t, baseClient.Status().Update(ctx, newPod2))
 
 		_ = r.Reconcile(logr.Discard())
-		require.True(t, apierrors.IsNotFound(baseClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})),
+		requireGone(t, baseClient, pod0,
 			"controller 0 should now be replaced once controller 2 is Ready")
-		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(newPod2), &corev1.Pod{}),
+		requireExists(t, baseClient, newPod2,
 			"recreated controller 2 must remain intact")
 	})
 
@@ -4208,15 +3699,9 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 		pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 		pvc2 := makeBoundTestPVC(t, cluster, "test-cluster-2-storage-0", "2", "/kafka-logs-0")
 
-		baseClient := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pvc0, pvc1, pvc2).Build()
-		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		baseClient := newTestClient(t, cluster, pvc0, pvc1, pvc2)
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), baseClient, cluster)
-		require.NoError(t, err)
-		provider := &kafkaclient.MockedProvider{}
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, baseClient, cluster)
 
 		r := New(baseClient, baseClient, cluster, provider)
 		pod0 := buildControllerPod(t, r, cluster, cluster.Spec.Brokers[0], true, true, false)
@@ -4231,7 +3716,7 @@ func TestHeadlessKRaftRollingRestartPrioritizesStoppedHelperController(t *testin
 		err2 := baseClient.Get(ctx, client.ObjectKeyFromObject(pod2), &corev1.Pod{})
 		require.True(t, apierrors.IsNotFound(err1) != apierrors.IsNotFound(err2),
 			"exactly one of the two stopped-helper controllers must be deleted while the peer has Ready kafka")
-		require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}))
+		requireExists(t, baseClient, pod0)
 	})
 }
 
@@ -4247,38 +3732,21 @@ func TestRecoveryOnlyUsesDirectClientForPodsAndConfigMap(t *testing.T) {
 		setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
 		cluster.Spec.Brokers[1].ReadOnlyConfig = "num.network.threads=9"
 
-		pod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(pod0, cluster)
+		pod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
 
-		pendingPod1 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              "test-cluster-1-pending",
-				Namespace:         cluster.Namespace,
-				CreationTimestamp: metav1.NewTime(scheduledAt),
-				Labels:            brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				NodeName:   "node-1",
-				Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
-			},
-			Status: corev1.PodStatus{
-				Phase: corev1.PodPending,
-				Conditions: []corev1.PodCondition{{
-					Type:               corev1.PodScheduled,
-					Status:             corev1.ConditionTrue,
-					LastTransitionTime: metav1.NewTime(scheduledAt),
-				}},
-			},
+		pendingPod1 := newTestPod(cluster, "1", "test-cluster-1-pending", corev1.PodStatus{
+			Phase: corev1.PodPending,
+			Conditions: []corev1.PodCondition{{
+				Type:               corev1.PodScheduled,
+				Status:             corev1.ConditionTrue,
+				LastTransitionTime: metav1.NewTime(scheduledAt),
+			}},
+		})
+		pendingPod1.CreationTimestamp = metav1.NewTime(scheduledAt)
+		pendingPod1.Spec = corev1.PodSpec{
+			NodeName:   "node-1",
+			Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}},
 		}
-		setClusterControllerOwnerRef(pendingPod1, cluster)
 
 		cm1 := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
@@ -4306,10 +3774,7 @@ func TestRecoveryOnlyUsesDirectClientForPodsAndConfigMap(t *testing.T) {
 			WithStatusSubresource(cluster).
 			WithObjects(directObjs...).Build()
 		// Cache client returns empty Pod list for broker 1 (stale cache) while writes still hit directClient.
-		staleCache := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(append([]client.Object{cluster.DeepCopy(), pod0.DeepCopy(), cm1.DeepCopy()}, pvcs...)...).Build()
-		require.NoError(t, staleCache.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		staleCache := newTestClient(t, cluster, append(pvcs, pod0, cm1)...)
 
 		r := New(staleCache, directClient, cluster, &kafkaclient.MockedProvider{})
 		r.now = func() time.Time { return scheduledAt.Add(20 * time.Second) }
@@ -4333,18 +3798,14 @@ func TestRecoveryOnlyUsesDirectClientForPodsAndConfigMap(t *testing.T) {
 
 		// Stale cache does not have cm1, so a cached Get returns NotFound; intercept Create to catch unwanted write.
 		cmCreateAttempted := false
-		staleCache := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(append([]client.Object{cluster.DeepCopy(), pod0.DeepCopy(), pendingPod1.DeepCopy()}, pvcs...)...).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-					if cm, ok := obj.(*corev1.ConfigMap); ok && cm.Name == cm1.Name {
-						cmCreateAttempted = true
-					}
-					return cl.Create(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, staleCache.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		staleCache := newInterceptedTestClient(t, interceptor.Funcs{
+			Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if cm, ok := obj.(*corev1.ConfigMap); ok && cm.Name == cm1.Name {
+					cmCreateAttempted = true
+				}
+				return cl.Create(ctx, obj, opts...)
+			},
+		}, cluster, append(pvcs, pod0, pendingPod1)...)
 
 		r := New(staleCache, directClient, cluster, &kafkaclient.MockedProvider{})
 		r.now = func() time.Time { return scheduledAt.Add(20 * time.Second) }
@@ -4363,28 +3824,9 @@ func TestForeignFailedPodDoesNotTriggerWriteForHealthyBrokerInRecoveryOnlyMode(t
 	setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
 	cluster.Spec.Brokers[1].ReadOnlyConfig = "num.network.threads=9"
 
-	pod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-running",
-			Namespace: cluster.Namespace,
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(pod0, cluster)
+	pod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
 
-	healthyPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-healthy",
-			Namespace: cluster.Namespace,
-			UID:       "uid-1-healthy",
-			Labels:    brokerTestLabels(cluster.Name, "1"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}
-	setClusterControllerOwnerRef(healthyPod1, cluster)
+	healthyPod1 := newTestPod(cluster, "1", "test-cluster-1-healthy", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
 	isCtrl := true
 	foreignFailedPod1 := &corev1.Pod{
@@ -4415,16 +3857,11 @@ func TestForeignFailedPodDoesNotTriggerWriteForHealthyBrokerInRecoveryOnlyMode(t
 	}
 	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(cm1))
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(
-			cluster,
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
-			pod0, healthyPod1, foreignFailedPod1, cm1,
-		).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster,
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+		makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
+		makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"), pod0, healthyPod1, foreignFailedPod1, cm1,
+	)
 
 	r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 	err := r.Reconcile(logr.Discard())
@@ -4434,7 +3871,7 @@ func TestForeignFailedPodDoesNotTriggerWriteForHealthyBrokerInRecoveryOnlyMode(t
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &gotCM))
 	require.Equal(t, "log.dirs=/kafka-logs-0/kafka\n", gotCM.Data["broker-config"],
 		"foreign failed Pod must not trigger ConfigMap write for healthy broker in recovery-only mode")
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod1), &corev1.Pod{}))
+	requireExists(t, c, healthyPod1)
 }
 
 func TestHeadlessKRaftFailedControllerRecoversAheadOfStoppedHelperPeer(t *testing.T) {
@@ -4447,15 +3884,9 @@ func TestHeadlessKRaftFailedControllerRecoversAheadOfStoppedHelperPeer(t *testin
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 	pvc2 := makeBoundTestPVC(t, cluster, "test-cluster-2-storage-0", "2", "/kafka-logs-0")
 
-	baseClient := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc0, pvc1, pvc2).Build()
-	require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	baseClient := newTestClient(t, cluster, pvc0, pvc1, pvc2)
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), baseClient, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, baseClient, cluster)
 
 	r := New(baseClient, baseClient, cluster, provider)
 
@@ -4512,13 +3943,13 @@ func TestHeadlessKRaftFailedControllerRecoversAheadOfStoppedHelperPeer(t *testin
 	require.NoError(t, baseClient.Create(ctx, pod2))
 
 	// Pass 1: Failed controller 2 must be deleted first; controller 0 waits for quorum.
-	err = r.Reconcile(logr.Discard())
+	err := r.Reconcile(logr.Discard())
 	require.Error(t, err)
-	require.True(t, apierrors.IsNotFound(baseClient.Get(ctx, client.ObjectKeyFromObject(pod2), &corev1.Pod{})),
+	requireGone(t, baseClient, pod2,
 		"failed controller 2 must be replaced in the first pass ahead of stopped-helper controller 0")
-	require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{}),
+	requireExists(t, baseClient, pod0,
 		"stopped-helper controller 0 must wait while peer controller 2 is not Ready")
-	require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{}))
+	requireExists(t, baseClient, pod1)
 
 	// Pass 2: recreates controller 2; mark it PodReady, then Pass 3 replaces controller 0.
 	_ = r.Reconcile(logr.Discard())
@@ -4536,9 +3967,9 @@ func TestHeadlessKRaftFailedControllerRecoversAheadOfStoppedHelperPeer(t *testin
 	require.NoError(t, baseClient.Status().Update(ctx, newPod2))
 
 	_ = r.Reconcile(logr.Discard())
-	require.True(t, apierrors.IsNotFound(baseClient.Get(ctx, client.ObjectKeyFromObject(pod0), &corev1.Pod{})),
+	requireGone(t, baseClient, pod0,
 		"stopped-helper controller 0 must be replaced once peer controller 2 is Ready")
-	require.NoError(t, baseClient.Get(ctx, client.ObjectKeyFromObject(newPod2), &corev1.Pod{}))
+	requireExists(t, baseClient, newPod2)
 }
 
 func TestBrokerPodLabelUpdateUsesUnstructuredUpdateWithoutPatch(t *testing.T) {
@@ -4563,7 +3994,7 @@ func TestBrokerPodLabelUpdateUsesUnstructuredUpdateWithoutPatch(t *testing.T) {
 		currentPod.Labels["remove-me"] = "gone"
 		currentPod.Labels["keep-me"] = "same"
 		setClusterControllerOwnerRef(currentPod, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(currentPod))
+		setLastApplied(t, currentPod)
 
 		desiredPod := currentPod.DeepCopy()
 		desiredPod.Annotations = nil

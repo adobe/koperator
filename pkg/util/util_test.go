@@ -476,6 +476,25 @@ func TestIsIngressConfigInUse(t *testing.T) {
 			},
 			expectedOutput: false,
 		},
+		// Another config is the default
+		{
+			iConfigName:       "bar",
+			defaultConfigName: "foo",
+			cluster:           &v1beta1.KafkaCluster{Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{}}}}},
+			expectedOutput:    false,
+		},
+		// A broker still uses the config
+		{
+			iConfigName:       "bar",
+			defaultConfigName: "foo",
+			cluster: &v1beta1.KafkaCluster{
+				Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{}}}},
+				Status: v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{
+					"0": {ExternalListenerConfigNames: v1beta1.ExternalListenerConfigNames{"bar"}},
+				}},
+			},
+			expectedOutput: true,
+		},
 		// Config is in use as a default config
 		{
 			iConfigName:       "bar",
@@ -841,7 +860,6 @@ func TestGenerateEnvoyResourceName(t *testing.T) {
 		resourceNameFormat                       string
 		resourceNameWithScopeFormat              string
 		extListener                              v1beta1.ExternalListenerConfig
-		ingressConfig                            v1beta1.IngressConfig
 		ingressConfigName, clusterName, expected string
 	}{
 		{
@@ -850,7 +868,6 @@ func TestGenerateEnvoyResourceName(t *testing.T) {
 			extListener: v1beta1.ExternalListenerConfig{
 				CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "noUnderscores"},
 			},
-			ingressConfig:     v1beta1.IngressConfig{},
 			ingressConfigName: "globalConfig",
 			clusterName:       "clusterName",
 			expected:          "noUnderscores-clusterName",
@@ -861,7 +878,6 @@ func TestGenerateEnvoyResourceName(t *testing.T) {
 			extListener: v1beta1.ExternalListenerConfig{
 				CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "under_scores"},
 			},
-			ingressConfig:     v1beta1.IngressConfig{},
 			ingressConfigName: "globalConfig",
 			clusterName:       "clusterName",
 			expected:          "under-scores-clusterName",
@@ -872,7 +888,6 @@ func TestGenerateEnvoyResourceName(t *testing.T) {
 			extListener: v1beta1.ExternalListenerConfig{
 				CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "noUnderscores"},
 			},
-			ingressConfig:     v1beta1.IngressConfig{},
 			ingressConfigName: "nonGlobalConfig",
 			clusterName:       "clusterName",
 			expected:          "noUnderscores-nonGlobalConfig-clusterName",
@@ -883,7 +898,6 @@ func TestGenerateEnvoyResourceName(t *testing.T) {
 			extListener: v1beta1.ExternalListenerConfig{
 				CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "under_scores"},
 			},
-			ingressConfig:     v1beta1.IngressConfig{},
 			ingressConfigName: "nonGlobalConfig",
 			clusterName:       "clusterName",
 			expected:          "under-scores-nonGlobalConfig-clusterName",
@@ -921,6 +935,31 @@ func TestGetMD5Hash(t *testing.T) {
 		if hash != test.expected {
 			t.Errorf("Expected: %s  Got: %s", test.expected, hash)
 		}
+	}
+}
+
+func TestShouldIncludeBrokerOfTheSpec(t *testing.T) {
+	reported := v1beta1.KafkaClusterStatus{BrokersState: map[string]v1beta1.BrokerState{
+		"5": {ExternalListenerConfigNames: v1beta1.ExternalListenerConfigNames{"a"}},
+	}}
+	for name, tc := range map[string]struct {
+		mapping, roles []string
+		status         v1beta1.KafkaClusterStatus
+		defaultConfig  string
+		included       bool // for the ingress config "a"
+	}{
+		"default config":           {defaultConfig: "a", included: true},
+		"only one config":          {included: true},
+		"other default config":     {defaultConfig: "b"},
+		"mapped":                   {mapping: []string{"a"}, defaultConfig: "b", included: true},
+		"mapped to another config": {mapping: []string{"b"}, defaultConfig: "a"},
+		"not moved yet":            {mapping: []string{"b"}, defaultConfig: "b", status: reported, included: true},
+		"controller":               {roles: []string{"controller"}, defaultConfig: "a", status: reported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := &v1beta1.BrokerConfig{BrokerIngressMapping: tc.mapping, Roles: tc.roles}
+			require.Equal(t, tc.included, ShouldIncludeBroker(config, tc.status, 5, tc.defaultConfig, "a"))
+		})
 	}
 }
 

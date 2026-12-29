@@ -17,6 +17,7 @@ package scale
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/banzaicloud/go-cruise-control/pkg/client"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
@@ -181,6 +183,118 @@ func TestTaskRequests(t *testing.T) {
 			require.Nil(t, result.Result)
 		})
 	}
+}
+
+// answerWith returns a scaler for a Cruise Control that always gives this answer.
+func answerWith(t *testing.T, status int, body string) CruiseControlScaler {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("User-Task-ID", "task")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	scaler, err := NewCruiseControlScaler(t.Context(), server.URL+"/kafkacruisecontrol")
+	require.NoError(t, err)
+	return scaler
+}
+
+func TestStatus(t *testing.T) {
+	state := func(monitor, executor, proposalReady, goal string) string {
+		return `{"MonitorState": {"state": "` + monitor + `"}, "ExecutorState": {"state": "` + executor + `"},
+			"AnalyzerState": {"isProposalReady": ` + proposalReady + `, "goalReadiness": [{"name": "RackAwareGoal", "status": "ready"},
+			{"name": "DiskCapacityGoal", "status": "` + goal + `"}]}, "version": 1}`
+	}
+	for _, tc := range []struct {
+		name        string
+		body        string
+		ready       bool
+		inExecution bool
+	}{
+		{name: "ready", body: state("RUNNING", "NO_TASK_IN_PROGRESS", "true", "ready"), ready: true},
+		{name: "moves replicas", body: state("RUNNING", "INTER_BROKER_REPLICA_MOVEMENT_TASK_IN_PROGRESS", "true", "ready"), ready: true, inExecution: true},
+		{name: "loads samples", body: state("LOADING", "NO_TASK_IN_PROGRESS", "true", "ready")},
+		{name: "no proposal", body: state("RUNNING", "NO_TASK_IN_PROGRESS", "false", "ready")},
+		{name: "a goal is not ready", body: state("RUNNING", "NO_TASK_IN_PROGRESS", "true", "notReady")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scaler := answerWith(t, http.StatusOK, tc.body)
+			require.Equal(t, tc.ready, scaler.IsReady(t.Context()))
+			status, err := scaler.Status(t.Context())
+			require.NoError(t, err)
+			require.NotNil(t, status.State)
+			require.Equal(t, tc.ready, status.Status.IsReady())
+			require.Equal(t, tc.inExecution, status.Status.InExecution())
+
+			// The same answer, for a request that took too long and became a task.
+			quoted, err := json.Marshal(tc.body)
+			require.NoError(t, err)
+			status, err = answerWith(t, http.StatusOK, `{"userTasks": [{"UserTaskId": "task", "Status": "Completed", "originalResponse": `+
+				string(quoted)+`}], "version": 1}`).StatusTask(t.Context(), "task")
+			require.NoError(t, err)
+			require.Equal(t, v1beta1.CruiseControlTaskCompleted, status.TaskResult.State)
+			require.Equal(t, tc.ready, status.Status.IsReady())
+			require.Equal(t, tc.inExecution, status.Status.InExecution())
+		})
+	}
+	t.Run("Cruise Control fails", func(t *testing.T) {
+		require.False(t, answerWith(t, http.StatusInternalServerError, `{"errorMessage": "failed", "version": 1}`).IsReady(t.Context()))
+	})
+}
+
+func TestStatusTaskWithoutResult(t *testing.T) {
+	const running = `{"UserTaskId": "task", "Status": "InExecution"}`
+	for name, tc := range map[string]struct {
+		tasks string
+		want  v1beta1.CruiseControlUserTaskState
+	}{
+		"still runs":          {running, v1beta1.CruiseControlTaskInExecution},
+		"forgotten":           {"", v1beta1.CruiseControlTaskCompletedWithError},
+		"more tasks than one": {running + "," + running, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, err := answerWith(t, http.StatusOK, `{"userTasks": [`+tc.tasks+`], "version": 1}`).StatusTask(t.Context(), "task")
+			require.Nil(t, status.Status)
+			if tc.want == "" {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "task", status.TaskResult.TaskID)
+			require.Equal(t, tc.want, status.TaskResult.State)
+		})
+	}
+}
+
+// Whether a removed broker still has to be drained depends on this list.
+func TestBrokersWithState(t *testing.T) {
+	scaler := answerWith(t, http.StatusOK, `{"brokers": [{"Broker": 0, "BrokerState": "ALIVE"}, {"Broker": 1, "BrokerState": "DEAD"},
+		{"Broker": 2, "BrokerState": "NEW"}, {"Broker": 3, "BrokerState": "ALIVE"}], "version": 1}`)
+	brokers, err := scaler.BrokersWithState(t.Context(), KafkaBrokerAlive, KafkaBrokerNew)
+	require.NoError(t, err)
+	require.Equal(t, []string{"0", "2", "3"}, brokers)
+
+	_, err = answerWith(t, http.StatusInternalServerError, `{"errorMessage": "failed", "version": 1}`).BrokersWithState(t.Context(), KafkaBrokerAlive)
+	require.Error(t, err)
+}
+
+func TestLogDirsByBroker(t *testing.T) {
+	logDirs, err := answerWith(t, http.StatusOK, `{"KafkaBrokerState": {
+		"OnlineLogDirsByBrokerId": {"0": ["/a", "/b"], "1": ["/a"]},
+		"OfflineLogDirsByBrokerId": {"1": ["/b"], "2": ["/a"]}}, "version": 1}`).LogDirsByBroker(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, map[string]map[LogDirState][]string{
+		"0": {LogDirStateOnline: {"/a", "/b"}, LogDirStateOffline: {}},
+		"1": {LogDirStateOnline: {"/a"}, LogDirStateOffline: {"/b"}},
+		"2": {LogDirStateOnline: {}, LogDirStateOffline: {"/a"}},
+	}, logDirs)
+}
+
+func TestCruiseControlURLFromKafkaCluster(t *testing.T) {
+	cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "ns"}}
+	require.Equal(t, "http://kafka-cruisecontrol-svc.ns.svc.cluster.local:8090/kafkacruisecontrol", CruiseControlURLFromKafkaCluster(cluster))
+	cluster.Spec.CruiseControlConfig.CruiseControlEndpoint = "my-cc:1234"
+	require.Equal(t, "http://my-cc:1234/kafkacruisecontrol", CruiseControlURLFromKafkaCluster(cluster))
 }
 
 type neverAnswers struct{}

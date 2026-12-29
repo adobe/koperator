@@ -24,9 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/internal/testutil/scalemocks"
@@ -86,25 +84,19 @@ func TestBrokerRemovedWhileDead(t *testing.T) {
 			}
 			pvc := makeBoundTestPVC(t, cluster, "storage-1", "1", "/kafka-logs")
 			setClusterControllerOwnerRef(pvc, cluster)
-			objects := []client.Object{cluster, pvc}
+			objects := []client.Object{pvc}
 			if tc.podPhase != "" {
 				status := corev1.ConditionFalse
 				if tc.ready {
 					status = corev1.ConditionTrue
 				}
-				pod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{Name: "broker-1", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1")},
-					Status: corev1.PodStatus{
-						Phase:      tc.podPhase,
-						Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: status}},
-					},
-				}
-				setClusterControllerOwnerRef(pod, cluster)
+				pod := newTestPod(cluster, "1", "broker-1", corev1.PodStatus{
+					Phase:      tc.podPhase,
+					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: status}},
+				})
 				objects = append(objects, pod)
 			}
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).
-				WithObjects(objects...).Build()
-			require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, objects...)
 
 			kafka := tc.kafka
 			r := New(c, c, cluster, &kafka)
@@ -131,7 +123,11 @@ func TestBrokerRemovedWhileDead(t *testing.T) {
 			state, kept := latest.Status.BrokersState["1"]
 			require.Equal(t, !tc.wantDeleted, kept)
 			require.Equal(t, tc.wantState, state.GracefulActionState.CruiseControlState)
-			require.Equal(t, !tc.wantDeleted, c.Get(context.Background(), client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{}) == nil)
+			if tc.wantDeleted {
+				for _, object := range objects {
+					requireGone(t, c, object)
+				}
+			}
 			if tc.wantRetained == "" {
 				require.Empty(t, r.pass.retained)
 				return

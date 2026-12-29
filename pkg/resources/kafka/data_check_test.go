@@ -22,7 +22,6 @@ import (
 	"emperror.dev/errors"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -36,11 +35,7 @@ func TestKafkaCheckBudgetCoversBrokerChecksOnly(t *testing.T) {
 	t.Parallel()
 	const mount = "/kafka-logs"
 	cluster := newRecoveryTestCluster(0)
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "kafka-0", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "0")},
-		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}
-	setClusterControllerOwnerRef(pod, cluster)
+	pod := newTestPod(cluster, "0", "kafka-0", corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithObjects(pod).Build()
 	// Broker 0 is not listed as live, and its disk is readable and empty.
 	r := New(c, c, cluster, &dataKafka{
@@ -269,14 +264,10 @@ func TestStartingBrokerIsNotDead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tc.status.Name = ContainerName
-			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "kafka-0", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "0")},
-				Status: corev1.PodStatus{
-					Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
-					ContainerStatuses: []corev1.ContainerStatus{tc.status},
-				},
-			}
-			setClusterControllerOwnerRef(pod, cluster)
+			pod := newTestPod(cluster, "0", "kafka-0", corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
+				ContainerStatuses: []corev1.ContainerStatus{tc.status},
+			})
 			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithObjects(pod).Build()
 			r := New(c, c, cluster, &dataKafka{
 				assignments: kafkaclient.ReplicaAssignments{Live: []int32{0}},

@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -295,7 +294,7 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 			}
 			setClusterControllerOwnerRef(pod, cluster)
 
-			objects := []client.Object{cluster}
+			var objects []client.Object
 			if !tc.noPod {
 				objects = append(objects, pod)
 			}
@@ -305,16 +304,10 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 			if tc.operation != nil {
 				objects = append(objects, tc.operation)
 			}
-			scheme := newKafkaTestScheme(t)
-			require.NoError(t, v1alpha1.AddToScheme(scheme))
-			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(cluster).WithObjects(objects...).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, objects...)
 
 			r := New(c, c, cluster, &tc.kafka)
-			r.CruiseControlScalerFactory = func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-				return nil, errors.New("unavailable")
-			}
+			r.CruiseControlScalerFactory = unreachableCruiseControl
 			// Without a status or while upscaling, the removal also needs Cruise Control.
 			if tc.state == "" || tc.state == v1beta1.GracefulUpscaleRequired {
 				r.CruiseControlScalerFactory = scalerWithoutBrokers(t)
@@ -325,14 +318,16 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 			latest := &v1beta1.KafkaCluster{}
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
 			brokerState, hasStatus := latest.Status.BrokersState["1"]
-			podErr := c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})
 			if tc.wantDeleted {
 				require.False(t, hasStatus, "broker status")
-				require.True(t, apierrors.IsNotFound(podErr), "pod: %v", podErr)
+				requireGone(t, c, pod)
+				if !tc.pvcDeleted { // its finalizer keeps that one
+					requireGone(t, c, pvc)
+				}
 			} else {
 				require.Equal(t, tc.wantState, brokerState.GracefulActionState.CruiseControlState)
 				if !tc.noPod {
-					require.NoError(t, podErr, "pod must be kept")
+					requireExists(t, c, pod)
 				}
 				if !tc.emptyDir {
 					kept := &corev1.PersistentVolumeClaim{}
@@ -341,8 +336,11 @@ func TestRemovedBrokerIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 				}
 			}
 			if tc.operation != nil {
-				err := c.Get(ctx, client.ObjectKeyFromObject(tc.operation), &v1alpha1.CruiseControlOperation{})
-				require.Equal(t, tc.wantOperation, err == nil, "operation: %v", err)
+				if tc.wantOperation {
+					requireExists(t, c, tc.operation)
+				} else {
+					requireGone(t, c, tc.operation)
+				}
 			}
 		})
 	}
@@ -458,13 +456,11 @@ func TestRemovedDiskIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 			}
 			setClusterControllerOwnerRef(pod, cluster)
-			objects := []client.Object{cluster, kept, pod}
+			objects := []client.Object{kept, pod}
 			if !tc.pvcGone {
 				objects = append(objects, removed)
 			}
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-				WithStatusSubresource(cluster).WithObjects(objects...).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, objects...)
 
 			r := New(c, c, cluster, &tc.kafka)
 			_, err := r.reconcileKafkaPvc(ctx, logr.Discard(), map[string][]*corev1.PersistentVolumeClaim{"0": {kept.DeepCopy()}})
@@ -473,8 +469,11 @@ func TestRemovedDiskIsKeptUnlessItsDataIsProvenUnused(t *testing.T) {
 			latest := &v1beta1.KafkaCluster{}
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
 			require.Equal(t, tc.wantState, latest.Status.BrokersState["0"].GracefulActionState.VolumeStates["/kafka-logs"].CruiseControlVolumeState)
-			err = c.Get(ctx, client.ObjectKeyFromObject(removed), &corev1.PersistentVolumeClaim{})
-			require.Equal(t, tc.wantPVC, err == nil, "PVC: %v", err)
+			if tc.wantPVC {
+				requireExists(t, c, removed)
+			} else {
+				requireGone(t, c, removed)
+			}
 		})
 	}
 }
@@ -495,10 +494,7 @@ func TestReconcileTriesAgainToUnregisterABroker(t *testing.T) {
 	cluster.Status.BrokersState["1"] = v1beta1.BrokerState{
 		GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleSucceeded},
 	}
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(
-		cluster, makeBoundTestPVC(t, cluster, "storage-0", "0", "/kafka-logs-0"),
-	).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, makeBoundTestPVC(t, cluster, "storage-0", "0", "/kafka-logs-0"))
 	mockClient, closeClient, err := kafkaclient.NewMockFromCluster(ctx, c, cluster)
 	require.NoError(t, err)
 	defer closeClient()
@@ -521,16 +517,11 @@ func TestKeptBrokerDoesNotBlockOtherBrokers(t *testing.T) {
 	cluster.Status.BrokersState["1"] = v1beta1.BrokerState{
 		GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleSucceeded},
 	}
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: "broker-1", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1"),
-	}}
-	setClusterControllerOwnerRef(pod, cluster)
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(
-		cluster, pod,
-		makeBoundTestPVC(t, cluster, "storage-0", "0", "/kafka-logs-0"),
+	pod := newTestPod(cluster, "1", "broker-1", corev1.PodStatus{})
+	c := newTestClient(t, cluster,
+		pod, makeBoundTestPVC(t, cluster, "storage-0", "0", "/kafka-logs-0"),
 		makeBoundTestPVC(t, cluster, "storage-1", "1", "/kafka-logs-0"),
-	).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	)
 
 	mockClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
 	require.NoError(t, err)
@@ -562,17 +553,12 @@ func TestKeptBrokersRequireDrainTogether(t *testing.T) {
 	cluster.Status.BrokersState["1"], cluster.Status.BrokersState["2"] = drained, drained
 
 	var written []v1beta1.KafkaClusterStatus
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(
-		cluster,
-		makeBoundTestPVC(t, cluster, "storage-1", "1", "/kafka-logs"),
-		makeBoundTestPVC(t, cluster, "storage-2", "2", "/kafka-logs"),
-	).WithInterceptorFuncs(interceptor.Funcs{
+	c := newInterceptedTestClient(t, interceptor.Funcs{
 		SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 			written = append(written, *obj.(*v1beta1.KafkaCluster).Status.DeepCopy())
 			return c.SubResource(subResource).Update(ctx, obj, opts...)
 		},
-	}).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	}, cluster, makeBoundTestPVC(t, cluster, "storage-1", "1", "/kafka-logs"), makeBoundTestPVC(t, cluster, "storage-2", "2", "/kafka-logs"))
 
 	r := New(c, c, cluster, &dataKafka{assignments: kafkaclient.ReplicaAssignments{Assigned: map[int32]bool{1: true, 2: true}}})
 	require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
@@ -611,24 +597,22 @@ func TestReturnedBrokerAndDiskCancelRemoval(t *testing.T) {
 	}
 
 	build := func(t *testing.T, cluster *v1beta1.KafkaCluster, deleteFails bool, objects ...client.Object) client.Client {
-		scheme := newKafkaTestScheme(t)
-		require.NoError(t, v1alpha1.AddToScheme(scheme))
-		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).
-			WithObjects(append(objects, cluster)...).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					if deleteFails {
-						return errors.New("delete failed")
-					}
-					return c.Delete(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster))
-		return c
+		return newInterceptedTestClient(t, interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if deleteFails {
+					return errors.New("delete failed")
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		}, cluster, objects...)
 	}
 	checkOperation := func(t *testing.T, c client.Client, want bool) {
-		err := c.Get(context.Background(), client.ObjectKey{Namespace: "kafka", Name: opName}, &v1alpha1.CruiseControlOperation{})
-		require.Equal(t, want, err == nil, "operation: %v", err)
+		operation := operation("")
+		if want {
+			requireExists(t, c, operation)
+		} else {
+			requireGone(t, c, operation)
+		}
 	}
 
 	for _, tc := range testCases {
@@ -705,8 +689,6 @@ func TestReturnedBrokerAndDiskCancelRemoval(t *testing.T) {
 func TestReturnedBrokerAndDiskStopEveryRemovalThatCanRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := newKafkaTestScheme(t)
-	require.NoError(t, v1alpha1.AddToScheme(scheme))
 
 	cluster := newRecoveryTestCluster(0)
 	cluster.Status.BrokersState["0"] = v1beta1.BrokerState{GracefulActionState: v1beta1.GracefulActionState{
@@ -732,7 +714,7 @@ func TestReturnedBrokerAndDiskStopEveryRemovalThatCanRun(t *testing.T) {
 	orphan := operation("orphan", v1alpha1.OperationRemoveBroker, map[string]string{scale.ParamBrokerID: "5,0"})
 	diskOrphan := operation("disk-orphan", v1alpha1.OperationRemoveDisks,
 		map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs/kafka"})
-	// These stay: another broker, another disk, and an operation that can never run again.
+	// newTestClient checks that these stay: another broker, another disk, and an operation that can never run again.
 	other := operation("other-broker", v1alpha1.OperationRemoveBroker, map[string]string{scale.ParamBrokerID: "10"})
 	otherDisk := operation("other-disk", v1alpha1.OperationRemoveDisks,
 		map[string]string{scale.ParamBrokerIDAndLogDirs: "0-/kafka-logs-2/kafka"})
@@ -741,22 +723,16 @@ func TestReturnedBrokerAndDiskStopEveryRemovalThatCanRun(t *testing.T) {
 
 	pvc := makeBoundTestPVC(t, cluster, "storage-0", "0", "/kafka-logs")
 	setClusterControllerOwnerRef(pvc, cluster)
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc, paused, orphan, diskOrphan, other, otherDisk, finished).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, pvc, paused, orphan, diskOrphan, other, otherDisk, finished)
 
 	r := New(c, c, cluster, &dataKafka{})
 	require.NoError(t, r.cancelRemovalOfReturnedBrokers(ctx, logr.Discard()))
 	_, err := r.reconcileKafkaPvc(ctx, logr.Discard(), map[string][]*corev1.PersistentVolumeClaim{"0": {pvc.DeepCopy()}})
 	require.NoError(t, err)
 
-	operations := &v1alpha1.CruiseControlOperationList{}
-	require.NoError(t, c.List(ctx, operations))
-	var left []string
-	for _, op := range operations.Items {
-		left = append(left, op.Name)
+	for _, stopped := range []client.Object{paused, orphan, diskOrphan} {
+		requireGone(t, c, stopped)
 	}
-	require.ElementsMatch(t, []string{"other-broker", "other-disk", "finished"}, left)
 }
 
 // Kept data is recorded in the status, and leaves it when the broker is back in the spec.
@@ -766,7 +742,7 @@ func TestRecordRetainedData(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "ns"},
 		Spec:       v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0}}},
 	}
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).Build()
+	c := newTestClient(t, cluster)
 	r := &Reconciler{}
 	r.Client, r.KafkaCluster = c, cluster
 	record := func(incomplete bool, kept ...v1beta1.RetainedData) []v1beta1.RetainedData {
@@ -799,7 +775,7 @@ func TestDiskWithReplicasLeftIsDrainedAgainWithBackoff(t *testing.T) {
 	pvc := makeBoundTestPVC(t, cluster, "storage-0", "0", mount)
 	setClusterControllerOwnerRef(pvc, cluster)
 	kafka := &dataKafka{logDirs: oneLogDir(2)}
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster, pvc).Build()
+	c := newTestClient(t, cluster, pvc)
 
 	// reconcile returns whether another drain is started, after a drain that finished at the given time.
 	expired := false // ttlSecondsAfterFinished has deleted the operation
@@ -847,7 +823,7 @@ func TestDiskWithReplicasLeftIsDrainedAgainWithBackoff(t *testing.T) {
 
 	kafka.logDirs = oneLogDir(0)
 	require.False(t, reconcile(clock.Now()))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{})))
+	requireGone(t, c, pvc)
 
 	kafka.logDirs = oneLogDir(2)
 	finished := clock.Now()
@@ -909,11 +885,9 @@ func TestRemovedBrokerIsUnregisteredOnceItsPodIsGone(t *testing.T) {
 			cluster.Status.BrokersState["1"] = v1beta1.BrokerState{
 				GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleSucceeded},
 			}
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1", Namespace: cluster.Namespace, UID: "uid-1",
-				Labels: brokerTestLabels(cluster.Name, "1"), Finalizers: []string{"test/still-stopping"}}}
-			setClusterControllerOwnerRef(pod, cluster)
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster, pod).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			pod := newTestPod(cluster, "1", "test-cluster-1", corev1.PodStatus{})
+			pod.Finalizers = []string{"test/still-stopping"}
+			c := newTestClient(t, cluster, pod)
 			kafka := &dataKafka{}
 			reconcile := func() (inStatus bool) {
 				t.Helper()
@@ -936,6 +910,7 @@ func TestRemovedBrokerIsUnregisteredOnceItsPodIsGone(t *testing.T) {
 			require.Equal(t, kRaft, reconcile(), "the status stays for the next try")
 			kafka.unregisterErr = nil
 			require.False(t, reconcile())
+			requireGone(t, c, pod)
 			if kRaft {
 				require.Equal(t, []int32{1, 1}, kafka.unregistered)
 			} else {

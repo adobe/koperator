@@ -33,6 +33,21 @@ import (
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 )
 
+// newFakeKafka starts a fake Kafka cluster for one test.
+func newFakeKafka(t *testing.T, opts ...kfake.Opt) *kfake.Cluster {
+	t.Helper()
+	cluster := kfake.MustCluster(opts...)
+	t.Cleanup(cluster.Close)
+	return cluster
+}
+
+// openFakeKafka starts a fake Kafka cluster and a client that is connected to it.
+func openFakeKafka(t *testing.T, opts ...kfake.Opt) (*kfake.Cluster, KafkaClient) {
+	t.Helper()
+	cluster := newFakeKafka(t, opts...)
+	return cluster, openTestClient(t, cluster)
+}
+
 func openTestClient(t *testing.T, cluster *kfake.Cluster) KafkaClient {
 	t.Helper()
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0]})
@@ -51,9 +66,7 @@ func testBrokerMetadata(t *testing.T, cluster *kfake.Cluster) kmsg.MetadataRespo
 }
 
 func TestAlterPerBrokerConfigReturnsValidationError(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(2))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(2))
 
 	cluster.ControlKey(int16(kmsg.AlterConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		alter := req.(*kmsg.AlterConfigsRequest)
@@ -84,9 +97,7 @@ func TestConfigReplacementRetriesLostReply(t *testing.T) {
 		{"topic", func(c KafkaClient) error { return c.EnsureTopicConfig("visible", nil) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-			t.Cleanup(cluster.Close)
-			client := openTestClient(t, cluster)
+			cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
 			_, err := client.DescribePerBrokerConfig(0, nil)
 			require.NoError(t, err)
 
@@ -115,9 +126,7 @@ func TestIsELREnabled(t *testing.T) {
 		{"feature on", map[string]int16{elrFeature: 1}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cluster := kfake.MustCluster(kfake.NumBrokers(1))
-			t.Cleanup(cluster.Close)
-			client := openTestClient(t, cluster)
+			cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 			cluster.ControlKey(int16(kmsg.ApiVersions), func(req kmsg.Request) (kmsg.Response, error, bool) {
 				cluster.KeepControl()
 				resp := req.ResponseKind().(*kmsg.ApiVersionsResponse)
@@ -136,9 +145,7 @@ func TestIsELREnabled(t *testing.T) {
 }
 
 func TestDescribePerBrokerConfigWithEmptyKeys(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	_, client := openFakeKafka(t, kfake.NumBrokers(1))
 
 	all, err := client.DescribePerBrokerConfig(0, nil)
 	require.NoError(t, err)
@@ -149,9 +156,7 @@ func TestDescribePerBrokerConfigWithEmptyKeys(t *testing.T) {
 }
 
 func TestDescribePerBrokerConfigReturnsBrokerRejection(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.DescribeConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DescribeConfigsResponse)
 		resp.Resources = []kmsg.DescribeConfigsResponseResource{{
@@ -165,9 +170,7 @@ func TestDescribePerBrokerConfigReturnsBrokerRejection(t *testing.T) {
 }
 
 func TestGetTopicKeepsMetadataWhenConfigIsUnauthorized(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
 	cluster.ControlKey(int16(kmsg.DescribeConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DescribeConfigsResponse)
 		resp.Resources = []kmsg.DescribeConfigsResponseResource{{
@@ -183,9 +186,7 @@ func TestGetTopicKeepsMetadataWhenConfigIsUnauthorized(t *testing.T) {
 }
 
 func TestGetTopicReturnsConfigMetadataError(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
 	cluster.ControlKey(int16(kmsg.DescribeConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DescribeConfigsResponse)
 		resp.Resources = []kmsg.DescribeConfigsResponseResource{{
@@ -208,9 +209,7 @@ func TestGetTopicRefreshesMetadataAfterLostConfigReply(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const topic = "visible"
-			cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
-			t.Cleanup(cluster.Close)
-			client := openTestClient(t, cluster)
+			cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
 			broker := testBrokerMetadata(t, cluster)
 			var metadataReads atomic.Int32
 			cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
@@ -244,8 +243,7 @@ func TestGetTopicRefreshesMetadataAfterLostConfigReply(t *testing.T) {
 
 func TestTopicLookupReadsConfigFromMetadataBroker(t *testing.T) {
 	const topic = "visible"
-	cluster := kfake.MustCluster(kfake.NumBrokers(2), kfake.SeedTopics(1, topic))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(2), kfake.SeedTopics(1, topic))
 	addrs := cluster.ListenAddrs()
 	client := New(&KafkaConfig{BrokerURI: addrs[0]}).(*kafkaClient)
 	var err error
@@ -324,8 +322,7 @@ func TestCreateTopicWaitsForSlowBrokerReply(t *testing.T) {
 }
 
 func TestCreateTopicKeepsBrokerTimeoutWhenClientBudgetAllows(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 4})
 	require.NoError(t, client.Open(t.Context()))
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
@@ -373,48 +370,47 @@ func TestAdminDeadlineIncludesColdBrokerNegotiation(t *testing.T) {
 }
 
 func TestDeleteTopicWaitUsesOnlyMetadata(t *testing.T) {
-	const topic = "delete-me"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic, "other"))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
-	broker := testBrokerMetadata(t, cluster)
-	var metadataPolls atomic.Int32
-	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
-		for _, requested := range req.(*kmsg.MetadataRequest).Topics {
-			if requested.Topic == nil || *requested.Topic != topic {
-				continue
+	synctest.Test(t, func(t *testing.T) {
+		const topic = "delete-me"
+		cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.SeedTopics(1, topic, "other"))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
+		broker := testBrokerMetadata(t, cluster)
+		var metadataPolls atomic.Int32
+		cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
+			for _, requested := range req.(*kmsg.MetadataRequest).Topics {
+				if requested.Topic == nil || *requested.Topic != topic {
+					continue
+				}
+				cluster.KeepControl()
+				resp := req.ResponseKind().(*kmsg.MetadataResponse)
+				resp.Brokers, resp.ControllerID = []kmsg.MetadataResponseBroker{broker}, broker.NodeID
+				result := kmsg.NewMetadataResponseTopic()
+				result.Topic = kmsg.StringPtr(topic)
+				if metadataPolls.Add(1) > 1 {
+					result.ErrorCode = kerr.UnknownTopicOrPartition.Code
+				}
+				resp.Topics = []kmsg.MetadataResponseTopic{result}
+				return resp, nil, true
 			}
-			cluster.KeepControl()
-			resp := req.ResponseKind().(*kmsg.MetadataResponse)
-			resp.Brokers, resp.ControllerID = []kmsg.MetadataResponseBroker{broker}, broker.NodeID
-			result := kmsg.NewMetadataResponseTopic()
-			result.Topic = kmsg.StringPtr(topic)
-			if metadataPolls.Add(1) > 1 {
-				result.ErrorCode = kerr.UnknownTopicOrPartition.Code
-			}
-			resp.Topics = []kmsg.MetadataResponseTopic{result}
+			return nil, nil, false
+		})
+		var configRequests atomic.Int32
+		cluster.ControlKey(int16(kmsg.DescribeConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
+			configRequests.Add(1)
+			resp := req.ResponseKind().(*kmsg.DescribeConfigsResponse)
+			resp.Resources = []kmsg.DescribeConfigsResponseResource{{
+				ResourceName: "other", ResourceType: kmsg.ConfigResourceTypeTopic, ErrorCode: kerr.UnknownTopicOrPartition.Code,
+			}}
 			return resp, nil, true
-		}
-		return nil, nil, false
+		})
+		require.NoError(t, client.DeleteTopic(topic))
+		require.Equal(t, int32(2), metadataPolls.Load())
+		require.Zero(t, configRequests.Load())
 	})
-	var configRequests atomic.Int32
-	cluster.ControlKey(int16(kmsg.DescribeConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
-		configRequests.Add(1)
-		resp := req.ResponseKind().(*kmsg.DescribeConfigsResponse)
-		resp.Resources = []kmsg.DescribeConfigsResponseResource{{
-			ResourceName: "other", ResourceType: kmsg.ConfigResourceTypeTopic, ErrorCode: kerr.UnknownTopicOrPartition.Code,
-		}}
-		return resp, nil, true
-	})
-	require.NoError(t, client.DeleteTopic(topic))
-	require.Equal(t, int32(2), metadataPolls.Load())
-	require.Zero(t, configRequests.Load())
 }
 
 func TestReplicaHealthIncludesInternalTopics(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	var reads atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
@@ -487,9 +483,7 @@ func TestReplicaHealthRejectsMissingListenerWithoutOfflineReplicas(t *testing.T)
 }
 
 func TestReplicaHealthRefreshesAfterTopicDeletion(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	var reads atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
@@ -519,9 +513,7 @@ func TestReplicaHealthRefreshesAfterTopicDeletion(t *testing.T) {
 func TestReplicaHealthRejectsIncompleteMetadata(t *testing.T) {
 	for _, code := range []*kerr.Error{kerr.UnknownTopicOrPartition, kerr.LeaderNotAvailable} {
 		t.Run(code.Message, func(t *testing.T) {
-			cluster := kfake.MustCluster(kfake.NumBrokers(1))
-			t.Cleanup(cluster.Close)
-			client := openTestClient(t, cluster)
+			cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 			broker := testBrokerMetadata(t, cluster)
 			cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 				cluster.KeepControl()
@@ -538,9 +530,7 @@ func TestReplicaHealthRejectsIncompleteMetadata(t *testing.T) {
 }
 
 func TestReplicaHealthRejectsEmptyBrokerList(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
 		return req.ResponseKind(), nil, true
@@ -551,9 +541,7 @@ func TestReplicaHealthRejectsEmptyBrokerList(t *testing.T) {
 }
 
 func TestReplicaHealthRejectsPartitionWithoutReplicas(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	var reads atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {

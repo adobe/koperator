@@ -29,7 +29,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
@@ -172,7 +171,7 @@ func runPass(t *testing.T, outcomes passOutcomes) (v1beta1.KafkaClusterStatus, e
 	}
 	logDirs := map[string]kafkaclient.LogDir{"/kafka-logs-0/kafka": {}}
 
-	objects := []client.Object{cluster}
+	var objects []client.Object
 	for _, id := range brokerIDs {
 		name := fmt.Sprintf("%d", id)
 		objects = append(objects, makeBoundTestPVC(t, cluster, "storage-"+name, name, "/kafka-logs-0"))
@@ -198,8 +197,7 @@ func runPass(t *testing.T, outcomes passOutcomes) (v1beta1.KafkaClusterStatus, e
 		}
 	}
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(objects...).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, objects...)
 
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	kafka := passKafka{dataKafka: &dataKafka{logDirs: logDirs, assignments: assigned(0, 1, 2, 3)}}
@@ -207,6 +205,7 @@ func runPass(t *testing.T, outcomes passOutcomes) (v1beta1.KafkaClusterStatus, e
 		kafka.outOfSync = []int32{1}
 	}
 	r := New(c, c, cluster, kafka).WithPodRecoveryBackoff(NewPodRecoveryBackoffWithClock(func() time.Time { return now }))
+	r.CruiseControlScalerFactory = unreachableCruiseControl
 
 	createPod := func(id string, phase corev1.PodPhase, spec *corev1.Pod) {
 		pod := spec.DeepCopy()

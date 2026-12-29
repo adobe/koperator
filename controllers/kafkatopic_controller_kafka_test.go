@@ -262,6 +262,42 @@ func TestKafkaTopicZooKeeperTeardownDeletesTopicThroughKafka(t *testing.T) {
 	}
 }
 
+func liveClusterWithTopic() (*v1beta1.KafkaCluster, *v1alpha1.KafkaTopic) {
+	cluster := deletingSplitCluster()
+	cluster.DeletionTimestamp, cluster.Finalizers = nil, nil
+	return cluster, &v1alpha1.KafkaTopic{
+		ObjectMeta: metav1.ObjectMeta{Name: "topic", Namespace: cluster.Namespace},
+		Spec: v1alpha1.KafkaTopicSpec{
+			Name: "topic", Partitions: 1, ReplicationFactor: 1,
+			ClusterRef: v1alpha1.ClusterReference{Name: cluster.Name},
+		},
+	}
+}
+
+// The operator does not touch the topic, but the status says who manages it.
+func TestKafkaTopicOfAnotherManager(t *testing.T) {
+	original := newKafkaFromCluster
+	t.Cleanup(func() { SetNewKafkaFromCluster(original) })
+	cluster, topic := liveClusterWithTopic()
+	topic.Annotations = map[string]string{webhooks.TopicManagedByAnnotationKey: "other"}
+	kube := teardownClient(t, cluster, interceptor.Funcs{}, topic)
+	SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
+		return &teardownKafkaClient{getTopic: func(string) (*kafkaclient.TopicDetail, error) {
+			t.Error("the topic was read from Kafka")
+			return nil, nil
+		}}, func() {}, nil
+	})
+
+	r := KafkaTopicReconciler{Client: kube, DirectClient: kube}
+	key := client.ObjectKeyFromObject(topic)
+	_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.NoError(t, kube.Get(t.Context(), key, topic))
+	require.Equal(t, "other", topic.Status.ManagedBy)
+	require.Empty(t, topic.Status.State)
+	require.Empty(t, topic.Finalizers)
+}
+
 func TestKafkaTopicMetadataOrderOnCreate(t *testing.T) {
 	original := newKafkaFromCluster
 	t.Cleanup(func() { SetNewKafkaFromCluster(original) })
@@ -291,18 +327,8 @@ func TestKafkaTopicMetadataOrderOnCreate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			cluster := deletingSplitCluster()
-			cluster.DeletionTimestamp, cluster.Finalizers = nil, nil
+			cluster, topic := liveClusterWithTopic()
 			tc.configure(cluster)
-			topic := &v1alpha1.KafkaTopic{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "topic", Namespace: cluster.Namespace,
-				},
-				Spec: v1alpha1.KafkaTopicSpec{
-					Name: "topic", Partitions: 1, ReplicationFactor: 1,
-					ClusterRef: v1alpha1.ClusterReference{Name: cluster.Name},
-				},
-			}
 			kube := teardownClient(t, cluster, interceptor.Funcs{}, topic)
 
 			key := client.ObjectKeyFromObject(topic)
@@ -336,6 +362,7 @@ func TestKafkaTopicMetadataOrderOnCreate(t *testing.T) {
 			require.Equal(t, clusterLabelString(cluster), topic.Labels[clusterRefLabel])
 			require.Contains(t, topic.Finalizers, topicFinalizer)
 			require.Equal(t, v1alpha1.TopicStateCreated, topic.Status.State)
+			require.Equal(t, webhooks.TopicManagedByKoperatorAnnotationValue, topic.Status.ManagedBy)
 		})
 	}
 }
@@ -385,17 +412,7 @@ func TestKafkaTopicFailedSetupLeavesNoFinalizer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			cluster := deletingSplitCluster()
-			cluster.DeletionTimestamp, cluster.Finalizers = nil, nil
-			topic := &v1alpha1.KafkaTopic{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "topic", Namespace: cluster.Namespace,
-				},
-				Spec: v1alpha1.KafkaTopicSpec{
-					Name: "topic", Partitions: 1, ReplicationFactor: 1,
-					ClusterRef: v1alpha1.ClusterReference{Name: cluster.Name},
-				},
-			}
+			cluster, topic := liveClusterWithTopic()
 			kube := teardownClient(t, cluster, interceptor.Funcs{}, topic)
 			SetNewKafkaFromCluster(func(context.Context, client.Client, *v1beta1.KafkaCluster) (kafkaclient.KafkaClient, func(), error) {
 				return tc.broker, func() {}, nil

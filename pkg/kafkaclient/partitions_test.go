@@ -24,9 +24,7 @@ import (
 )
 
 func TestPartitionHealthCountsLeaderlessPartitions(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		if req.(*kmsg.MetadataRequest).Topics != nil {

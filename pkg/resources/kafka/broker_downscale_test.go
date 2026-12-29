@@ -24,11 +24,9 @@ import (
 	"emperror.dev/errors"
 	"github.com/banzaicloud/k8s-objectmatcher/patch"
 	"github.com/go-logr/logr"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1 "k8s.io/api/core/v1"
@@ -48,7 +46,6 @@ import (
 
 func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	runCase := func(t *testing.T, withDiskRemoval bool) {
 		// Brokers 0 and 1 are in spec; broker 2 was removed from spec (downscale).
@@ -62,48 +59,18 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 		}
 
 		// Broker 0 is healthy, with an outdated image compared to cluster spec (must stay untouched).
-		healthyPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-healthy",
-				Namespace: cluster.Namespace,
-				UID:       "uid-0",
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:old"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(healthyPod0, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+		healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-healthy", corev1.PodStatus{Phase: corev1.PodRunning})
+		healthyPod0.Spec.Containers[0].Image = "kafka:old"
+		setLastApplied(t, healthyPod0)
 
 		// Broker 1 is Failed (must be deleted in this reconcile).
-		failedPod1 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-failed",
-				Namespace: cluster.Namespace,
-				UID:       "uid-1",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-		}
-		setClusterControllerOwnerRef(failedPod1, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod1))
+		failedPod1 := newTestPod(cluster, "1", "test-cluster-1-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+		setLastApplied(t, failedPod1)
 
 		// Broker 2 was removed from spec and still has a running pod, triggering CC call in reconcileKafkaPodDelete.
-		removedPod2 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-2-removed",
-				Namespace: cluster.Namespace,
-				UID:       "uid-2",
-				Labels:    brokerTestLabels(cluster.Name, "2"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(removedPod2, cluster)
+		removedPod2 := newTestPod(cluster, "2", "test-cluster-2-removed", corev1.PodStatus{Phase: corev1.PodRunning})
 
 		objs := []client.Object{
-			cluster,
 			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
 			makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0"),
 			healthyPod0,
@@ -114,15 +81,10 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 			objs = append(objs, makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"))
 		}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(objs...).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, objs...)
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-			return nil, errors.New("cruise control unreachable")
-		}
+		r.CruiseControlScalerFactory = unreachableCruiseControl
 
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlNotReady{},
@@ -130,10 +92,12 @@ func TestDownscaleCruiseControlNotReadyRecoversFailedBrokerInRecoveryOnlyMode(t 
 		require.False(t, errors.As(err, &errorfactory.CruiseControlTaskRunning{}),
 			"must not return CruiseControlTaskRunning instead of CruiseControlNotReady")
 
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &corev1.Pod{})),
+		requireGone(t, c, failedPod1,
 			"failed broker 1 must be deleted in the same reconcile")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod0), &corev1.Pod{}),
+		requireExists(t, c, healthyPod0,
 			"healthy broker 0 with changed spec must stay untouched in recovery-only mode")
+		requireExists(t, c, removedPod2,
+			"removed broker 2 must keep running until Cruise Control has moved its replicas")
 	}
 
 	t.Run("without concurrent disk removal", func(t *testing.T) {
@@ -167,84 +131,45 @@ func TestFailedPodOfRemovedBrokerRecoveredToContinueDownscale(t *testing.T) {
 		ConfigurationBackup: backup,
 	}
 
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-healthy",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-healthy", corev1.PodStatus{Phase: corev1.PodRunning})
+	setLastApplied(t, healthyPod0)
 
-	failedPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-failed",
-			Namespace: cluster.Namespace,
-			UID:       "uid-1",
-			Labels:    brokerTestLabels(cluster.Name, "1"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-	}
-	setClusterControllerOwnerRef(failedPod1, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod1))
+	failedPod1 := newTestPod(cluster, "1", "test-cluster-1-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+	setLastApplied(t, failedPod1)
 
 	pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 	cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nadvertised.listeners=INTERNAL://test-cluster-1.kafka.svc.cluster.local:29092\nlog.dirs=/kafka-logs-0/kafka\n")
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, cm1, pvc0, pvc1, healthyPod0, failedPod1).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-	ctrl := gomock.NewController(t)
-	ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
-	ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1"}, nil).AnyTimes()
+	c := newTestClient(t, cluster, cm1, pvc0, pvc1, healthyPod0, failedPod1)
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 	r := New(c, c, cluster, provider).WithPodRecoveryBackoff(backoff)
-	r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
+	r.CruiseControlScalerFactory = cruiseControlWithBrokers(t, "0", "1")
 
 	// Align healthyPod0 with desiredPodForBroker so healthy broker 0 needs no update.
-	brokerConfig0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-	require.NoError(t, err)
-	desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], brokerConfig0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-	require.NoError(t, err)
-	healthyPod0.Spec = desired0.Spec
-	healthyPod0.Labels = desired0.Labels
-	healthyPod0.Annotations = desired0.Annotations
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
-	require.NoError(t, c.Update(ctx, healthyPod0))
+	makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 	// Pass 1: Failed pod of broker 1 is deleted; PVC and downscale state remain intact.
 	require.NoError(t, r.Reconcile(logr.Discard()))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &corev1.Pod{})),
+	requireGone(t, c, failedPod1,
 		"failed pod of downscaling broker 1 must be deleted")
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}),
+	requireExists(t, c, pvc1,
 		"PVC of downscaling broker 1 must remain intact")
-	var latest v1beta1.KafkaCluster
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+	latest := reload(t, c, cluster)
 	require.Equal(t, v1beta1.GracefulDownscaleRunning, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
 
 	// Pass 2: with the failed pod gone, broker 1 is re-created from backup to continue downscale.
-	r.KafkaCluster = &latest
+	r.KafkaCluster = latest
 	require.NoError(t, r.Reconcile(logr.Discard()))
 	var pods corev1.PodList
 	require.NoError(t, c.List(ctx, &pods, client.InNamespace(cluster.Namespace), client.MatchingLabels(brokerTestLabels(cluster.Name, "1"))))
 	require.Len(t, pods.Items, 1, "replacement pod for downscaling broker 1 must be created on the next pass")
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}),
+	requireExists(t, c, pvc1,
 		"PVC of downscaling broker 1 must remain intact after recreation")
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+	latest = reload(t, c, cluster)
 	require.Equal(t, v1beta1.GracefulDownscaleRunning, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState,
 		"downscale state must stay unchanged after recreation")
 }
@@ -288,66 +213,27 @@ func TestFailedBrokerRemovedFromSpecTransitionsToGracefulDownscaleRequired(t *te
 
 			pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 			pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-			healthyPod0 := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-0-ok",
-					Namespace: cluster.Namespace,
-					UID:       "uid-0",
-					Labels:    brokerTestLabels(cluster.Name, "0"),
-				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-				Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-			}
-			setClusterControllerOwnerRef(healthyPod0, cluster)
+			healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-ok", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
-			failedPod1 := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-1-failed",
-					Namespace: cluster.Namespace,
-					UID:       "uid-1-failed",
-					Labels:    brokerTestLabels(cluster.Name, "1"),
-				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-				Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-			}
-			setClusterControllerOwnerRef(failedPod1, cluster)
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod1))
+			failedPod1 := newTestPod(cluster, "1", "test-cluster-1-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+			setLastApplied(t, failedPod1)
 
 			cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nadvertised.listeners=INTERNAL://test-cluster-1.kafka.svc.cluster.local:29092\nlog.dirs=/kafka-logs-0/kafka\n")
 
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-				WithStatusSubresource(cluster).
-				WithObjects(cluster, cm1, pvc0, pvc1, healthyPod0, failedPod1).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, cm1, pvc0, pvc1, healthyPod0, failedPod1)
 
 			now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 			backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
-			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-			require.NoError(t, err)
-			provider := &kafkaclient.MockedProvider{}
-			provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+			provider := newTestKafkaProvider(t, c, cluster)
 			r := New(c, c, cluster, provider).WithPodRecoveryBackoff(backoff)
 			if tc.ccUnreachable {
-				r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-					return nil, errors.New("cruise control unreachable")
-				}
+				r.CruiseControlScalerFactory = unreachableCruiseControl
 			} else {
 				// Cruise Control does NOT return broker 1 (it is DEAD in CC).
-				ctrl := gomock.NewController(t)
-				ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
-				ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0"}, nil).AnyTimes()
-				r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
+				r.CruiseControlScalerFactory = cruiseControlWithBrokers(t, "0")
 			}
 
-			brokerConfig0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-			require.NoError(t, err)
-			desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], brokerConfig0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-			require.NoError(t, err)
-			healthyPod0.Spec = desired0.Spec
-			healthyPod0.Labels = desired0.Labels
-			healthyPod0.Annotations = desired0.Annotations
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
-			require.NoError(t, c.Update(ctx, healthyPod0))
+			makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 			// Pass 1: status transitions to GracefulDownscaleRequired and failed Pod is deleted; PVC and status stay.
 			err = r.Reconcile(logr.Discard())
@@ -356,23 +242,22 @@ func TestFailedBrokerRemovedFromSpecTransitionsToGracefulDownscaleRequired(t *te
 			} else {
 				require.NoError(t, err)
 			}
-			var latest v1beta1.KafkaCluster
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+			latest := reload(t, c, cluster)
 			require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
-			require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &corev1.Pod{})),
+			requireGone(t, c, failedPod1,
 				"failed pod of removed broker 1 must be deleted for recovery")
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}),
+			requireExists(t, c, pvc1,
 				"PVC of removed broker 1 must remain intact")
 
 			// Pass 2: replacement Pod is created; state stays GracefulDownscaleRequired and PVC stays.
-			r.KafkaCluster = &latest
+			r.KafkaCluster = latest
 			require.NoError(t, r.Reconcile(logr.Discard()))
 			var pods corev1.PodList
 			require.NoError(t, c.List(ctx, &pods, client.InNamespace(cluster.Namespace), client.MatchingLabels(brokerTestLabels(cluster.Name, "1"))))
 			require.Len(t, pods.Items, 1, "replacement pod for removed broker 1 must be created")
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}),
+			requireExists(t, c, pvc1,
 				"PVC of removed broker 1 must remain intact after replacement")
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+			latest = reload(t, c, cluster)
 			require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
 		})
 	}
@@ -443,38 +328,30 @@ func TestFailedRemovedBrokerDeletedDirectly(t *testing.T) {
 			setClusterControllerOwnerRef(failedPod1, cluster)
 
 			var sawDownscaleRequired bool
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-				WithStatusSubresource(cluster).
-				WithObjects(cluster, pvc1, cm1, failedPod1).
-				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-						if kc, ok := obj.(*v1beta1.KafkaCluster); ok {
-							if bs, exists := kc.Status.BrokersState["1"]; exists && bs.GracefulActionState.CruiseControlState == v1beta1.GracefulDownscaleRequired {
-								sawDownscaleRequired = true
-							}
+			c := newInterceptedTestClient(t, interceptor.Funcs{
+				SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+					if kc, ok := obj.(*v1beta1.KafkaCluster); ok {
+						if bs, exists := kc.Status.BrokersState["1"]; exists && bs.GracefulActionState.CruiseControlState == v1beta1.GracefulDownscaleRequired {
+							sawDownscaleRequired = true
 						}
-						return cl.Status().Update(ctx, obj, opts...)
-					},
-				}).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-			ctrl := gomock.NewController(t)
-			ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
-			ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0"}, nil).AnyTimes()
+					}
+					return cl.Status().Update(ctx, obj, opts...)
+				},
+			}, cluster, pvc1, cm1, failedPod1)
 
 			r := New(c, c, cluster, kafkaclient.NewMockProvider())
-			r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
+			r.CruiseControlScalerFactory = cruiseControlWithBrokers(t, "0")
 
 			require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 			require.False(t, sawDownscaleRequired, "node must never be marked GracefulDownscaleRequired")
-			require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &corev1.Pod{})),
+			requireGone(t, c, failedPod1,
 				"failed pod outside spec must be deleted directly")
-			require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{})),
+			requireGone(t, c, pvc1,
 				"PVC of directly deleted broker must be deleted")
+			requireGone(t, c, cm1)
 			// In KRaft mode, the status goes once the pod is gone.
 			require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-			var latest v1beta1.KafkaCluster
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+			latest := reload(t, c, cluster)
 			_, stillInStatus := latest.Status.BrokersState["1"]
 			require.False(t, stillInStatus, "status of directly deleted broker must be removed")
 		})
@@ -504,10 +381,7 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 		}
 		setClusterControllerOwnerRef(foreignPod, otherCluster)
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, foreignPod).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, foreignPod)
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, kc *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
@@ -516,7 +390,7 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 		}
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(foreignPod), &corev1.Pod{}),
+		requireExists(t, c, foreignPod,
 			"pod controlled by another owner must not be deleted")
 	})
 
@@ -536,14 +410,11 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 			},
 		}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, ownerlessPod).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, ownerlessPod)
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ownerlessPod), &corev1.Pod{})),
+		requireGone(t, c, ownerlessPod,
 			"ownerless pod of drained broker must be deleted")
 	})
 
@@ -554,35 +425,23 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 			ConfigurationState:  v1beta1.ConfigInSync,
 			GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleSucceeded},
 		}
-		ownedPod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-owned",
-				Namespace: cluster.Namespace,
-				UID:       "owned-pod-uid",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-		}
-		setClusterControllerOwnerRef(ownedPod, cluster)
+		ownedPod := newTestPod(cluster, "1", "test-cluster-1-owned", corev1.PodStatus{})
 
 		var seenPodUIDPrecondition *types.UID
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, ownedPod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					if _, ok := obj.(*corev1.Pod); ok {
-						deleteOpts := &client.DeleteOptions{}
-						for _, opt := range opts {
-							opt.ApplyToDelete(deleteOpts)
-						}
-						if deleteOpts.Preconditions != nil {
-							seenPodUIDPrecondition = deleteOpts.Preconditions.UID
-						}
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.Pod); ok {
+					deleteOpts := &client.DeleteOptions{}
+					for _, opt := range opts {
+						opt.ApplyToDelete(deleteOpts)
 					}
-					return cl.Delete(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+					if deleteOpts.Preconditions != nil {
+						seenPodUIDPrecondition = deleteOpts.Preconditions.UID
+					}
+				}
+				return cl.Delete(ctx, obj, opts...)
+			},
+		}, cluster, ownedPod)
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
@@ -593,474 +452,201 @@ func TestReconcileKafkaPodDeleteOwnershipAndUIDPrecondition(t *testing.T) {
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 		require.NotNil(t, seenPodUIDPrecondition, "pod delete must pass UID precondition")
 		require.Equal(t, ownedPod.UID, *seenPodUIDPrecondition)
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ownedPod), &corev1.Pod{})))
+		requireGone(t, c, ownedPod)
 	})
 }
 
+// TestReconcileKafkaPodDeleteStorageCleanup removes the drained broker 1. Each error in the middle leaves enough
+// behind for the next pass, which must not need Cruise Control.
+//
 //nolint:funlen
 func TestReconcileKafkaPodDeleteStorageCleanup(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
-	newDownscaleCluster := func(headless bool) *v1beta1.KafkaCluster {
+	type fixture struct {
+		cluster *v1beta1.KafkaCluster
+		pod     *corev1.Pod
+		pvc     *corev1.PersistentVolumeClaim
+		others  []client.Object // ConfigMap and Service
+	}
+	newFixture := func(t *testing.T) fixture {
 		cluster := newRecoveryTestCluster(0)
-		cluster.Spec.HeadlessServiceEnabled = headless
+		cluster.Spec.HeadlessServiceEnabled = false
 		cluster.Status.BrokersState["1"] = v1beta1.BrokerState{
 			ConfigurationState:  v1beta1.ConfigInSync,
 			GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleSucceeded},
 		}
-		return cluster
+		pvc := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
+		pvc.UID = "pvc-uid"
+		setClusterControllerOwnerRef(pvc, cluster)
+		pod := newTestPod(cluster, "1", "test-cluster-1-pod", corev1.PodStatus{})
+		pod.Spec.Volumes = []corev1.Volume{pvcVolume("0", pvc.Name)}
+		return fixture{cluster: cluster, pod: pod, pvc: pvc, others: []client.Object{
+			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf(brokerConfigTemplate+"-1", cluster.Name), Namespace: cluster.Namespace}},
+			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: cluster.Name + "-1", Namespace: cluster.Namespace}},
+		}}
 	}
-
-	newCCFactory := func(t *testing.T) func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-		return func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-			t.Fatal("Cruise Control must not be called for GracefulDownscaleSucceeded broker")
+	remove := func(t *testing.T, c client.Client, cluster *v1beta1.KafkaCluster) error {
+		r := New(c, c, reload(t, c, cluster), kafkaclient.NewMockProvider())
+		r.CruiseControlScalerFactory = func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
+			t.Fatal("Cruise Control must not be called for a drained broker")
 			return nil, nil
 		}
+		return r.reconcileKafkaPodDelete(t.Context(), logr.Discard())
+	}
+	requireDrained := func(t *testing.T, c client.Client, cluster *v1beta1.KafkaCluster) {
+		require.Equal(t, v1beta1.GracefulDownscaleSucceeded,
+			reload(t, c, cluster).Status.BrokersState["1"].GracefulActionState.CruiseControlState, "the status must stay for the next pass")
 	}
 
-	t.Run("broker with emptyDir storage finishes downscale and removes broker status", func(t *testing.T) {
+	t.Run("emptyDir storage", func(t *testing.T) {
 		t.Parallel()
-		cluster := newDownscaleCluster(true)
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-emptydir",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-1",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				Volumes: []corev1.Volume{{
-					Name:         kafkaDataVolumeMount + "0",
-					VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-				}},
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
+		f := newFixture(t)
+		f.cluster.Spec.HeadlessServiceEnabled = true
+		f.pod.Spec.Volumes = []corev1.Volume{{
+			Name:         kafkaDataVolumeMount + "0",
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		}}
+		c := newTestClient(t, f.cluster, f.pod)
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
-
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists := latest.Status.BrokersState["1"]
-		require.False(t, exists, "broker status must be removed after downscale with emptyDir")
+		require.NoError(t, remove(t, c, f.cluster))
+		requireGone(t, c, f.pod)
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
 	})
 
-	t.Run("ownerless broker PVC and another broker's PVC referenced by extra volume stay while owned claim is deleted with UID precondition", func(t *testing.T) {
+	t.Run("deletes only the PVC that the cluster owns, by its UID", func(t *testing.T) {
 		t.Parallel()
-		cluster := newDownscaleCluster(true)
-		ownedPVC := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-		ownedPVC.UID = "owned-pvc-uid"
-		setClusterControllerOwnerRef(ownedPVC, cluster)
+		f := newFixture(t)
+		f.cluster.Spec.HeadlessServiceEnabled = true
+		ownerless := makeBoundTestPVC(t, f.cluster, "test-cluster-1-storage-1-restored", "1", "/kafka-logs-1")
+		ownerless.OwnerReferences = nil
+		otherBroker := makeBoundTestPVC(t, f.cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
+		setClusterControllerOwnerRef(otherBroker, f.cluster)
+		f.pod.Spec.Volumes = append(f.pod.Spec.Volumes, pvcVolume("99", otherBroker.Name))
 
-		ownerlessPVC := &corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        "test-cluster-1-storage-1-restored",
-				Namespace:   cluster.Namespace,
-				UID:         "ownerless-pvc-uid",
-				Labels:      brokerTestLabels(cluster.Name, "1"),
-				Annotations: map[string]string{"mountPath": "/kafka-logs-1"},
+		var deleteOpts client.DeleteOptions
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+					deleteOpts.ApplyOptions(opts)
+				}
+				return cl.Delete(ctx, obj, opts...)
 			},
-		}
+		}, f.cluster, f.pod, f.pvc, ownerless, otherBroker)
 
-		otherBrokerPVC := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
-		otherBrokerPVC.UID = "other-broker-pvc-uid"
-		setClusterControllerOwnerRef(otherBrokerPVC, cluster)
+		require.NoError(t, remove(t, c, f.cluster))
+		require.NotNil(t, deleteOpts.Preconditions, "the PVC must be deleted with a UID precondition")
+		require.Equal(t, &f.pvc.UID, deleteOpts.Preconditions.UID)
+		requireGone(t, c, f.pod)
+		requireGone(t, c, f.pvc)
+		requireExists(t, c, ownerless, "a PVC without owner must stay")
+		requireExists(t, c, otherBroker, "the PVC of another broker must stay, also if the pod uses it")
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
+	})
 
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-volumes",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-2",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				Volumes: []corev1.Volume{
-					{
-						Name: kafkaDataVolumeMount + "0",
-						VolumeSource: corev1.VolumeSource{
-							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: ownedPVC.Name},
-						},
-					},
-					{
-						Name: kafkaDataVolumeMount + "99",
-						VolumeSource: corev1.VolumeSource{
-							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: otherBrokerPVC.Name},
-						},
-					},
-				},
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
+	t.Run("ConfigMap, Service and PVC are already gone", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		c := newTestClient(t, f.cluster, f.pod)
 
-		var seenPVCUIDPrecondition *types.UID
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod, ownedPVC, ownerlessPVC, otherBrokerPVC).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
-						deleteOpts := &client.DeleteOptions{}
-						for _, opt := range opts {
-							opt.ApplyToDelete(deleteOpts)
-						}
-						if deleteOpts.Preconditions != nil {
-							seenPVCUIDPrecondition = deleteOpts.Preconditions.UID
-						}
+		require.NoError(t, remove(t, c, f.cluster))
+		requireGone(t, c, f.pod)
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
+	})
+
+	t.Run("the PVC cannot be deleted at first", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		fail := failFirst("delete PVC")
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+					if err := fail(); err != nil {
+						return err
 					}
-					return cl.Delete(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+				}
+				return cl.Delete(ctx, obj, opts...)
+			},
+		}, f.cluster, append(f.others, f.pvc, f.pod)...)
 
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
+		require.Error(t, remove(t, c, f.cluster))
+		requireExists(t, c, f.pod, "the pod must stay until the PVC is deleted")
+		requireExists(t, c, f.pvc)
+		requireDrained(t, c, f.cluster)
 
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.NotNil(t, seenPVCUIDPrecondition, "owned PVC delete must pass UID precondition")
-		require.Equal(t, ownedPVC.UID, *seenPVCUIDPrecondition)
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ownedPVC), &corev1.PersistentVolumeClaim{})),
-			"owned claim must be deleted")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ownerlessPVC), &corev1.PersistentVolumeClaim{}),
-			"ownerless PVC must survive broker cleanup")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(otherBrokerPVC), &corev1.PersistentVolumeClaim{}),
-			"another broker's controlled PVC referenced by an extra volume must not be deleted")
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists := latest.Status.BrokersState["1"]
-		require.False(t, exists, "broker status must be removed")
+		require.NoError(t, remove(t, c, f.cluster))
+		for _, object := range append(f.others, f.pvc, f.pod) {
+			requireGone(t, c, object)
+		}
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
 	})
 
-	t.Run("missing Service or missing PVC does not stop cleanup", func(t *testing.T) {
+	t.Run("the pod cannot be deleted at first", func(t *testing.T) {
 		t.Parallel()
-		cluster := newDownscaleCluster(false)
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-missing-deps",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-3",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				Volumes: []corev1.Volume{{
-					Name: kafkaDataVolumeMount + "0",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "already-gone-pvc"},
-					},
-				}},
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
-
-		// Neither ConfigMap, Service, nor PVC exists.
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
-
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists := latest.Status.BrokersState["1"]
-		require.False(t, exists, "broker status must still be removed when Service and PVC are already missing")
-	})
-
-	t.Run("transient PVC deletion failure keeps Pod until next pass removes PVC, status, and Pod", func(t *testing.T) {
-		t.Parallel()
-		cluster := newDownscaleCluster(false)
-		cm := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf(brokerConfigTemplate+"-%s", cluster.Name, "1"),
-				Namespace: cluster.Namespace,
-			},
-		}
-		svc := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf("%s-%s", cluster.Name, "1"),
-				Namespace: cluster.Namespace,
-			},
-		}
-		pvc := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-		pvc.UID = "pvc-uid-retry"
-		setClusterControllerOwnerRef(pvc, cluster)
-
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-pvc-retry",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-pvc-retry",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				Volumes: []corev1.Volume{{
-					Name: kafkaDataVolumeMount + "0",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvc.Name},
-					},
-				}},
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
-
-		pvcDeleteAttempts := 0
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, cm, svc, pvc, pod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
-						pvcDeleteAttempts++
-						if pvcDeleteAttempts == 1 {
-							return errors.New("transient pvc delete error")
-						}
+		f := newFixture(t)
+		// Kubernetes keeps a PVC until its pod is gone.
+		f.pvc.Finalizers = []string{"kubernetes.io/pvc-protection"}
+		fail := failFirst("delete pod")
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.Pod); ok {
+					if err := fail(); err != nil {
+						return err
 					}
-					return cl.Delete(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+				}
+				return cl.Delete(ctx, obj, opts...)
+			},
+		}, f.cluster, append(f.others, f.pvc, f.pod)...)
 
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
+		require.Error(t, remove(t, c, f.cluster))
+		for _, object := range f.others {
+			requireGone(t, c, object)
+		}
+		require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(f.pvc), f.pvc))
+		require.NotNil(t, f.pvc.DeletionTimestamp, "the PVC must be deleted before the pod")
+		requireExists(t, c, f.pod)
+		requireDrained(t, c, f.cluster)
 
-		// Pass 1: PVC delete fails; Pod, PVC, and broker status must still exist for retry.
-		require.Error(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}),
-			"Pod must stay until PVC and status are deleted")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{}),
-			"PVC must still exist after failed delete")
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists := latest.Status.BrokersState["1"]
-		require.True(t, exists, "broker status must stay until PVC deletion succeeds")
-
-		// Pass 2: retry deletes PVC, broker status, and Pod.
-		r.KafkaCluster = &latest
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(cm), &corev1.ConfigMap{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(svc), &corev1.Service{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists = latest.Status.BrokersState["1"]
-		require.False(t, exists, "broker status must be removed on retry")
+		require.NoError(t, remove(t, c, f.cluster))
+		requireGone(t, c, f.pod)
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
 	})
 
-	t.Run("transient Pod deletion failure keeps drained broker status and finishes on next pass without Cruise Control", func(t *testing.T) {
+	t.Run("the status cannot be written at first", func(t *testing.T) {
 		t.Parallel()
-		cluster := newDownscaleCluster(false)
-		cm := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf(brokerConfigTemplate+"-%s", cluster.Name, "1"),
-				Namespace: cluster.Namespace,
-			},
+		f := newFixture(t)
+		c := newInterceptedTestClient(t, failFirstStatusUpdate(), f.cluster, append(f.others, f.pvc, f.pod)...)
+
+		require.Error(t, remove(t, c, f.cluster))
+		requireGone(t, c, f.pod, "the pod of a drained broker goes before its status")
+		for _, object := range append(f.others, f.pvc) {
+			requireGone(t, c, object)
 		}
-		svc := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf("%s-%s", cluster.Name, "1"),
-				Namespace: cluster.Namespace,
-			},
-		}
-		pvc := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-		pvc.UID = "pvc-uid-pod-retry"
-		// Simulate kubernetes.io/pvc-protection holding the PVC in Terminating while the Pod still exists.
-		pvc.Finalizers = []string{"kubernetes.io/pvc-protection"}
-		setClusterControllerOwnerRef(pvc, cluster)
+		requireDrained(t, c, f.cluster)
 
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-pod-retry",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-pod-retry",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				Volumes: []corev1.Volume{{
-					Name: kafkaDataVolumeMount + "0",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvc.Name},
-					},
-				}},
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
-
-		podDeleteAttempts := 0
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, cm, svc, pvc, pod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-					if _, ok := obj.(*corev1.Pod); ok {
-						podDeleteAttempts++
-						if podDeleteAttempts == 1 {
-							return errors.New("transient pod delete error")
-						}
-					}
-					return cl.Delete(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
-
-		// Pass 1: ConfigMap, Service, and PVC (marked Terminating) are cleaned up, then Pod delete fails; drained status stays.
-		require.Error(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(cm), &corev1.ConfigMap{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(svc), &corev1.Service{})))
-		var gotPVC corev1.PersistentVolumeClaim
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc), &gotPVC))
-		require.NotNil(t, gotPVC.DeletionTimestamp, "PVC must be marked terminating while Pod still exists")
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		require.Equal(t, v1beta1.GracefulDownscaleSucceeded, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState,
-			"drained broker status must stay until Pod deletion succeeds")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}))
-
-		// Pass 2: finishes without Cruise Control; terminating PVC is accepted, Pod is deleted, and status is removed.
-		r.KafkaCluster = &latest
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists := latest.Status.BrokersState["1"]
-		require.False(t, exists, "drained broker status must be removed after Pod deletion")
+		require.NoError(t, remove(t, c, f.cluster))
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
 	})
 
-	t.Run("transient status deletion failure after drained Pod deletion is cleaned up on next pass", func(t *testing.T) {
+	t.Run("a broker that is not drained is recorded as drained before its pod is deleted", func(t *testing.T) {
 		t.Parallel()
-		cluster := newDownscaleCluster(false)
-		cm := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf(brokerConfigTemplate+"-%s", cluster.Name, "1"),
-				Namespace: cluster.Namespace,
-			},
-		}
-		svc := &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf("%s-%s", cluster.Name, "1"),
-				Namespace: cluster.Namespace,
-			},
-		}
-		pvc := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-		pvc.UID = "pvc-uid-status-retry"
-		setClusterControllerOwnerRef(pvc, cluster)
+		f := newFixture(t)
+		f.cluster.Spec.KRaftMode = true
+		state := f.cluster.Status.BrokersState["1"]
+		state.GracefulActionState.CruiseControlState = v1beta1.GracefulUpscaleSucceeded
+		f.cluster.Status.BrokersState["1"] = state
+		f.pod.Labels[v1beta1.ProcessRolesKey] = v1beta1.ControllerNodeProcessRole
+		f.pod.Spec.Volumes = nil
+		c := newInterceptedTestClient(t, failFirstStatusUpdate(), f.cluster, f.pod)
 
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-status-retry",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-status-retry",
-				Labels:    brokerTestLabels(cluster.Name, "1"),
-			},
-			Spec: corev1.PodSpec{
-				Volumes: []corev1.Volume{{
-					Name: kafkaDataVolumeMount + "0",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvc.Name},
-					},
-				}},
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
+		require.Error(t, remove(t, c, f.cluster))
+		requireExists(t, c, f.pod, "the pod must stay when the status cannot be written")
+		require.Contains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
 
-		statusUpdateAttempts := 0
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, cm, svc, pvc, pod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-					statusUpdateAttempts++
-					if statusUpdateAttempts == 1 {
-						return errors.New("transient status delete error")
-					}
-					return cl.Status().Update(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
-
-		// Pass 1: Pod is deleted before status deletion fails; status stays for podless cleanup.
-		require.Error(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})),
-			"drained broker Pod must be deleted before status removal")
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		require.Equal(t, v1beta1.GracefulDownscaleSucceeded, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState,
-			"drained broker status must stay after failed status delete")
-
-		// Pass 2: podless cleanup removes the remaining status without Cruise Control.
-		r.KafkaCluster = &latest
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		_, exists := latest.Status.BrokersState["1"]
-		require.False(t, exists, "podless cleanup must remove drained broker status on retry")
-	})
-
-	t.Run("non-drained broker is recorded as drained before its Pod is deleted, so a failed status update keeps the Pod for retry", func(t *testing.T) {
-		t.Parallel()
-		cluster := newRecoveryTestCluster(0)
-		cluster.Spec.KRaftMode = true
-		cluster.Status.BrokersState["1"] = v1beta1.BrokerState{
-			ConfigurationState:  v1beta1.ConfigInSync,
-			GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulUpscaleSucceeded},
-		}
-		labels := brokerTestLabels(cluster.Name, "1")
-		labels[v1beta1.ProcessRolesKey] = v1beta1.ControllerNodeProcessRole
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-1-controller-status-retry",
-				Namespace: cluster.Namespace,
-				UID:       "pod-uid-controller-status-retry",
-				Labels:    labels,
-			},
-		}
-		setClusterControllerOwnerRef(pod, cluster)
-
-		statusUpdateAttempts := 0
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod).
-			WithInterceptorFuncs(interceptor.Funcs{
-				SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-					statusUpdateAttempts++
-					if statusUpdateAttempts == 1 {
-						return errors.New("transient status delete error")
-					}
-					return cl.Status().Update(ctx, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-		r := New(c, c, cluster, kafkaclient.NewMockProvider())
-		r.CruiseControlScalerFactory = newCCFactory(t)
-
-		// Pass 1: the status update fails before the Pod delete; both Pod and status stay so the next pass can retry.
-		require.Error(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}),
-			"non-drained broker Pod must stay when the status update fails")
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		require.Contains(t, latest.Status.BrokersState, "1")
-
-		// Pass 2: the retry deletes the Pod. Pass 3 finds it gone and deletes the status.
-		r.KafkaCluster = &latest
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})))
-		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
-		require.NotContains(t, latest.Status.BrokersState, "1")
+		require.NoError(t, remove(t, c, f.cluster))
+		requireGone(t, c, f.pod)
+		require.NoError(t, remove(t, c, f.cluster))
+		require.NotContains(t, reload(t, c, f.cluster).Status.BrokersState, "1")
 	})
 }
 
@@ -1089,71 +675,33 @@ func TestLeavingBrokerWithDrainingDiskPreservesVolumeAndLogDirsOnRecovery(t *tes
 	pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc1a := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 	pvc1b := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-1", "1", "/kafka-logs-1")
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-ok",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-ok", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
-	failedPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-failed",
-			Namespace: cluster.Namespace,
-			UID:       "uid-1-failed",
-			Labels:    brokerTestLabels(cluster.Name, "1"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-	}
-	setClusterControllerOwnerRef(failedPod1, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod1))
+	failedPod1 := newTestPod(cluster, "1", "test-cluster-1-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+	setLastApplied(t, failedPod1)
 
 	cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nadvertised.listeners=INTERNAL://test-cluster-1.kafka.svc.cluster.local:29092\nlog.dirs=/kafka-logs-0/kafka,/kafka-logs-1/kafka\n")
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, cm1, pvc0, pvc1a, pvc1b, healthyPod0, failedPod1).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
-
-	ctrl := gomock.NewController(t)
-	ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
-	ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1"}, nil).AnyTimes()
+	c := newTestClient(t, cluster, cm1, pvc0, pvc1a, pvc1b, healthyPod0, failedPod1)
 
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	backoff := NewPodRecoveryBackoffWithClock(func() time.Time { return now })
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 	r := New(c, c, cluster, provider).WithPodRecoveryBackoff(backoff)
-	r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
+	r.CruiseControlScalerFactory = cruiseControlWithBrokers(t, "0", "1")
 
-	brokerConfig0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-	require.NoError(t, err)
-	desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], brokerConfig0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-	require.NoError(t, err)
-	healthyPod0.Spec = desired0.Spec
-	healthyPod0.Labels = desired0.Labels
-	healthyPod0.Annotations = desired0.Annotations
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
-	require.NoError(t, c.Update(ctx, healthyPod0))
+	makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 	// Pass 1: transitions to GracefulDownscaleRequired (keeping VolumeStates) and deletes failed Pod.
 	require.NoError(t, r.Reconcile(logr.Discard()))
-	var latest v1beta1.KafkaCluster
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+	requireGone(t, c, failedPod1)
+	latest := reload(t, c, cluster)
 	require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
 	require.Contains(t, latest.Status.BrokersState["1"].GracefulActionState.VolumeStates, "/kafka-logs-1",
 		"transitioning to GracefulDownscaleRequired must keep draining disk VolumeStates")
 
 	// Pass 2: replacement Pod mounts both PVCs and ConfigMap includes /kafka-logs-1 in log.dirs.
-	r.KafkaCluster = &latest
+	r.KafkaCluster = latest
 	require.NoError(t, r.Reconcile(logr.Discard()))
 	var pods corev1.PodList
 	require.NoError(t, c.List(ctx, &pods, client.InNamespace(cluster.Namespace), client.MatchingLabels(brokerTestLabels(cluster.Name, "1"))))
@@ -1191,69 +739,36 @@ func TestHeadlessRemovedBrokerWithStoppedHelperNotRestored(t *testing.T) {
 
 	pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-ok",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-ok", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
-	stoppedHelperPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-1-stopped-helper",
-			Namespace: cluster.Namespace,
-			UID:       "uid-1-stopped-helper",
-			Labels:    brokerTestLabels(cluster.Name, "1"),
+	stoppedHelperPod1 := newTestPod(cluster, "1", "test-cluster-1-stopped-helper", corev1.PodStatus{
+		Phase:      corev1.PodRunning,
+		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: ContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+			{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
 		},
-		Spec: corev1.PodSpec{
-			Subdomain:     fmt.Sprintf(kafkautils.HeadlessServiceTemplate, cluster.Name),
-			RestartPolicy: corev1.RestartPolicyNever,
-			Containers: []corev1.Container{
-				{Name: ContainerName, Image: "kafka:3.9.0"},
-				{Name: "helper", Image: "helper:v1"},
-			},
-		},
-		Status: corev1.PodStatus{
-			Phase:      corev1.PodRunning,
-			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
-			ContainerStatuses: []corev1.ContainerStatus{
-				{Name: ContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
-				{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
-			},
+	})
+	stoppedHelperPod1.Spec = corev1.PodSpec{
+		Subdomain:     fmt.Sprintf(kafkautils.HeadlessServiceTemplate, cluster.Name),
+		RestartPolicy: corev1.RestartPolicyNever,
+		Containers: []corev1.Container{
+			{Name: ContainerName, Image: "kafka:3.9.0"},
+			{Name: "helper", Image: "helper:v1"},
 		},
 	}
-	setClusterControllerOwnerRef(stoppedHelperPod1, cluster)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(stoppedHelperPod1))
+	setLastApplied(t, stoppedHelperPod1)
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc0, pvc1, healthyPod0, stoppedHelperPod1).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, pvc0, pvc1, healthyPod0, stoppedHelperPod1)
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 	r := New(c, c, cluster, provider)
 	r.CruiseControlScalerFactory = func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 		t.Fatal("Cruise Control should not be called when removed broker is already GracefulDownscaleRequired")
 		return nil, nil
 	}
 
-	bCfg0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-	require.NoError(t, err)
-	desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], bCfg0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-	require.NoError(t, err)
-	healthyPod0.Spec = desired0.Spec
-	healthyPod0.Labels = desired0.Labels
-	healthyPod0.Annotations = desired0.Annotations
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(healthyPod0))
-	require.NoError(t, c.Update(ctx, healthyPod0))
+	makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 	require.NoError(t, r.Reconcile(logr.Discard()))
 	var gotPod1 corev1.Pod
@@ -1299,32 +814,23 @@ func TestLeavingBrokerWithStoppedHelperStaysReachable(t *testing.T) {
 			})
 
 			cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nadvertised.listeners="+tc.advertisedListeners+"\nlog.dirs=/kafka-logs-0/kafka\n")
-			stoppedHelperPod1 := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-1-stopped-helper",
-					Namespace: cluster.Namespace,
-					UID:       "uid-1-stopped-helper",
-					Labels:    brokerTestLabels(cluster.Name, "1"),
+			stoppedHelperPod1 := newTestPod(cluster, "1", "test-cluster-1-stopped-helper", corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
+				ContainerStatuses: []corev1.ContainerStatus{
+					{Name: ContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+					{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
 				},
-				Spec: corev1.PodSpec{
-					Subdomain:     tc.podSubdomain,
-					RestartPolicy: corev1.RestartPolicyNever,
-					Containers: []corev1.Container{
-						{Name: ContainerName, Image: "kafka:3.9.0"},
-						{Name: "helper", Image: "helper:v1"},
-					},
-				},
-				Status: corev1.PodStatus{
-					Phase:      corev1.PodRunning,
-					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
-					ContainerStatuses: []corev1.ContainerStatus{
-						{Name: ContainerName, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
-						{Name: "helper", Ready: false, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
-					},
+			})
+			stoppedHelperPod1.Spec = corev1.PodSpec{
+				Subdomain:     tc.podSubdomain,
+				RestartPolicy: corev1.RestartPolicyNever,
+				Containers: []corev1.Container{
+					{Name: ContainerName, Image: "kafka:3.9.0"},
+					{Name: "helper", Image: "helper:v1"},
 				},
 			}
-			setClusterControllerOwnerRef(stoppedHelperPod1, cluster)
-			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(stoppedHelperPod1))
+			setLastApplied(t, stoppedHelperPod1)
 
 			oldService := (&Reconciler{Reconciler: resources.Reconciler{KafkaCluster: cluster}}).service(1)
 			oldService.Spec.PublishNotReadyAddresses = false
@@ -1385,43 +891,16 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 				}
 				setClusterControllerOwnerRef(ctrlPod, cluster)
 
-				drainedPod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-cluster-11-drained",
-						Namespace: cluster.Namespace,
-						UID:       "uid-11",
-						Labels:    brokerTestLabels(cluster.Name, "11"),
-					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
-				}
-				setClusterControllerOwnerRef(drainedPod, cluster)
+				drainedPod := newTestPod(cluster, "11", "test-cluster-11-drained", corev1.PodStatus{})
+				drainedPod.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}}
 
-				upscalingPod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-cluster-12-upscaling",
-						Namespace: cluster.Namespace,
-						UID:       "uid-12",
-						Labels:    brokerTestLabels(cluster.Name, "12"),
-					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
-				}
-				setClusterControllerOwnerRef(upscalingPod, cluster)
+				upscalingPod := newTestPod(cluster, "12", "test-cluster-12-upscaling", corev1.PodStatus{})
+				upscalingPod.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}}
 
-				noStatePod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-cluster-13-no-state",
-						Namespace: cluster.Namespace,
-						UID:       "uid-13",
-						Labels:    brokerTestLabels(cluster.Name, "13"),
-					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
-				}
-				setClusterControllerOwnerRef(noStatePod, cluster)
+				noStatePod := newTestPod(cluster, "13", "test-cluster-13-no-state", corev1.PodStatus{})
+				noStatePod.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}}
 
-				c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-					WithStatusSubresource(cluster).
-					WithObjects(cluster, ctrlPod, drainedPod, upscalingPod, noStatePod).Build()
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+				c := newTestClient(t, cluster, ctrlPod, drainedPod, upscalingPod, noStatePod)
 
 				ccCalls := 0
 				r := New(c, c, cluster, kafkaclient.NewMockProvider())
@@ -1443,17 +922,16 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 				err := r.reconcileKafkaPodDelete(ctx, logr.Discard())
 				require.True(t, errors.As(err, &errorfactory.CruiseControlNotReady{}), "expected CruiseControlNotReady, got %v", err)
 				require.Equal(t, 1, ccCalls)
-				require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ctrlPod), &corev1.Pod{})),
+				requireGone(t, c, ctrlPod,
 					"controller-only node must be cleaned despite CC outage")
-				require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(drainedPod), &corev1.Pod{})),
+				requireGone(t, c, drainedPod,
 					"GracefulDownscaleSucceeded broker must be cleaned despite CC outage")
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(upscalingPod), &corev1.Pod{}),
+				requireExists(t, c, upscalingPod,
 					"GracefulUpscaleRequired broker must NOT be deleted when CC is unreachable")
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(noStatePod), &corev1.Pod{}),
+				requireExists(t, c, noStatePod,
 					"removed broker without BrokersState must NOT be deleted when CC is unreachable")
 
-				var latest v1beta1.KafkaCluster
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+				latest := reload(t, c, cluster)
 				for _, id := range []string{"10", "11"} {
 					require.Equal(t, v1beta1.GracefulDownscaleSucceeded, latest.Status.BrokersState[id].GracefulActionState.CruiseControlState,
 						"the status stays until the next pass finds the pod gone")
@@ -1489,21 +967,10 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 		}
 		setClusterControllerOwnerRef(ctrlPod, cluster)
 
-		drainedPod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-11-drained",
-				Namespace: cluster.Namespace,
-				UID:       "uid-11",
-				Labels:    brokerTestLabels(cluster.Name, "11"),
-			},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
-		}
-		setClusterControllerOwnerRef(drainedPod, cluster)
+		drainedPod := newTestPod(cluster, "11", "test-cluster-11-drained", corev1.PodStatus{})
+		drainedPod.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, ctrlPod, drainedPod).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, ctrlPod, drainedPod)
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		r.CruiseControlScalerFactory = func(ctx context.Context, cluster *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
@@ -1512,8 +979,8 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 		}
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(ctrlPod), &corev1.Pod{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(drainedPod), &corev1.Pod{})))
+		requireGone(t, c, ctrlPod)
+		requireGone(t, c, drainedPod)
 	})
 
 	t.Run("removed broker without BrokersState entry requires Cruise Control before deletion", func(t *testing.T) {
@@ -1548,18 +1015,10 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 				cluster := newRecoveryTestCluster(0)
 				cluster.Spec.KRaftMode = true
 
-				orphanPod := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-cluster-13-orphan",
-						Namespace: cluster.Namespace,
-						UID:       "uid-13",
-						Labels:    brokerTestLabels(cluster.Name, "13"),
-					},
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}},
-				}
-				setClusterControllerOwnerRef(orphanPod, cluster)
+				orphanPod := newTestPod(cluster, "13", "test-cluster-13-orphan", corev1.PodStatus{})
+				orphanPod.Spec = corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName}}}
 
-				objs := []client.Object{cluster, orphanPod}
+				objs := []client.Object{orphanPod}
 				var ctrlPod *corev1.Pod
 				if tc.includeCtrlOnly {
 					ctrlPod = &corev1.Pod{
@@ -1579,10 +1038,7 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 					objs = append(objs, ctrlPod)
 				}
 
-				c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-					WithStatusSubresource(cluster).
-					WithObjects(objs...).Build()
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+				c := newTestClient(t, cluster, objs...)
 
 				ccCalls := 0
 				r := New(c, c, cluster, kafkaclient.NewMockProvider())
@@ -1609,15 +1065,13 @@ func TestReconcileKafkaPodDeleteCruiseControlOutageAndSkip(t *testing.T) {
 					require.True(t, errors.As(err, &errorfactory.CruiseControlNotReady{}), "expected CruiseControlNotReady, got %v", err)
 				}
 
-				gotErr := c.Get(ctx, client.ObjectKeyFromObject(orphanPod), &corev1.Pod{})
 				if tc.wantBrokerGone {
-					require.True(t, apierrors.IsNotFound(gotErr), "removed broker without state should be deleted when CC is available")
+					requireGone(t, c, orphanPod, "removed broker without state should be deleted when CC is available")
 				} else {
-					require.NoError(t, gotErr, "removed broker without state must not be deleted when CC is unavailable")
+					requireExists(t, c, orphanPod, "removed broker without state must not be deleted when CC is unavailable")
 				}
-				if ctrlPod != nil {
-					ctrlErr := c.Get(ctx, client.ObjectKeyFromObject(ctrlPod), &corev1.Pod{})
-					require.Equal(t, tc.wantCtrlOnlyGone, apierrors.IsNotFound(ctrlErr))
+				if tc.wantCtrlOnlyGone {
+					requireGone(t, c, ctrlPod)
 				}
 			})
 		}
@@ -1629,18 +1083,9 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 	ctx := context.Background()
 
 	newBrokerPod := func(cluster *v1beta1.KafkaCluster, name, brokerID string, finalizers ...string) *corev1.Pod {
-		p := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       name,
-				Namespace:  cluster.Namespace,
-				UID:        types.UID("uid-" + name),
-				Labels:     brokerTestLabels(cluster.Name, brokerID),
-				Finalizers: finalizers,
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(p, cluster)
+		p := newTestPod(cluster, brokerID, name, corev1.PodStatus{Phase: corev1.PodRunning})
+		p.UID = types.UID("uid-" + name)
+		p.Finalizers = finalizers
 		return p
 	}
 
@@ -1664,14 +1109,11 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		healthyPod0 := newBrokerPod(cluster, "test-cluster-0-ok", "0")
 		healthyPod0.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 		terminatingPod1 := newBrokerPod(cluster, "test-cluster-1-terminating", "1", "test/hold-termination")
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(terminatingPod1))
+		setLastApplied(t, terminatingPod1)
 
 		cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nadvertised.listeners=INTERNAL://test-cluster-1.kafka.svc.cluster.local:29092\nlog.dirs=/kafka-logs-0/kafka\n")
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, cm1, pvc0, pvc1, healthyPod0, terminatingPod1).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, cm1, pvc0, pvc1, healthyPod0, terminatingPod1)
 		require.NoError(t, c.Delete(ctx, terminatingPod1))
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), terminatingPod1))
 		require.NotNil(t, terminatingPod1.DeletionTimestamp, "pod 1 must be terminating before Pass 1")
@@ -1680,43 +1122,31 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
 		ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1"}, nil).Times(1)
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-		require.NoError(t, err)
-		provider := &kafkaclient.MockedProvider{}
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, c, cluster)
 		r := New(c, c, cluster, provider)
 		r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
 
-		brokerConfig0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-		require.NoError(t, err)
-		desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], brokerConfig0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-		require.NoError(t, err)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(desired0))
-		healthyPod0.Spec = desired0.Spec
-		healthyPod0.Labels = desired0.Labels
-		healthyPod0.Annotations = desired0.Annotations
-		require.NoError(t, c.Update(ctx, healthyPod0))
+		makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 		// Pass 1: terminating removed broker 1 is marked GracefulDownscaleRequired; its Pod and PVC remain.
 		require.NoError(t, r.Reconcile(logr.Discard()))
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		latest := reload(t, c, cluster)
 		require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), &corev1.Pod{}),
+		requireExists(t, c, terminatingPod1,
 			"terminating pod must remain until termination completes")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}),
+		requireExists(t, c, pvc1,
 			"PVC of terminating removed broker must remain intact")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod0), &corev1.Pod{}),
+		requireExists(t, c, healthyPod0,
 			"healthy broker 0 must stay untouched")
 
 		// Terminating pod disappears.
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), terminatingPod1))
 		terminatingPod1.Finalizers = nil
 		require.NoError(t, c.Update(ctx, terminatingPod1))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), &corev1.Pod{})))
+		requireGone(t, c, terminatingPod1)
 
 		// Pass 2: broker 1 is recreated from backup mounting its existing PVC.
-		r.KafkaCluster = &latest
+		r.KafkaCluster = latest
 		require.NoError(t, r.Reconcile(logr.Discard()))
 		var pods corev1.PodList
 		require.NoError(t, c.List(ctx, &pods, client.InNamespace(cluster.Namespace), client.MatchingLabels(brokerTestLabels(cluster.Name, "1"))))
@@ -1728,9 +1158,9 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 			}
 		}
 		require.Contains(t, mountedClaims, pvc1.Name, "recreated pod must mount existing PVC")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(healthyPod0), &corev1.Pod{}),
+		requireExists(t, c, healthyPod0,
 			"healthy broker 0 must stay untouched across recreation")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		latest = reload(t, c, cluster)
 		require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
 	})
 
@@ -1751,10 +1181,7 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		runningPod2 := newBrokerPod(cluster, "test-cluster-2-running", "2")
 		drainedPod3 := newBrokerPod(cluster, "test-cluster-3-drained", "3")
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, terminatingPod1, runningPod2, drainedPod3).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, terminatingPod1, runningPod2, drainedPod3)
 		require.NoError(t, c.Delete(ctx, terminatingPod1))
 
 		ctrl := gomock.NewController(t)
@@ -1765,14 +1192,13 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		latest := reload(t, c, cluster)
 		require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState)
 		require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["2"].GracefulActionState.CruiseControlState)
 		require.NotContains(t, latest.Status.BrokersState, "3")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), &corev1.Pod{}))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(runningPod2), &corev1.Pod{}))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(drainedPod3), &corev1.Pod{})))
+		requireExists(t, c, terminatingPod1)
+		requireExists(t, c, runningPod2)
+		requireGone(t, c, drainedPod3)
 	})
 
 	t.Run("terminating pod without status entry is not marked and does not call Cruise Control", func(t *testing.T) {
@@ -1780,10 +1206,7 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		cluster := newRecoveryTestCluster(0)
 		terminatingPod1 := newBrokerPod(cluster, "test-cluster-1-terminating", "1", "test/hold-termination")
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, terminatingPod1).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, terminatingPod1)
 		require.NoError(t, c.Delete(ctx, terminatingPod1))
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
@@ -1793,10 +1216,9 @@ func TestTerminatingRemovedBrokerMarkedAndRestoredForDownscale(t *testing.T) {
 		}
 
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		latest := reload(t, c, cluster)
 		require.NotContains(t, latest.Status.BrokersState, "1")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), &corev1.Pod{}))
+		requireExists(t, c, terminatingPod1)
 	})
 }
 
@@ -1839,19 +1261,9 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 		cm1 := newTestBrokerConfigMap(cluster, "1", originalBrokerConfig)
 		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(cm1))
 
-		healthyPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				UID:       "uid-0",
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-		}
-		setClusterControllerOwnerRef(healthyPod0, cluster)
+		healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
-		objs := []client.Object{cluster, pvc0, pvc1Main, pvc1NoState, pvc1Drained, pvc1Terminating, cm1, healthyPod0}
+		objs := []client.Object{pvc0, pvc1Main, pvc1NoState, pvc1Drained, pvc1Terminating, cm1, healthyPod0}
 		var failedPod1 *corev1.Pod
 		if withFailedPod {
 			failedPod1 = &corev1.Pod{
@@ -1868,21 +1280,16 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 			objs = append(objs, failedPod1)
 		}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(objs...).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, objs...)
 		require.NoError(t, c.Delete(ctx, pvc1Terminating))
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-		require.NoError(t, err)
-		provider := &kafkaclient.MockedProvider{}
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, c, cluster)
 
 		r := New(c, c, cluster, provider)
+		makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 		if withFailedPod {
 			require.NoError(t, r.Reconcile(logr.Discard()))
-			require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod1), &corev1.Pod{})),
+			requireGone(t, c, failedPod1,
 				"failed pod of leaving broker must be deleted on pass 1")
 			var cmAfterDelete corev1.ConfigMap
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &cmAfterDelete))
@@ -1940,27 +1347,11 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 
 		pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 		pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-		failedPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-failed",
-				Namespace: cluster.Namespace,
-				UID:       "uid-0-failed",
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-		}
-		setClusterControllerOwnerRef(failedPod0, cluster)
+		failedPod0 := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pvc0, pvc1, failedPod0).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, pvc0, pvc1, failedPod0)
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-		require.NoError(t, err)
-		provider := &kafkaclient.MockedProvider{}
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, c, cluster)
 
 		var logLines []string
 		r := New(c, c, cluster, provider)
@@ -1971,7 +1362,7 @@ func TestLeavingBrokerRecoveryKeepsConfigMapAndMountsLogDirsPVCs(t *testing.T) {
 		var pods1 corev1.PodList
 		require.NoError(t, c.List(ctx, &pods1, client.InNamespace(cluster.Namespace), client.MatchingLabels(brokerTestLabels(cluster.Name, "1"))))
 		require.Empty(t, pods1.Items, "Pod must not be created for leaving broker without ConfigMap")
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod0), &corev1.Pod{})),
+		requireGone(t, c, failedPod0,
 			"failed broker 0 in spec must still be recovered")
 		require.True(t, func() bool {
 			for _, line := range logLines {
@@ -2013,29 +1404,14 @@ func TestLeavingBrokerWithPVCAndEmptyDirRestoresAndMountsBoth(t *testing.T) {
 	pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 	cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nlog.dirs=/kafka-logs-0/kafka,/kafka-logs-ephemeral/kafka\n")
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-running",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc0, pvc1, cm1, healthyPod0).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, pvc0, pvc1, cm1, healthyPod0)
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 
 	r := New(c, c, cluster, provider)
+	makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 	require.NoError(t, r.Reconcile(logr.Discard()))
 
 	var pods1 corev1.PodList
@@ -2103,29 +1479,14 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 		// Broker 1 has only /kafka-logs-0 PVC; /kafka-logs-unused is in storageConfigs but NOT in log.dirs.
 		pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 		cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nlog.dirs=/kafka-logs-0/kafka\n")
-		healthyPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				UID:       "uid-0",
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-		}
-		setClusterControllerOwnerRef(healthyPod0, cluster)
+		healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pvc0, pvc0Unused, pvc1, cm1, healthyPod0).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, pvc0, pvc0Unused, pvc1, cm1, healthyPod0)
 
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-		require.NoError(t, err)
-		provider := &kafkaclient.MockedProvider{}
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, c, cluster)
 
 		r := New(c, c, cluster, provider)
+		makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 		require.NoError(t, r.Reconcile(logr.Discard()))
 
 		var pods1 corev1.PodList
@@ -2195,19 +1556,9 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 			pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 			pvc1a := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 			cm1 := newTestBrokerConfigMap(cluster, "1", tc.configData)
-			failedPod0 := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cluster-0-failed",
-					Namespace: cluster.Namespace,
-					UID:       "uid-0-failed",
-					Labels:    brokerTestLabels(cluster.Name, "0"),
-				},
-				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-				Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-			}
-			setClusterControllerOwnerRef(failedPod0, cluster)
+			failedPod0 := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
 
-			objs := []client.Object{cluster, pvc0, pvc1a, cm1, failedPod0}
+			objs := []client.Object{pvc0, pvc1a, cm1, failedPod0}
 			var pvc1b *corev1.PersistentVolumeClaim
 			if tc.includePVC1b {
 				pvc1b = makeBoundTestPVC(t, cluster, "test-cluster-1-storage-1", "1", "/kafka-logs-1")
@@ -2217,18 +1568,12 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 				objs = append(objs, pvc1b)
 			}
 
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-				WithStatusSubresource(cluster).
-				WithObjects(objs...).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, objs...)
 			if tc.terminatingPVC {
 				require.NoError(t, c.Delete(ctx, pvc1b))
 			}
 
-			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-			require.NoError(t, err)
-			provider := &kafkaclient.MockedProvider{}
-			provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+			provider := newTestKafkaProvider(t, c, cluster)
 
 			var logLines []string
 			r := New(c, c, cluster, provider)
@@ -2237,7 +1582,7 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 			var pods1 corev1.PodList
 			require.NoError(t, c.List(ctx, &pods1, client.InNamespace(cluster.Namespace), client.MatchingLabels(brokerTestLabels(cluster.Name, "1"))))
 			require.Empty(t, pods1.Items, "no Pod must be created for unrestorable leaving broker")
-			require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod0), &corev1.Pod{})),
+			requireGone(t, c, failedPod0,
 				"failed broker 0 in spec must still be recovered")
 			require.True(t, func() bool {
 				for _, line := range logLines {
@@ -2273,57 +1618,40 @@ func TestLeavingBrokerUnrestorableCasesAndAPIErrors(t *testing.T) {
 				pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 				pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 				cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nlog.dirs=/kafka-logs-0/kafka\n")
-				failedPod0 := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-cluster-0-failed",
-						Namespace: cluster.Namespace,
-						UID:       "uid-0-failed",
-						Labels:    brokerTestLabels(cluster.Name, "0"),
-					},
-					Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-					Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-				}
-				setClusterControllerOwnerRef(failedPod0, cluster)
+				failedPod0 := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
 
 				apiErr := errors.New("apiserver request timed out")
-				c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-					WithStatusSubresource(cluster).
-					WithObjects(cluster, pvc0, pvc1, cm1, failedPod0).
-					WithInterceptorFuncs(interceptor.Funcs{
-						Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-							if failOn == "getConfigMap" {
-								if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == "test-cluster-config-1" {
+				c := newInterceptedTestClient(t, interceptor.Funcs{
+					Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if failOn == "getConfigMap" {
+							if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == "test-cluster-config-1" {
+								return apiErr
+							}
+						}
+						return cl.Get(ctx, key, obj, opts...)
+					},
+					List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+						if failOn == "listPVCs" {
+							if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+								lo := &client.ListOptions{}
+								for _, opt := range opts {
+									opt.ApplyToList(lo)
+								}
+								if lo.LabelSelector != nil && strings.Contains(lo.LabelSelector.String(), "brokerId=1") {
 									return apiErr
 								}
 							}
-							return cl.Get(ctx, key, obj, opts...)
-						},
-						List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-							if failOn == "listPVCs" {
-								if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
-									lo := &client.ListOptions{}
-									for _, opt := range opts {
-										opt.ApplyToList(lo)
-									}
-									if lo.LabelSelector != nil && strings.Contains(lo.LabelSelector.String(), "brokerId=1") {
-										return apiErr
-									}
-								}
-							}
-							return cl.List(ctx, list, opts...)
-						},
-					}).Build()
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+						}
+						return cl.List(ctx, list, opts...)
+					},
+				}, cluster, pvc0, pvc1, cm1, failedPod0)
 
-				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-				require.NoError(t, err)
-				provider := &kafkaclient.MockedProvider{}
-				provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+				provider := newTestKafkaProvider(t, c, cluster)
 
 				r := New(c, c, cluster, provider)
 				err = r.Reconcile(logr.Discard())
 				require.ErrorIs(t, err, apiErr, "API error preparing leaving broker must stop the loop and be returned")
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(failedPod0), &corev1.Pod{}),
+				requireExists(t, c, failedPod0,
 					"subsequent broker must not be processed after API error stops the loop")
 			})
 		}
@@ -2343,7 +1671,6 @@ func newTestBrokerConfigMap(cluster *v1beta1.KafkaCluster, brokerID, brokerConfi
 
 func TestLeavingBrokerWithRemovedConfigGroupDoesNotBlockRecovery(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	cluster := newRecoveryTestCluster(0)
 	removedBroker := v1beta1.Broker{
@@ -2365,33 +1692,17 @@ func TestLeavingBrokerWithRemovedConfigGroupDoesNotBlockRecovery(t *testing.T) {
 	pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 	cm1 := newTestBrokerConfigMap(cluster, "1", "log.dirs=/kafka-logs-0/kafka\n")
-	failedPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-failed",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0-failed",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-	}
-	setClusterControllerOwnerRef(failedPod0, cluster)
+	failedPod0 := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc0, pvc1, cm1, failedPod0).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, pvc0, pvc1, cm1, failedPod0)
 
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+	provider := newTestKafkaProvider(t, c, cluster)
 
 	var logLines []string
 	r := New(c, c, cluster, provider)
 	require.NoError(t, r.Reconcile(newRecordingLogger(0, &logLines)))
 
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(failedPod0), &corev1.Pod{})),
+	requireGone(t, c, failedPod0,
 		"failed broker 0 in spec must be recovered even when leaving broker 1 references a removed brokerConfigGroup")
 	require.True(t, func() bool {
 		for _, line := range logLines {
@@ -2426,10 +1737,7 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 	pvc2 := makeBoundTestPVC(t, cluster, "test-cluster-2-storage-0", "2", "/kafka-logs-0")
 	setClusterControllerOwnerRef(pvc2, cluster)
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, cm1, svc1, pvc1, cm2, svc2, pvc2).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, cm1, svc1, pvc1, cm2, svc2, pvc2)
 
 	// Broker 2 holds data and Cruise Control does not list it, so it stays and is not drained.
 	r := New(c, c, cluster, &dataKafka{assignments: kafkaclient.ReplicaAssignments{Live: []int32{0}, Assigned: map[int32]bool{2: true}}})
@@ -2441,16 +1749,15 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 
 	require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(cm1), &corev1.ConfigMap{})))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(svc1), &corev1.Service{})))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{})))
+	requireGone(t, c, cm1)
+	requireGone(t, c, svc1)
+	requireGone(t, c, pvc1)
 
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm2), &corev1.ConfigMap{}), "podless GracefulUpscaleSucceeded broker resources must stay untouched")
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(svc2), &corev1.Service{}))
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc2), &corev1.PersistentVolumeClaim{}))
+	requireExists(t, c, cm2, "podless GracefulUpscaleSucceeded broker resources must stay untouched")
+	requireExists(t, c, svc2)
+	requireExists(t, c, pvc2)
 
-	var latest v1beta1.KafkaCluster
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+	latest := reload(t, c, cluster)
 	require.NotContains(t, latest.Status.BrokersState, "1")
 	require.Contains(t, latest.Status.BrokersState, "2")
 
@@ -2467,20 +1774,16 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 		pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 		setClusterControllerOwnerRef(pvc1, cluster)
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, cm1, svc1, pvc1).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, cm1, svc1, pvc1)
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &corev1.ConfigMap{}), "in-spec broker ConfigMap must be kept")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(svc1), &corev1.Service{}), "in-spec broker Service must be kept")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}), "in-spec broker PVC must be kept")
+		requireExists(t, c, cm1, "in-spec broker ConfigMap must be kept")
+		requireExists(t, c, svc1, "in-spec broker Service must be kept")
+		requireExists(t, c, pvc1, "in-spec broker PVC must be kept")
 
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		latest := reload(t, c, cluster)
 		require.Contains(t, latest.Status.BrokersState, "1", "in-spec broker status must be kept")
 	})
 
@@ -2496,33 +1799,19 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 		svc1 := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-1", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1")}}
 		pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 		setClusterControllerOwnerRef(pvc1, cluster)
-		pod1 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "test-cluster-1-terminating",
-				Namespace:  cluster.Namespace,
-				UID:        "uid-1-terminating",
-				Labels:     brokerTestLabels(cluster.Name, "1"),
-				Finalizers: []string{"test.koperator.io/hold"},
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(pod1, cluster)
+		pod1 := newTestPod(cluster, "1", "test-cluster-1-terminating", corev1.PodStatus{Phase: corev1.PodRunning})
+		pod1.Finalizers = []string{"test.koperator.io/hold"}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, cm1, svc1, pvc1, pod1).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, cm1, svc1, pvc1, pod1)
 		require.NoError(t, c.Delete(ctx, pod1))
 
 		r := New(c, c, cluster, kafkaclient.NewMockProvider())
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm1), &corev1.ConfigMap{}), "ConfigMap must be kept while drained broker Pod is terminating")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(svc1), &corev1.Service{}), "Service must be kept while drained broker Pod is terminating")
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{}), "PVC must be kept while drained broker Pod is terminating")
-		var latest v1beta1.KafkaCluster
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		requireExists(t, c, cm1, "ConfigMap must be kept while drained broker Pod is terminating")
+		requireExists(t, c, svc1, "Service must be kept while drained broker Pod is terminating")
+		requireExists(t, c, pvc1, "PVC must be kept while drained broker Pod is terminating")
+		latest := reload(t, c, cluster)
 		require.Contains(t, latest.Status.BrokersState, "1", "status must be kept while drained broker Pod is terminating")
 
 		// Once the terminating Pod finishes disappearing, the next pass cleans all remaining resources and status.
@@ -2530,15 +1819,15 @@ func TestReconcileKafkaPodDeleteCleansPodlessDrainedBroker(t *testing.T) {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod1), &terminatingPod))
 		terminatingPod.Finalizers = nil
 		require.NoError(t, c.Update(ctx, &terminatingPod))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pod1), &corev1.Pod{})))
+		requireGone(t, c, pod1)
 
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
 		require.NoError(t, r.reconcileKafkaPodDelete(ctx, logr.Discard()))
 
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(cm1), &corev1.ConfigMap{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(svc1), &corev1.Service{})))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{})))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+		requireGone(t, c, cm1)
+		requireGone(t, c, svc1)
+		requireGone(t, c, pvc1)
+		latest = reload(t, c, cluster)
 		require.NotContains(t, latest.Status.BrokersState, "1")
 	})
 }
@@ -2562,54 +1851,23 @@ func newLeavingBrokerClusterFixture(t *testing.T, configure func(*v1beta1.KafkaC
 		ConfigurationBackup: backup1,
 	}
 
-	healthyPod0 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-0-healthy",
-			Namespace: cluster.Namespace,
-			UID:       "uid-0",
-			Labels:    brokerTestLabels(cluster.Name, "0"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(healthyPod0, cluster)
+	healthyPod0 := newTestPod(cluster, "0", "test-cluster-0-healthy", corev1.PodStatus{Phase: corev1.PodRunning})
 
 	pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
-	return cluster, removedBroker1, healthyPod0, []client.Object{cluster, pvc0, pvc1, healthyPod0}
+	return cluster, removedBroker1, healthyPod0, []client.Object{pvc0, pvc1, healthyPod0}
 }
 
 // newLeavingBrokerReconciler builds a fake client and Reconciler with mocked Kafka and Cruise
 // Control clients, and aligns healthyPod0 with broker 0's desired Pod spec so broker 0 needs no update.
 func newLeavingBrokerReconciler(t *testing.T, cluster *v1beta1.KafkaCluster, healthyPod0 *corev1.Pod, objs ...client.Object) (*Reconciler, client.Client) {
 	t.Helper()
-	ctx := context.Background()
+	c := newTestClient(t, cluster, objs...)
 
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(objs...).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	r := New(c, c, cluster, newTestKafkaProvider(t, c, cluster))
+	r.CruiseControlScalerFactory = cruiseControlWithBrokers(t, "0", "1")
 
-	ctrl := gomock.NewController(t)
-	ccScaler := controllerMocks.NewMockCruiseControlScaler(ctrl)
-	ccScaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"0", "1"}, nil).AnyTimes()
-	kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-	require.NoError(t, err)
-	provider := &kafkaclient.MockedProvider{}
-	provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
-
-	r := New(c, c, cluster, provider)
-	r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(ccScaler)
-
-	brokerConfig0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-	require.NoError(t, err)
-	desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], brokerConfig0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-	require.NoError(t, err)
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(desired0))
-	healthyPod0.Spec = desired0.Spec
-	healthyPod0.Labels = desired0.Labels
-	healthyPod0.Annotations = desired0.Annotations
-	require.NoError(t, c.Update(ctx, healthyPod0))
+	makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 	return r, c
 }
@@ -2635,53 +1893,27 @@ func TestCruiseControlOutageMarksTerminatingPodAndRestoresNextPass(t *testing.T)
 	}
 
 	// Broker 1 pod is terminating while still reporting Phase=Running.
-	terminatingPod1 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "test-cluster-1-terminating",
-			Namespace:  cluster.Namespace,
-			UID:        "uid-1-terminating",
-			Labels:     brokerTestLabels(cluster.Name, "1"),
-			Finalizers: []string{"test.koperator.io/hold"},
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(terminatingPod1, cluster)
+	terminatingPod1 := newTestPod(cluster, "1", "test-cluster-1-terminating", corev1.PodStatus{Phase: corev1.PodRunning})
+	terminatingPod1.Finalizers = []string{"test.koperator.io/hold"}
 
 	// Broker 2 pod is running and NOT terminating; during an outage it must wait.
-	runningPod2 := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster-2-running",
-			Namespace: cluster.Namespace,
-			UID:       "uid-2",
-			Labels:    brokerTestLabels(cluster.Name, "2"),
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(runningPod2, cluster)
+	runningPod2 := newTestPod(cluster, "2", "test-cluster-2-running", corev1.PodStatus{Phase: corev1.PodRunning})
 
 	cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nlog.dirs=/kafka-logs-0/kafka\n")
 	pvc2 := makeBoundTestPVC(t, cluster, "test-cluster-2-storage-0", "2", "/kafka-logs-0")
 
 	baseObjs = append(baseObjs, cm1, pvc2, terminatingPod1, runningPod2)
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(baseObjs...).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, baseObjs...)
 	require.NoError(t, c.Delete(ctx, terminatingPod1))
 
 	r := New(c, c, cluster, kafkaclient.NewMockProvider())
-	r.CruiseControlScalerFactory = func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
-		return nil, errors.New("cruise control unreachable")
-	}
+	r.CruiseControlScalerFactory = unreachableCruiseControl
 
 	// Pass 1: outage + terminating pod -> broker 1 must be marked GracefulDownscaleRequired; running broker 2 waits.
 	err = r.Reconcile(logr.Discard())
 	require.ErrorAs(t, err, &errorfactory.CruiseControlNotReady{})
 
-	var latest v1beta1.KafkaCluster
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+	latest := reload(t, c, cluster)
 	require.Equal(t, v1beta1.GracefulDownscaleRequired, latest.Status.BrokersState["1"].GracefulActionState.CruiseControlState,
 		"terminating pod of removed broker in GracefulUpscaleSucceeded must be marked GracefulDownscaleRequired during CC outage")
 	require.Equal(t, v1beta1.GracefulUpscaleSucceeded, latest.Status.BrokersState["2"].GracefulActionState.CruiseControlState,
@@ -2692,7 +1924,7 @@ func TestCruiseControlOutageMarksTerminatingPodAndRestoresNextPass(t *testing.T)
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), &storedPod1))
 	storedPod1.Finalizers = nil
 	require.NoError(t, c.Update(ctx, &storedPod1))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(terminatingPod1), &corev1.Pod{})))
+	requireGone(t, c, terminatingPod1)
 
 	// Pass 2: next pass restores broker 1 even while CC is still unreachable.
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
@@ -2753,7 +1985,7 @@ func TestLeavingBrokerPendingPodRecoveredOnImageChangeAndTaint(t *testing.T) {
 		}
 
 		require.NoError(t, r.Reconcile(logr.Discard()))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{})),
+		requireGone(t, c, pendingPod1,
 			"stuck Pending pod of leaving broker must be deleted when recoverable")
 	}
 
@@ -2770,7 +2002,6 @@ func TestLeavingBrokerPendingPodRecoveredOnImageChangeAndTaint(t *testing.T) {
 
 func TestServiceTopologyChangeDefersWhenLeavingBrokerPodIsMissing(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	runCase := func(t *testing.T, headlessEnabled, includeConfigMap bool) {
 		cluster, _, healthyPod0, baseObjs := newLeavingBrokerClusterFixture(t, func(cluster *v1beta1.KafkaCluster) {
@@ -2802,7 +2033,7 @@ func TestServiceTopologyChangeDefersWhenLeavingBrokerPodIsMissing(t *testing.T) 
 
 		r, c := newLeavingBrokerReconciler(t, cluster, healthyPod0, baseObjs...)
 		require.NoError(t, r.Reconcile(logr.Discard()))
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(oldSvc), &corev1.Service{}),
+		requireExists(t, c, oldSvc,
 			"service from previous topology must not be deleted while leaving broker with missing pod is returned by reorderBrokers")
 	}
 
@@ -2851,18 +2082,14 @@ func TestLeavingBrokerPodRecreationPreservesExternalListenerConfigNames(t *testi
 	cluster.Status.BrokersState["1"] = st1
 
 	cm1 := newTestBrokerConfigMap(cluster, "1", "broker.id=1\nlog.dirs=/kafka-logs-0/kafka\n")
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(append(baseObjs, cm1)...).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newTestClient(t, cluster, append(baseObjs, cm1)...)
 
 	r := New(c, c, cluster, kafkaclient.NewMockProvider())
 	prepared1, err := r.prepareLeavingBrokerPod(ctx, removedBroker1, logr.Discard())
 	require.NoError(t, err)
 	require.NoError(t, r.reconcileKafkaPod(logr.Discard(), prepared1.pod, prepared1.brokerConfig, false))
 
-	var latest v1beta1.KafkaCluster
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+	latest := reload(t, c, cluster)
 	require.Equal(t, v1beta1.ExternalListenerConfigNames{"old-ingress"}, latest.Status.BrokersState["1"].ExternalListenerConfigNames,
 		"recreating pod of leaving broker must preserve ExternalListenerConfigNames in status")
 }
@@ -2875,24 +2102,18 @@ func TestDeleteBrokerPodPVCsListsFromDirectClient(t *testing.T) {
 	pvc1 := makeBoundTestPVC(t, cluster, "test-cluster-1-storage-0", "1", "/kafka-logs-0")
 	setClusterControllerOwnerRef(pvc1, cluster)
 
-	scheme := newKafkaTestScheme(t)
-	directClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, pvc1).Build()
+	directClient := newTestClient(t, cluster, pvc1)
 	// Stale cache does not contain pvc1 yet, but Delete calls go to the API server (directClient).
-	cachedClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster).
-		WithInterceptorFuncs(interceptor.Funcs{
-			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-				return directClient.Delete(ctx, obj, opts...)
-			},
-		}).Build()
+	cachedClient := newInterceptedTestClient(t, interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			return directClient.Delete(ctx, obj, opts...)
+		},
+	}, cluster)
 
 	r := New(cachedClient, directClient, cluster, kafkaclient.NewMockProvider())
 	require.NoError(t, r.deleteBrokerPodPVCs(ctx, "1", logr.Discard()))
 
-	require.True(t, apierrors.IsNotFound(directClient.Get(ctx, client.ObjectKeyFromObject(pvc1), &corev1.PersistentVolumeClaim{})),
+	requireGone(t, directClient, pvc1,
 		"deleteBrokerPodPVCs must list from DirectClient so newly created PVCs missing from cache are still deleted")
 }
 
@@ -2997,6 +2218,7 @@ func TestLeavingBrokerKeepsConfigMapAddressingModeAcrossTopologyChange(t *testin
 			cluster.Spec.KRaftMode = true
 			cluster.Spec.HeadlessServiceEnabled = false
 			cluster.Spec.Brokers[1].BrokerConfig.Roles = []string{"broker", "controller"}
+			cluster.Status.ClusterID = "test-cluster-id"
 		})
 		cm1 := newTestBrokerConfigMap(cluster, "1", "node.id=1\nadvertised.listeners="+controllerHeadlessAdvertisedListeners+"\nlog.dirs=/kafka-logs-0/kafka\n")
 		r, c := newLeavingBrokerReconciler(t, cluster, healthyPod0, append(baseObjs, cm1)...)
@@ -3136,13 +2358,13 @@ func TestLeavingBrokerScheduledPendingPodWaitsGraceThenReplaces(t *testing.T) {
 	var backoffErr errorfactory.BrokerRecoveryBackoff
 	require.ErrorAs(t, err, &backoffErr, "leaving broker pending pod in grace must trigger delayed requeue")
 	require.Equal(t, scheduledPendingPodGracePeriod-20*time.Second, backoffErr.RequeueAfter)
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}),
+	requireExists(t, c, pendingPod1,
 		"leaving broker pending pod must not be deleted before grace expires")
 
 	// Once grace expires, reconcile deletes the stuck Pending pod and the next reconcile creates its replacement.
 	r.now = func() time.Time { return scheduledAt.Add(scheduledPendingPodGracePeriod) }
 	require.NoError(t, r.Reconcile(logr.Discard()))
-	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{})),
+	requireGone(t, c, pendingPod1,
 		"leaving broker pending pod must be deleted once startup grace expires")
 
 	require.NoError(t, r.Reconcile(logr.Discard()))
@@ -3177,51 +2399,36 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 				apiErr := errors.New("apiserver request timed out")
 				failAPI := false
 				objs := append(append([]client.Object{}, baseObjs...), cm1)
-				c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-					WithStatusSubresource(cluster).
-					WithObjects(objs...).
-					WithInterceptorFuncs(interceptor.Funcs{
-						Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-							if failAPI && failOn == "getConfigMap" {
-								if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == "test-cluster-config-1" {
+				c := newInterceptedTestClient(t, interceptor.Funcs{
+					Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if failAPI && failOn == "getConfigMap" {
+							if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == "test-cluster-config-1" {
+								return apiErr
+							}
+						}
+						return cl.Get(ctx, key, obj, opts...)
+					},
+					List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+						if failAPI && failOn == "listPVCs" {
+							if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+								lo := &client.ListOptions{}
+								for _, opt := range opts {
+									opt.ApplyToList(lo)
+								}
+								if lo.LabelSelector != nil && strings.Contains(lo.LabelSelector.String(), "brokerId=1") {
 									return apiErr
 								}
 							}
-							return cl.Get(ctx, key, obj, opts...)
-						},
-						List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-							if failAPI && failOn == "listPVCs" {
-								if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
-									lo := &client.ListOptions{}
-									for _, opt := range opts {
-										opt.ApplyToList(lo)
-									}
-									if lo.LabelSelector != nil && strings.Contains(lo.LabelSelector.String(), "brokerId=1") {
-										return apiErr
-									}
-								}
-							}
-							return cl.List(ctx, list, opts...)
-						},
-					}).Build()
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+						}
+						return cl.List(ctx, list, opts...)
+					},
+				}, cluster, objs...)
 
-				kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-				require.NoError(t, err)
-				provider := &kafkaclient.MockedProvider{}
-				provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+				provider := newTestKafkaProvider(t, c, cluster)
 
 				r := New(c, c, cluster, provider)
 
-				brokerConfig0, err := cluster.Spec.Brokers[0].GetBrokerConfig(cluster.Spec)
-				require.NoError(t, err)
-				desired0, err := r.desiredPodForBroker(ctx, cluster.Spec.Brokers[0], brokerConfig0, nil, -1, cluster.Spec.HeadlessServiceEnabled, false, logr.Discard())
-				require.NoError(t, err)
-				require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(desired0))
-				healthyPod0.Spec = desired0.Spec
-				healthyPod0.Labels = desired0.Labels
-				healthyPod0.Annotations = desired0.Annotations
-				require.NoError(t, c.Update(ctx, healthyPod0))
+				makePodCurrent(t, r, c, healthyPod0, cluster.Spec.Brokers[0])
 
 				prepared1, err := r.prepareLeavingBrokerPod(ctx, removedBroker1, logr.Discard())
 				require.NoError(t, err)
@@ -3241,7 +2448,7 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 				failAPI = true
 				err = r.Reconcile(logr.Discard())
 				require.ErrorIs(t, err, apiErr, "transient API error preparing leaving Pending broker must return reconcile error")
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}),
+				requireExists(t, c, pendingPod1,
 					"leaving Pending pod must not be deleted on transient API error")
 			})
 		}
@@ -3271,7 +2478,7 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 				require.NoError(t, c.Create(ctx, pendingPod1))
 
 				require.NoError(t, r.Reconcile(logr.Discard()))
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}),
+				requireExists(t, c, pendingPod1,
 					"leaving Pending pod that needs no change must not be deleted")
 
 				var updated v1beta1.KafkaCluster
@@ -3327,17 +2534,8 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 					delete(cluster.Spec.BrokerConfigGroups, "removed-group")
 				}
 
-				pendingPod1 := &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-cluster-1-pending",
-						Namespace: cluster.Namespace,
-						UID:       "uid-1-pending",
-						Labels:    brokerTestLabels(cluster.Name, "1"),
-					},
-					Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-					Status: corev1.PodStatus{Phase: corev1.PodPending},
-				}
-				setClusterControllerOwnerRef(pendingPod1, cluster)
+				pendingPod1 := newTestPod(cluster, "1", "test-cluster-1-pending", corev1.PodStatus{Phase: corev1.PodPending})
+				pendingPod1.UID = "uid-1-pending"
 
 				objs := append(append([]client.Object{}, baseObjs...), pendingPod1)
 				if tc.includeCM1 {
@@ -3350,9 +2548,9 @@ func TestLeavingBrokerPendingPodPrepassAndRestoreHandling(t *testing.T) {
 				var logLines []string
 				require.NoError(t, r.Reconcile(newRecordingLogger(0, &logLines)))
 
-				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pendingPod1), &corev1.Pod{}),
+				requireExists(t, c, pendingPod1,
 					"unrestorable leaving Pending pod must not be deleted")
-				require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(healthyPod0), &corev1.Pod{})),
+				requireGone(t, c, healthyPod0,
 					"failed in-spec broker 0 must still be recovered")
 				require.True(t, func() bool {
 					for _, line := range logLines {
@@ -3440,10 +2638,7 @@ func TestLeavingBrokerDynamicKRaftQuorumFormatEnv(t *testing.T) {
 			cm1 := newTestBrokerConfigMap(cluster, "1", tc.configData)
 			objs := append(append([]client.Object{}, baseObjs...), cm1)
 
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-				WithStatusSubresource(cluster).
-				WithObjects(objs...).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, objs...)
 
 			r := New(c, c, cluster, kafkaclient.NewMockProvider())
 			prepared, err := r.prepareLeavingBrokerPod(ctx, removedBroker1, logr.Discard())

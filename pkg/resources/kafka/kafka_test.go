@@ -17,7 +17,10 @@ package kafka
 
 import (
 	"context"
+	"maps"
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -50,6 +53,7 @@ import (
 	"github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
 	"github.com/banzaicloud/koperator/pkg/scale"
 	"github.com/banzaicloud/koperator/pkg/util"
+	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
 )
 
 type PvcTestCase struct {
@@ -957,6 +961,23 @@ func TestReorderBrokers(t *testing.T) {
 			},
 			controllerBrokerID:       -1,
 			expectedReorderedBrokers: []v1beta1.Broker{{Id: 0}},
+		},
+		{
+			testName: "removed broker whose backup cannot be read is not restored",
+			brokersPVC: corev1.PersistentVolumeClaimList{
+				Items: []corev1.PersistentVolumeClaim{
+					{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{v1beta1.BrokerIdLabelKey: "5"}}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}},
+				},
+			},
+			desiredBrokers: []v1beta1.Broker{{Id: 1}},
+			brokersState: map[string]v1beta1.BrokerState{
+				"5": {
+					GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleRequired},
+					ConfigurationBackup: "not a backup",
+				},
+			},
+			controllerBrokerID:       -1,
+			expectedReorderedBrokers: []v1beta1.Broker{{Id: 1}},
 		},
 	}
 
@@ -1953,602 +1974,171 @@ func (s *replicaHealthStub) ReplicaHealth() ([]int32, []int32, error) {
 	return s.allOfflineReplicas, s.outOfSyncReplicas, nil
 }
 
-// nolint funlen
 func TestReconcileConcurrentBrokerRestartsAllowed(t *testing.T) {
 	t.Parallel()
-	testCases := []struct {
-		testName              string
-		kafkaCluster          v1beta1.KafkaCluster
-		desiredPod            *corev1.Pod
-		currentPod            *corev1.Pod
-		pods                  []corev1.Pod
-		allOfflineReplicas    []int32
-		outOfSyncReplicas     []int32
-		healthyAfterFirstRead bool
-		ccStatus              *scale.StatusTaskResult
-		errorExpected         bool
-	}{
-		{
-			testName: "Pod is not deleted if pod list count different from spec",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{{Id: 101}, {Id: 201}, {Id: 301}},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod:    &corev1.Pod{},
-			currentPod:    &corev1.Pod{},
-			pods:          []corev1.Pod{},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if allowed concurrent restarts not specified (default=1) and another pod is restarting",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{{Id: 101}, {Id: 201}, {Id: 301}},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201"}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201"}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301"}},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if allowed concurrent restarts equals pods restarting",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{{Id: 101}, {Id: 201}, {Id: 301}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301"}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301"}},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if broker.rack is not set in all read-only configs, if another pod is restarting",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{{Id: 101}, {Id: 102}, {Id: 201}, {Id: 102}, {Id: 301}, {Id: 302}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			ccStatus: &scale.StatusTaskResult{
-				State: &ccTypes.StateResult{
-					AnalyzerState: ccTypes.AnalyzerState{ReadyGoals: []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}},
-					AnomalyDetectorState: ccTypes.AnomalyDetectorState{
-						RecentGoalViolations: []ccTypes.AnomalyDetails{{UnfixableViolatedGoals: []ccTypes.Goal{}, FixableViolatedGoals: []ccTypes.Goal{}}},
-					},
-				},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if broker.rack is not set in some read-only configs, if another pod is restarting",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: ""},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: ""},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: ""}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			ccStatus: &scale.StatusTaskResult{
-				State: &ccTypes.StateResult{
-					AnalyzerState: ccTypes.AnalyzerState{ReadyGoals: []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}},
-					AnomalyDetectorState: ccTypes.AnomalyDetectorState{
-						RecentGoalViolations: []ccTypes.AnomalyDetails{{UnfixableViolatedGoals: []ccTypes.Goal{}, FixableViolatedGoals: []ccTypes.Goal{}}},
-					},
-				},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if allowed concurrent restarts is not specified and failure threshold is reached",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: "broker.rack=az3"}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold: 1,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted when the first snapshot reports an out-of-sync replica",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{{Id: 101}, {Id: 102}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    1,
-						ConcurrentBrokerRestartCountPerRack: 1,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			},
-			allOfflineReplicas:    []int32{},
-			outOfSyncReplicas:     []int32{101},
-			healthyAfterFirstRead: true,
-			errorExpected:         true,
-		},
-		{
-			testName: "Pod is deleted if allowed concurrent restarts is default and failure threshold is not reached",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: "broker.rack=az3"}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    1,
-						ConcurrentBrokerRestartCountPerRack: 1,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			allOfflineReplicas: []int32{},
-			outOfSyncReplicas:  []int32{},
-			errorExpected:      false,
-		},
-		{
-			testName: "Pod is not deleted if pod is restarting in another AZ, even if allowed concurrent restarts is not reached",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: "broker.rack=az3"}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			ccStatus: &scale.StatusTaskResult{
-				State: &ccTypes.StateResult{
-					AnalyzerState: ccTypes.AnalyzerState{ReadyGoals: []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}},
-					AnomalyDetectorState: ccTypes.AnomalyDetectorState{
-						RecentGoalViolations: []ccTypes.AnomalyDetails{{UnfixableViolatedGoals: []ccTypes.Goal{}, FixableViolatedGoals: []ccTypes.Goal{}}},
-					},
-				},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if failure is in another AZ, even if allowed concurrent restarts is not reached",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: "broker.rack=az3"}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			allOfflineReplicas: []int32{},
-			outOfSyncReplicas:  []int32{201},
-			errorExpected:      true,
-		},
-		{
-			testName: "Pod is deleted if all pods are running and CC RackAwareDistributionGoal is not ready and allowed concurrent restarts is not reached",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: "broker.rack=az3"}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			allOfflineReplicas: []int32{},
-			outOfSyncReplicas:  []int32{101},
-			errorExpected:      false,
-		},
-		{
-			testName: "Pod is deleted if failure is in same AZ and allowed concurrent restarts is not reached",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 102, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 202, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-						{Id: 302, ReadOnlyConfig: "broker.rack=az3"}},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-102", Labels: map[string]string{"brokerId": "102"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-202", Labels: map[string]string{"brokerId": "202"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-302", Labels: map[string]string{"brokerId": "302"}}},
-			},
-			allOfflineReplicas: []int32{},
-			outOfSyncReplicas:  []int32{101},
-			ccStatus: &scale.StatusTaskResult{
-				State: &ccTypes.StateResult{
-					AnalyzerState: ccTypes.AnalyzerState{ReadyGoals: []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}},
-					AnomalyDetectorState: ccTypes.AnomalyDetectorState{
-						RecentGoalViolations: []ccTypes.AnomalyDetails{{UnfixableViolatedGoals: []ccTypes.Goal{}, FixableViolatedGoals: []ccTypes.Goal{}}},
-					},
-				},
-			},
-			errorExpected: false,
-		},
-		{
-			testName: "Pod is not deleted if pod is restarting in another AZ, if brokers per AZ < tolerated failures",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-					},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-			},
-			ccStatus: &scale.StatusTaskResult{
-				State: &ccTypes.StateResult{
-					AnalyzerState: ccTypes.AnalyzerState{ReadyGoals: []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}},
-					AnomalyDetectorState: ccTypes.AnomalyDetectorState{
-						RecentGoalViolations: []ccTypes.AnomalyDetails{{UnfixableViolatedGoals: []ccTypes.Goal{}, FixableViolatedGoals: []ccTypes.Goal{}}},
-					},
-				},
-			},
-			errorExpected: true,
-		},
-		{
-			testName: "Pod is not deleted if there are out-of-sync replicas in another AZ, if brokers per AZ < tolerated failures",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-					},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-			},
-			allOfflineReplicas: []int32{},
-			outOfSyncReplicas:  []int32{101},
-			errorExpected:      true,
-		},
-		{
-			testName: "Pod is not deleted if there are offline replicas in another AZ, if brokers per AZ < tolerated failures",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az3"},
-					},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-			},
-			allOfflineReplicas: []int32{101},
-			outOfSyncReplicas:  []int32{},
-			errorExpected:      true,
-		},
-		{
-			testName: "Pod is not deleted if pod is restarting in another AZ, if broker rack value contains dashes",
-			kafkaCluster: v1beta1.KafkaCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "kafka",
-					Namespace: "kafka",
-				},
-				Spec: v1beta1.KafkaClusterSpec{
-					Brokers: []v1beta1.Broker{
-						{Id: 101, ReadOnlyConfig: "broker.rack=az-1"},
-						{Id: 201, ReadOnlyConfig: "broker.rack=az-2"},
-						{Id: 301, ReadOnlyConfig: "broker.rack=az-3"},
-					},
-					RollingUpgradeConfig: v1beta1.RollingUpgradeConfig{
-						FailureThreshold:                    2,
-						ConcurrentBrokerRestartCountPerRack: 2,
-					},
-				},
-				Status: v1beta1.KafkaClusterStatus{State: v1beta1.KafkaClusterRollingUpgrading},
-			},
-			desiredPod: &corev1.Pod{},
-			currentPod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-			pods: []corev1.Pod{
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-101", Labels: map[string]string{"brokerId": "101"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-201", Labels: map[string]string{"brokerId": "201"}}},
-				{ObjectMeta: metav1.ObjectMeta{Name: "kafka-301", Labels: map[string]string{"brokerId": "301"}}},
-			},
-			ccStatus: &scale.StatusTaskResult{
-				State: &ccTypes.StateResult{
-					AnalyzerState: ccTypes.AnalyzerState{ReadyGoals: []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}},
-					AnomalyDetectorState: ccTypes.AnomalyDetectorState{
-						RecentGoalViolations: []ccTypes.AnomalyDetails{{UnfixableViolatedGoals: []ccTypes.Goal{}, FixableViolatedGoals: []ccTypes.Goal{}}},
-					},
-				},
-			},
-			errorExpected: true,
-		},
+	brokers := func(racks map[int32]string) []v1beta1.Broker {
+		var list []v1beta1.Broker
+		for _, id := range slices.Sorted(maps.Keys(racks)) {
+			broker := v1beta1.Broker{Id: id}
+			if racks[id] != "" {
+				broker.ReadOnlyConfig = "broker.rack=" + racks[id]
+			}
+			list = append(list, broker)
+		}
+		return list
 	}
+	threeNoRack := brokers(map[int32]string{101: "", 201: "", 301: ""})
+	three := brokers(map[int32]string{101: "az1", 201: "az2", 301: "az3"})
+	six := brokers(map[int32]string{101: "az1", 102: "az1", 201: "az2", 202: "az2", 301: "az3", 302: "az3"})
+	goals := []ccTypes.Goal{ccTypes.RackAwareDistributionGoal}
+	ccStatus := func(ready []ccTypes.Goal, violations ccTypes.AnomalyDetails) *scale.StatusTaskResult {
+		return &scale.StatusTaskResult{State: &ccTypes.StateResult{
+			AnalyzerState:        ccTypes.AnalyzerState{ReadyGoals: ready},
+			AnomalyDetectorState: ccTypes.AnomalyDetectorState{RecentGoalViolations: []ccTypes.AnomalyDetails{violations}},
+		}}
+	}
+	rackAware := ccStatus(goals, ccTypes.AnomalyDetails{})
+	none := []int32{}
 
-	for _, test := range testCases {
-		t.Run(test.testName, func(t *testing.T) {
-			mockCtrl := gomock.NewController(t)
-			mockClient := mocks.NewMockClient(mockCtrl)
-			mockKafkaClientProvider := new(kafkaclient.MockedProvider)
-			setClusterControllerOwnerRef(test.currentPod, &test.kafkaCluster)
-			for i := range test.pods {
-				setClusterControllerOwnerRef(&test.pods[i], &test.kafkaCluster)
+	for name, tc := range map[string]struct {
+		brokers               []v1beta1.Broker
+		noPods                bool
+		threshold, perRack    int
+		restart               string
+		terminating           []string
+		offline, outOfSync    []int32 // nil: must not be read
+		healthyAfterFirstRead bool
+		ccStatus              *scale.StatusTaskResult // nil: must not be read
+		wantRestart           bool
+	}{
+		"no: pods are missing": {brokers: threeNoRack, noPods: true, restart: "101"},
+		"no: another pod restarts and the default is one": {
+			brokers: threeNoRack, restart: "201", terminating: []string{"101"},
+		},
+		"no: as many pods restart as allowed": {
+			brokers: threeNoRack, perRack: 2, restart: "301", terminating: []string{"101", "201"},
+		},
+		"no: another pod restarts and no broker has a rack": {
+			brokers: brokers(map[int32]string{101: "", 102: "", 201: "", 202: "", 301: "", 302: ""}),
+			perRack: 2, restart: "102", terminating: []string{"101"}, ccStatus: rackAware,
+		},
+		"no: another pod restarts and some brokers have no rack": {
+			brokers: brokers(map[int32]string{101: "az1", 102: "", 201: "az2", 202: "", 301: "az3", 302: ""}),
+			perRack: 2, restart: "102", terminating: []string{"101"}, ccStatus: rackAware,
+		},
+		"no: no pod may restart": {brokers: six, threshold: 1, restart: "102"},
+		"no: the first read reports a replica out of sync": {
+			brokers: brokers(map[int32]string{101: "", 102: ""}), threshold: 1, perRack: 1, restart: "102",
+			offline: none, outOfSync: []int32{101}, healthyAfterFirstRead: true,
+		},
+		"yes: all is healthy": {brokers: six, threshold: 1, perRack: 1, restart: "102", offline: none, outOfSync: none, wantRestart: true},
+		"no: a pod restarts in another rack": {
+			brokers: six, threshold: 2, perRack: 2, restart: "201", terminating: []string{"101"}, ccStatus: rackAware,
+		},
+		"no: a replica is out of sync in another rack": {
+			brokers: six, threshold: 2, perRack: 2, restart: "101", offline: none, outOfSync: []int32{201},
+		},
+		"yes: a replica is out of sync in the same rack": {
+			brokers: six, threshold: 2, perRack: 2, restart: "102", offline: none, outOfSync: []int32{101}, wantRestart: true,
+		},
+		"yes: a pod restarts in the same rack": {
+			brokers: six, threshold: 2, perRack: 2, restart: "102", terminating: []string{"101"},
+			offline: none, outOfSync: []int32{101}, ccStatus: rackAware, wantRestart: true,
+		},
+		"no: a pod restarts in the same rack and the goal for the racks is not ready": {
+			brokers: six, threshold: 2, perRack: 2, restart: "102", terminating: []string{"101"},
+			ccStatus: ccStatus(nil, ccTypes.AnomalyDetails{}),
+		},
+		"no: a pod restarts in the same rack and Cruise Control can repair the replicas in the racks": {
+			brokers: six, threshold: 2, perRack: 2, restart: "102", terminating: []string{"101"},
+			ccStatus: ccStatus(goals, ccTypes.AnomalyDetails{FixableViolatedGoals: goals}),
+		},
+		"no: a pod restarts in the same rack and Cruise Control cannot repair the replicas in the racks": {
+			brokers: six, threshold: 2, perRack: 2, restart: "102", terminating: []string{"101"},
+			ccStatus: ccStatus(goals, ccTypes.AnomalyDetails{UnfixableViolatedGoals: goals}),
+		},
+		"no: a pod restarts in another rack with one broker each": {
+			brokers: three, threshold: 2, perRack: 2, restart: "201", terminating: []string{"101"}, ccStatus: rackAware,
+		},
+		"no: a replica is out of sync in another rack with one broker each": {
+			brokers: three, threshold: 2, perRack: 2, restart: "201", offline: none, outOfSync: []int32{101},
+		},
+		"no: a replica is offline in another rack with one broker each": {
+			brokers: three, threshold: 2, perRack: 2, restart: "201", offline: []int32{101}, outOfSync: none,
+		},
+		"no: a pod restarts in another rack and the names have dashes": {
+			brokers:   brokers(map[int32]string{101: "az-1", 201: "az-2", 301: "az-3"}),
+			threshold: 2, perRack: 2, restart: "201", terminating: []string{"101"}, ccStatus: rackAware,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newRecoveryTestCluster()
+			cluster.Spec.Brokers = tc.brokers
+			cluster.Spec.RollingUpgradeConfig = v1beta1.RollingUpgradeConfig{
+				FailureThreshold: tc.threshold, ConcurrentBrokerRestartCountPerRack: tc.perRack,
 			}
-			r := New(mockClient, mockClient, &test.kafkaCluster, mockKafkaClientProvider)
+			cluster.Status.State = v1beta1.KafkaClusterRollingUpgrading
 
-			// Mock client
-			mockClient.EXPECT().List(
-				context.TODO(),
-				gomock.AssignableToTypeOf(&corev1.PodList{}),
-				client.InNamespace("kafka"),
-				gomock.Any(),
-			).Do(func(ctx context.Context, list *corev1.PodList, opts ...client.ListOption) {
-				list.Items = test.pods
-			}).Return(nil)
-			if !test.errorExpected {
-				mockClient.EXPECT().Delete(context.TODO(), test.currentPod, client.Preconditions{UID: &test.currentPod.UID, ResourceVersion: &test.currentPod.ResourceVersion}).Return(nil)
+			pods := map[string]*corev1.Pod{}
+			var objects []client.Object
+			for _, broker := range tc.brokers {
+				id := strconv.Itoa(int(broker.Id))
+				pods[id] = newTestPod(cluster, id, "kafka-"+id, corev1.PodStatus{})
+				if slices.Contains(tc.terminating, id) {
+					pods[id].DeletionTimestamp = new(metav1.Now())
+					pods[id].Finalizers = []string{"example.com/test"}
+				}
+				if !tc.noPods {
+					objects = append(objects, pods[id])
+				}
 			}
+			c := newTestClient(t, cluster, objects...)
+			pod := pods[tc.restart]
 
 			health := &replicaHealthStub{
-				allOfflineReplicas:    test.allOfflineReplicas,
-				outOfSyncReplicas:     test.outOfSyncReplicas,
-				healthyAfterFirstRead: test.healthyAfterFirstRead,
+				allOfflineReplicas: tc.offline, outOfSyncReplicas: tc.outOfSync, healthyAfterFirstRead: tc.healthyAfterFirstRead,
 			}
+			provider := new(kafkaclient.MockedProvider)
+			provider.On("NewFromCluster", mock.Anything, cluster).Return(health, func() {}, nil)
+			cruiseControl := controllerMocks.NewMockCruiseControlScaler(gomock.NewController(t))
+			if tc.ccStatus != nil {
+				cruiseControl.EXPECT().Status(gomock.Any()).Return(*tc.ccStatus, nil)
+			}
+			r := New(c, c, cluster, provider)
+			r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(cruiseControl)
+
+			desired := pod.DeepCopy()
+			desired.Spec.Containers[0].Image = "kafka:new"
+			err := r.reconcileBrokerPodUpdate(logf.Log, desired, pod, reflect.TypeOf(desired), false)
+
 			wantHealthCalls := 0
-			if test.allOfflineReplicas != nil || test.outOfSyncReplicas != nil {
+			if tc.offline != nil {
 				wantHealthCalls = 1
 			}
-			mockKafkaClientProvider.On("NewFromCluster", mockClient, &test.kafkaCluster).Return(health, func() {}, nil)
-
-			// Mock Cruise Control client
-			mockCruiseControl := controllerMocks.NewMockCruiseControlScaler(mockCtrl)
-			if test.ccStatus != nil {
-				mockCruiseControl.EXPECT().Status(context.Background()).Return(*test.ccStatus, nil)
+			require.Equal(t, wantHealthCalls, health.calls, "Kafka health reads")
+			if tc.wantRestart {
+				require.NoError(t, err)
+				requireGone(t, c, pod)
+				return
 			}
-			r.CruiseControlScalerFactory = controllerMocks.NewMockScaleFactory(mockCruiseControl)
-
-			// Call the reconcileBrokerPodUpdate function with the provided test.desiredPod and test.currentPod
-			err := r.reconcileBrokerPodUpdate(logf.Log, test.desiredPod, test.currentPod, reflect.TypeOf(test.desiredPod), false)
-			assert.Equal(t, wantHealthCalls, health.calls, "Kafka health reads")
-
-			// Test that the expected error is returned
-			if test.errorExpected {
-				assert.NotNil(t, err, "Expected an error but got nil")
-			} else {
-				assert.Nil(t, err, "Expected no error but got one")
+			require.ErrorAs(t, err, &errorfactory.ReconcileRollingUpgrade{})
+			if !tc.noPods {
+				requireExists(t, c, pod)
 			}
 		})
 	}
+}
+
+// Two brokers without a known rack are not in the same rack.
+func TestUnknownRackCountsAsAnotherRack(t *testing.T) {
+	t.Parallel()
+	r := New(nil, nil, newRecoveryTestCluster(), nil)
+	unknown := newTestPod(r.KafkaCluster, "9", "kafka-9", corev1.PodStatus{})
+	require.True(t, r.existsFailedBrokerFromAnotherRack("", map[int32]struct{}{9: {}}, nil))
+	require.False(t, r.existsFailedBrokerFromAnotherRack("", nil, nil))
+	require.True(t, r.existsTerminatingPodFromAnotherAz("", []corev1.Pod{*unknown}, nil))
+	require.False(t, r.existsTerminatingPodFromAnotherAz("", nil, nil))
 }
 
 func TestGetBrokerAzMap(t *testing.T) {
@@ -2930,6 +2520,23 @@ func TestControllersBlockingKRaftQuorum(t *testing.T) {
 			currentPod: func() *corev1.Pod { p := makePod("2", "true", true); return &p }(),
 			expected:   []string{"1"},
 		},
+		{
+			testName: "peer controller that is ready but terminates blocks",
+			cluster:  makeCluster(true, []int32{0, 1}, nil),
+			pods: []corev1.Pod{
+				makePod("0", "true", true),
+				func() corev1.Pod { p := makePod("1", "true", true); p.DeletionTimestamp = new(metav1.Now()); return p }(),
+			},
+			currentPod: func() *corev1.Pod { p := makePod("0", "true", true); return &p }(),
+			expected:   []string{"1"},
+		},
+		{
+			testName:   "configured broker without a Pod does not block",
+			cluster:    makeCluster(true, []int32{0}, []int32{1}),
+			pods:       []corev1.Pod{makePod("0", "true", true)},
+			currentPod: func() *corev1.Pod { p := makePod("0", "true", true); return &p }(),
+			expected:   nil,
+		},
 	}
 
 	for _, test := range tests {
@@ -2937,6 +2544,42 @@ func TestControllersBlockingKRaftQuorum(t *testing.T) {
 			r := &Reconciler{Reconciler: resources.Reconciler{KafkaCluster: test.cluster}}
 			assert.Equal(t, test.expected, r.controllersBlockingKRaftQuorum(test.pods, test.currentPod))
 		})
+	}
+}
+
+// Only a ready controller shows that the dynamic quorum exists. After that no controller may format a second one.
+func TestDynamicQuorumExists(t *testing.T) {
+	controller, broker := []string{v1beta1.ControllerNodeProcessRole}, []string{v1beta1.BrokerNodeProcessRole}
+	const dynamic = kafkautils.DynamicKRaftControllerQuorum + "=true"
+	cluster := &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+		Spec: v1beta1.KafkaClusterSpec{KRaftMode: true, Brokers: []v1beta1.Broker{
+			{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{Roles: broker}, ReadOnlyConfig: dynamic},
+			{Id: 1, BrokerConfig: &v1beta1.BrokerConfig{Roles: controller}},
+		}},
+	}
+	require.False(t, isDynamicKRaftControllerQuorum(cluster, logr.Discard()), "the setting of a broker does not count")
+	cluster.Spec.Brokers[1].ReadOnlyConfig = dynamic
+	require.True(t, isDynamicKRaftControllerQuorum(cluster, logr.Discard()))
+
+	pod := func(brokerID, isController string, ready corev1.ConditionStatus) corev1.Pod {
+		pod := newTestPod(cluster, brokerID, "kafka-"+brokerID, corev1.PodStatus{
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}},
+		})
+		pod.Labels[v1beta1.IsControllerNodeKey] = isController
+		return *pod
+	}
+	for name, tc := range map[string]struct {
+		pods   []corev1.Pod
+		exists bool
+	}{
+		"no pod":                  {},
+		"controller is ready":     {[]corev1.Pod{pod("0", "false", corev1.ConditionTrue), pod("1", "true", corev1.ConditionTrue)}, true},
+		"controller is not ready": {[]corev1.Pod{pod("0", "false", corev1.ConditionTrue), pod("1", "true", corev1.ConditionFalse)}, false},
+		"was not a controller":    {[]corev1.Pod{pod("1", "false", corev1.ConditionTrue)}, false},
+		"is no longer controller": {[]corev1.Pod{pod("0", "true", corev1.ConditionTrue)}, false},
+	} {
+		require.Equal(t, tc.exists, anyControllerPodReady(cluster, tc.pods), name)
 	}
 }
 
@@ -3031,7 +2674,6 @@ func TestReconcileKRaftBootstrapRequiresOwnedConfiguredController(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			scheme := newKafkaTestScheme(t)
 
 			cluster := newRecoveryTestCluster(0, 1, 2)
 			cluster.Spec.KRaftMode = true
@@ -3077,15 +2719,9 @@ func TestReconcileKRaftBootstrapRequiresOwnedConfiguredController(t *testing.T) 
 				},
 			}
 
-			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(cluster).
-				WithObjects(cluster, readyPod).Build()
-			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+			c := newTestClient(t, cluster, readyPod)
 
-			provider := &kafkaclient.MockedProvider{}
-			kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-			require.NoError(t, err)
-			provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+			provider := newTestKafkaProvider(t, c, cluster)
 
 			r := New(c, c, cluster, provider)
 			_ = r.Reconcile(logr.Discard())
@@ -3255,9 +2891,7 @@ func TestUpdateBrokerPodLabelsPreservesForeignLabels(t *testing.T) {
 			"spec-add":               "added",
 		}
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, current).Build()
+		c := newTestClient(t, cluster, current)
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		require.NoError(t, r.reconcileBrokerPodUpdate(logr.Discard(), desired, current, reflect.TypeOf(desired), false))
 
@@ -3307,18 +2941,14 @@ func TestReconcileKafkaPodRechecksDirectClientOnEmptyCache(t *testing.T) {
 	}
 	setClusterControllerOwnerRef(desiredPod, cluster)
 	existingPod := desiredPod.DeepCopy()
-	require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(existingPod))
+	setLastApplied(t, existingPod)
 	existingPod.Name = "test-cluster-0-existing"
 	existingPod.UID = "uid-existing"
 	existingPod.Status.Phase = corev1.PodRunning
 
 	// Cached client has no pod (stale cache); direct client already has existingPod.
-	cachedClient := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster).Build()
-	directClient := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-		WithStatusSubresource(cluster).
-		WithObjects(cluster, existingPod).Build()
+	cachedClient := newTestClient(t, cluster)
+	directClient := newTestClient(t, cluster, existingPod)
 
 	r := New(cachedClient, directClient, cluster, &kafkaclient.MockedProvider{})
 	require.NoError(t, r.reconcileKafkaPod(logr.Discard(), desiredPod, cluster.Spec.Brokers[0].BrokerConfig, false))
@@ -3326,6 +2956,87 @@ func TestReconcileKafkaPodRechecksDirectClientOnEmptyCache(t *testing.T) {
 	var createdPods corev1.PodList
 	require.NoError(t, cachedClient.List(ctx, &createdPods, client.InNamespace(cluster.Namespace)))
 	require.Empty(t, createdPods.Items, "must not create a second pod when DirectClient shows one already exists")
+}
+
+func TestStatusOfANewBrokerPod(t *testing.T) {
+	t.Parallel()
+	const controllerOnly = v1beta1.ControllerNodeProcessRole
+	for name, tc := range map[string]struct {
+		ccTopic    v1beta1.CruiseControlTopicStatus
+		role       string
+		state      v1beta1.CruiseControlState
+		mapping    []string
+		wantState  v1beta1.CruiseControlState
+		wantConfig v1beta1.ExternalListenerConfigNames
+	}{
+		"first start of the cluster":           {wantState: v1beta1.GracefulUpscaleSucceeded},
+		"new broker gets replicas":             {ccTopic: v1beta1.CruiseControlTopicReady, wantState: v1beta1.GracefulUpscaleRequired},
+		"controller cannot have replicas":      {ccTopic: v1beta1.CruiseControlTopicReady, role: controllerOnly, wantState: v1beta1.GracefulUpscaleSucceeded},
+		"broker that has its replicas already": {ccTopic: v1beta1.CruiseControlTopicReady, state: v1beta1.GracefulUpscaleSucceeded, wantState: v1beta1.GracefulUpscaleSucceeded},
+		"broker that is being removed":         {ccTopic: v1beta1.CruiseControlTopicReady, state: v1beta1.GracefulDownscaleRunning, wantState: v1beta1.GracefulDownscaleRunning},
+		"ingress config of the broker": {
+			mapping: []string{"az2"}, wantState: v1beta1.GracefulUpscaleSucceeded, wantConfig: v1beta1.ExternalListenerConfigNames{"az2"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newRecoveryTestCluster(0)
+			cluster.Spec.KRaftMode = true
+			cluster.Spec.ListenersConfig.ExternalListeners = []v1beta1.ExternalListenerConfig{
+				{Config: &v1beta1.Config{DefaultIngressConfig: "az1"}},
+				{},
+			}
+			cluster.Spec.Brokers[0].BrokerConfig.BrokerIngressMapping = tc.mapping
+			cluster.Status.CruiseControlTopicStatus = tc.ccTopic
+			cluster.Status.BrokersState = map[string]v1beta1.BrokerState{
+				"0": {GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: tc.state}},
+			}
+			pod := newTestPod(cluster, "0", "", corev1.PodStatus{})
+			pod.GenerateName = "test-cluster-0-"
+			pod.Labels[v1beta1.ProcessRolesKey] = tc.role
+			c := newTestClient(t, cluster)
+			r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+			require.NoError(t, r.reconcileKafkaPod(logr.Discard(), pod, cluster.Spec.Brokers[0].BrokerConfig, false))
+
+			var stored v1beta1.KafkaCluster
+			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(cluster), &stored))
+			state := stored.Status.BrokersState["0"]
+			if tc.wantConfig == nil {
+				tc.wantConfig = v1beta1.ExternalListenerConfigNames{"az1"}
+			}
+			require.Equal(t, tc.wantConfig, state.ExternalListenerConfigNames)
+			require.Equal(t, tc.wantState, state.GracefulActionState.CruiseControlState)
+			require.Equal(t, v1beta1.ConfigInSync, state.ConfigurationState)
+			require.Equal(t, v1beta1.PerBrokerConfigInSync, state.PerBrokerConfigurationState)
+		})
+	}
+}
+
+func TestBrokerOnlyNodes(t *testing.T) {
+	t.Parallel()
+	const broker, controller = v1beta1.BrokerNodeProcessRole, v1beta1.ControllerNodeProcessRole
+	cluster := newRecoveryTestCluster(0, 1, 2)
+	for i, roles := range [][]string{{broker}, {controller}, {broker, controller}} {
+		cluster.Spec.Brokers[i].BrokerConfig = &v1beta1.BrokerConfig{Roles: roles}
+	}
+	r := New(nil, nil, cluster, nil)
+	require.Empty(t, r.brokerOnlyNodes(), "without KRaft there are no roles")
+	cluster.Spec.KRaftMode = true
+	require.Equal(t, map[string]bool{"0": true}, r.brokerOnlyNodes())
+}
+
+func TestClusterIDFromTheSpec(t *testing.T) {
+	t.Parallel()
+	cluster := newRecoveryTestCluster(0)
+	cluster.Spec.KRaftMode = true
+	cluster.Spec.Envs = []corev1.EnvVar{{Name: "OTHER", Value: "other"}, {Name: clusterIDEnvVarName, Value: "id-of-the-data"}}
+	c := newTestClient(t, cluster)
+	_, _, _, err := New(c, c, cluster, &kafkaclient.MockedProvider{}).reconcileKRaftQuorum(t.Context(), logr.Discard(), nil, true, nil)
+	require.NoError(t, err)
+
+	var stored v1beta1.KafkaCluster
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(cluster), &stored))
+	require.Equal(t, "id-of-the-data", stored.Status.ClusterID, "a new ID would not match the existing data")
 }
 
 func TestReconcileKafkaPvcDiskSwapEqualPVCCount(t *testing.T) {
@@ -3354,28 +3065,14 @@ func TestReconcileKafkaPvcDiskSwapEqualPVCCount(t *testing.T) {
 		setVolumeState(cluster, "0", "/kafka-logs-0", v1beta1.GracefulDiskRebalanceSucceeded)
 		setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRemovalRunning)
 
-		pod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning},
-		}
-		setClusterControllerOwnerRef(pod0, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pod0))
+		pod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning})
+		setLastApplied(t, pod0)
 
 		// Existing PVCs: /kafka-logs-0 and /kafka-logs-1 (count 2 == len(desiredPvcs) 2).
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(
-				cluster,
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-				pod0,
-			).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster,
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"), pod0,
+		)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		err := r.Reconcile(logr.Discard())
@@ -3394,18 +3091,8 @@ func TestReconcileKafkaPvcDiskSwapEqualPVCCount(t *testing.T) {
 		setVolumeState(cluster, "0", "/kafka-logs-0", v1beta1.GracefulDiskRebalanceSucceeded)
 		setVolumeState(cluster, "0", "/kafka-logs-1", v1beta1.GracefulDiskRebalanceSucceeded)
 
-		failedPod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-failed",
-				Namespace: cluster.Namespace,
-				UID:       "uid-failed",
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"},
-		}
-		setClusterControllerOwnerRef(failedPod0, cluster)
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(failedPod0))
+		failedPod0 := newTestPod(cluster, "0", "test-cluster-0-failed", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"})
+		setLastApplied(t, failedPod0)
 
 		existingCM := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
@@ -3419,21 +3106,16 @@ func TestReconcileKafkaPvcDiskSwapEqualPVCCount(t *testing.T) {
 		}
 		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(existingCM))
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(
-				cluster,
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
-				makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"),
-				existingCM,
-				failedPod0,
-			).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster,
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0"),
+			makeBoundTestPVC(t, cluster, "test-cluster-0-storage-1", "0", "/kafka-logs-1"), existingCM, failedPod0,
+		)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		err := r.Reconcile(logr.Discard())
 		require.ErrorAs(t, err, &errorfactory.CruiseControlTaskRunning{},
 			"plain disk swap must enter disk removal in the first pass")
+		requireGone(t, c, failedPod0)
 
 		var latest v1beta1.KafkaCluster
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
@@ -3478,16 +3160,13 @@ func TestReconcileKafkaPodRackAwarenessOwnershipRules(t *testing.T) {
 			setClusterControllerOwnerRef(pod, otherCluster)
 			desiredPod.OwnerReferences = pod.OwnerReferences
 		}
-		require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(pod))
+		setLastApplied(t, pod)
 		pod.Name = "test-cluster-0-existing"
 		pod.UID = "existing-uid"
 		pod.Spec.NodeName = "node-a"
 		pod.Status.Phase = corev1.PodRunning
 
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, node, pod).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, node, pod)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		require.NoError(t, r.reconcileKafkaPod(logr.Discard(), desiredPod, cluster.Spec.Brokers[0].BrokerConfig, false))
@@ -3508,6 +3187,51 @@ func TestReconcileKafkaPodRackAwarenessOwnershipRules(t *testing.T) {
 		require.NotEmpty(t, runCase(t, false),
 			"rack awareness state must be updated from an ownerless broker pod")
 	})
+}
+
+func TestUpdateOfABrokerPVC(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		size      string // in the spec, the PVC has 10Gi
+		phase     corev1.PersistentVolumeClaimPhase
+		wantSize  string
+		wantErr   string
+		wantState v1beta1.CruiseControlVolumeState
+	}{
+		{name: "a larger size reaches the PVC", size: "20Gi", phase: corev1.ClaimBound, wantSize: "20Gi", wantState: v1beta1.GracefulDiskRebalanceRequired},
+		{name: "a smaller size is refused", size: "5Gi", phase: corev1.ClaimBound, wantSize: "10Gi", wantErr: "could not modify pvc size"},
+		{name: "a PVC that is not bound gets no replicas yet", size: "10Gi", phase: corev1.ClaimPending, wantSize: "10Gi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			cluster := newRecoveryTestCluster(0)
+			delete(cluster.Status.BrokersState["0"].GracefulActionState.VolumeStates, "/kafka-logs-0") // a new disk
+			current := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
+			current.Status.Phase = tc.phase
+			c := newTestClient(t, cluster, current)
+			r := New(c, c, cluster, &kafkaclient.MockedProvider{})
+
+			desired := current.DeepCopy()
+			desired.Labels["new-label"] = "value"
+			desired.Spec.Resources.Requests[corev1.ResourceStorage] = resource.MustParse(tc.size)
+			_, err := r.reconcileKafkaPvc(ctx, logr.Discard(), map[string][]*corev1.PersistentVolumeClaim{"0": {desired}})
+
+			var pvc corev1.PersistentVolumeClaim
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(current), &pvc))
+			require.Equal(t, tc.wantSize, pvc.Spec.Resources.Requests.Storage().String())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "value", pvc.Labels["new-label"])
+			var latest v1beta1.KafkaCluster
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
+			require.Equal(t, tc.wantState, latest.Status.BrokersState["0"].GracefulActionState.VolumeStates["/kafka-logs-0"].CruiseControlVolumeState)
+		})
+	}
 }
 
 func TestBrokerPVCOwnershipRules(t *testing.T) {
@@ -3537,10 +3261,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 		t.Parallel()
 		cluster := newRecoveryTestCluster(0)
 		ownerless := makeOwnerlessPVC(cluster, "test-cluster-0-storage-0-restored", "0", "/kafka-logs-0")
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, ownerless).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, ownerless)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 		desired, err := r.pvc(0, 0, cluster.Spec.Brokers[0].BrokerConfig.StorageConfigs[0], cluster.Spec.Brokers[0].BrokerConfig, false)
@@ -3560,10 +3281,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 		cluster := newRecoveryTestCluster(0)
 		oldDesired := makeOldClusterPVC(cluster, "test-cluster-0-storage-0-old", "0", "/kafka-logs-0")
 		oldExtra := makeOldClusterPVC(cluster, "test-cluster-0-storage-1-old", "0", "/kafka-logs-old-extra")
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, oldDesired, oldExtra).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, oldDesired, oldExtra)
 
 		r := New(c, c, cluster, &kafkaclient.MockedProvider{})
 
@@ -3595,10 +3313,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 
 		owned := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 		ownerlessRemoved := makeOwnerlessPVC(cluster, "test-cluster-0-storage-1-restored", "0", "/kafka-logs-1")
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, owned, ownerlessRemoved).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newTestClient(t, cluster, owned, ownerlessRemoved)
 
 		r := New(c, c, cluster, &dataKafka{logDirs: map[string]kafkaclient.LogDir{"/kafka-logs-1/kafka": {}}})
 		desired, err := r.pvc(0, 0, cluster.Spec.Brokers[0].BrokerConfig.StorageConfigs[0], cluster.Spec.Brokers[0].BrokerConfig, false)
@@ -3607,7 +3322,7 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, wait)
 
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ownerlessRemoved), &corev1.PersistentVolumeClaim{}),
+		requireExists(t, c, ownerlessRemoved,
 			"ownerless PVC must survive disk removal")
 		var latest v1beta1.KafkaCluster
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), &latest))
@@ -3630,39 +3345,23 @@ func TestBrokerPVCOwnershipRules(t *testing.T) {
 		}
 
 		oldPVC := makeOldClusterPVC(cluster, "test-cluster-1-storage-0-old", "1", "/kafka-logs-0")
-		pod0 := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-cluster-0-running",
-				Namespace: cluster.Namespace,
-				UID:       "pod-0-uid",
-				Labels:    brokerTestLabels(cluster.Name, "0"),
-			},
-			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: ContainerName, Image: "kafka:3.9.0"}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-		}
-		setClusterControllerOwnerRef(pod0, cluster)
+		pod0 := newTestPod(cluster, "0", "test-cluster-0-running", corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}})
 		pvc0 := makeBoundTestPVC(t, cluster, "test-cluster-0-storage-0", "0", "/kafka-logs-0")
 
 		broker1ConfigMapGetCalled := false
-		c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).
-			WithStatusSubresource(cluster).
-			WithObjects(cluster, pod0, pvc0, oldPVC).
-			WithInterceptorFuncs(interceptor.Funcs{
-				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-					if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == cluster.Name+"-config-1" {
-						broker1ConfigMapGetCalled = true
-					}
-					return cl.Get(ctx, key, obj, opts...)
-				},
-			}).Build()
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+		c := newInterceptedTestClient(t, interceptor.Funcs{
+			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.ConfigMap); ok && key.Name == cluster.Name+"-config-1" {
+					broker1ConfigMapGetCalled = true
+				}
+				return cl.Get(ctx, key, obj, opts...)
+			},
+		}, cluster, pod0, pvc0, oldPVC)
 
-		provider := &kafkaclient.MockedProvider{}
-		kafkaClient, closeClient, err := kafkaclient.NewMockFromCluster(t.Context(), c, cluster)
-		require.NoError(t, err)
-		provider.On("NewFromCluster", mock.Anything, mock.Anything).Return(kafkaClient, closeClient, nil)
+		provider := newTestKafkaProvider(t, c, cluster)
 
 		r := New(c, c, cluster, provider)
+		makePodCurrent(t, r, c, pod0, cluster.Spec.Brokers[0])
 		require.NoError(t, r.Reconcile(logr.Discard()))
 
 		require.False(t, broker1ConfigMapGetCalled, "removed broker with only an old-cluster Bound PVC must not be scheduled for restore")

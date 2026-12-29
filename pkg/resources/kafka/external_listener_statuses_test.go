@@ -23,7 +23,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
@@ -207,7 +206,7 @@ func TestCreateExternalListenerStatuses(t *testing.T) {
 				},
 				Status: v1beta1.KafkaClusterStatus{BrokersState: tc.brokersState},
 			}
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithObjects(tc.services...).Build()
+			c := newTestClient(t, cluster, tc.services...)
 
 			r := New(c, c, cluster, kafkaclient.NewMockProvider())
 			// The ingress configs come from a map, so one call checks only one, random, order of them.

@@ -17,10 +17,12 @@ package kafka
 import (
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"go.uber.org/mock/gomock"
 
@@ -83,6 +85,54 @@ func TestIsNodePortAccessMethodInUseAmongExternalListeners(t *testing.T) {
 			actualNodePortAccessMethodInUseAmongExternalListeners := isNodePortAccessMethodInUseAmongExternalListeners(test.externalListeners)
 
 			require.Equal(t, test.expectedNodePortAccessMethodInUseAmongExternalListeners, actualNodePortAccessMethodInUseAmongExternalListeners)
+		})
+	}
+}
+
+// A change of HeadlessServiceEnabled deletes only the Services that nobody uses any more.
+func TestServicesAfterChangeOfTheAddresses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		headless bool
+		access   corev1.ServiceType
+		gone     []string
+	}{
+		"headless":              {true, corev1.ServiceTypeLoadBalancer, []string{"kafka-all-broker", "kafka-0", "kafka-0-external"}},
+		"headless and NodePort": {true, corev1.ServiceTypeNodePort, []string{"kafka-all-broker", "kafka-0"}},
+		"not headless":          {false, corev1.ServiceTypeLoadBalancer, []string{"kafka-headless"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"}}
+			cluster.Spec.HeadlessServiceEnabled = tc.headless
+			cluster.Spec.ListenersConfig.ExternalListeners = []v1beta1.ExternalListenerConfig{{AccessMethod: tc.access}}
+			service := func(name, clusterName string, labels map[string]string, serviceType corev1.ServiceType) *corev1.Service {
+				return &corev1.Service{
+					ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "kafka", Labels: apiutil.MergeLabels(apiutil.LabelsForKafka(clusterName), labels)},
+					Spec:       corev1.ServiceSpec{Type: serviceType},
+				}
+			}
+			broker := map[string]string{v1beta1.BrokerIdLabelKey: "0"}
+			services := map[string]*corev1.Service{}
+			var objects []client.Object
+			for _, svc := range []*corev1.Service{
+				service("kafka-all-broker", "kafka", nil, corev1.ServiceTypeClusterIP),
+				service("kafka-headless", "kafka", nil, corev1.ServiceTypeClusterIP),
+				service("kafka-0", "kafka", broker, corev1.ServiceTypeClusterIP),
+				service("kafka-0-external", "kafka", broker, corev1.ServiceTypeNodePort),
+				service("other-0", "other", broker, corev1.ServiceTypeClusterIP),
+			} {
+				services[svc.Name] = svc
+				objects = append(objects, svc)
+			}
+			c := newTestClient(t, cluster, objects...)
+			r := &Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
+
+			// The test client fails the test if any other Service is deleted.
+			for range 2 {
+				require.NoError(t, r.cleanupServiceTopology(t.Context(), logr.Discard(), nil, nil))
+			}
+			for _, name := range tc.gone {
+				requireGone(t, c, services[name])
+			}
 		})
 	}
 }
