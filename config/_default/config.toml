@@ -3,6 +3,9 @@ title = "Koperator"
 
 baseurl = "https://opensource.adobe.com/koperator/"
 
+# Instructions for AI agents, not a page
+ignoreFiles = ['AGENTS\.md$']
+
 [author]
   email = "opensource@adobe.com"
 

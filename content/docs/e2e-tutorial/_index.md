@@ -73,6 +73,8 @@ Plan to spend approximately 2-3 hours completing this tutorial, depending on you
 
 Ready to begin? Start with the [Prerequisites and Setup]({{< relref "prerequisites.md" >}}) section.
 
+To let an AI agent run the tutorial, give it [AGENTS.md](https://github.com/adobe/koperator/blob/gh-pages/content/docs/e2e-tutorial/AGENTS.md).
+
 ---
 
 > **Note**: This tutorial is designed for learning and development purposes. For production deployments, consider using automated deployment tools and following your organization's security and operational guidelines.
