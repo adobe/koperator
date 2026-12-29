@@ -16,17 +16,11 @@
 package contouringress
 
 import (
-	"context"
 	"fmt"
-	"reflect"
-	"strings"
 
-	"emperror.dev/errors"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -65,15 +59,16 @@ func New(client client.Client, cluster *v1beta1.KafkaCluster) *Reconciler {
 func (r *Reconciler) Reconcile(log logr.Logger) error {
 	log = log.WithValues("component", componentName)
 	log.V(1).Info("Reconciling")
-	var reconcileObjects []runtime.Object
+	var unused []string
 	// create ClusterIP services for discovery service and brokers
 	for _, eListener := range r.KafkaCluster.Spec.ListenersConfig.ExternalListeners {
-		if r.KafkaCluster.Spec.GetIngressController() == contourutils.IngressControllerName && eListener.GetAccessMethod() == corev1.ServiceTypeClusterIP {
+		if contourutils.ServesListener(r.KafkaCluster, eListener) {
 			// create per ingressConfig services ClusterIP
 			ingressConfigs, defaultControllerName, err := util.GetIngressConfigs(r.KafkaCluster.Spec, eListener)
 			if err != nil {
 				return err
 			}
+			var reconcileObjects []runtime.Object
 			for name, ingressConfig := range ingressConfigs {
 				if !util.IsIngressConfigInUse(name, defaultControllerName, r.KafkaCluster, log) {
 					continue
@@ -105,47 +100,14 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 				}
 			}
 		} else if r.KafkaCluster.Spec.RemoveUnusedIngressResources {
-			// Cleaning up unused contour resources when ingress controller is not contour or externalListener access method is not ClusterIP
-			deletionCounter := 0
-			ctx := context.Background()
-			contourResourcesGVK := []schema.GroupVersionKind{
-				{
-					Version: corev1.SchemeGroupVersion.Version,
-					Group:   corev1.SchemeGroupVersion.Group,
-					Kind:    reflect.TypeOf(corev1.Service{}).Name(),
-				},
-				{
-					Version: corev1.SchemeGroupVersion.Version,
-					Group:   corev1.SchemeGroupVersion.Group,
-					Kind:    reflect.TypeOf(contour.HTTPProxy{}).Name(),
-				},
-			}
-			var contourResources unstructured.UnstructuredList
-			for _, gvk := range contourResourcesGVK {
-				contourResources.SetGroupVersionKind(gvk)
-
-				if err := r.List(ctx, &contourResources, client.InNamespace(r.KafkaCluster.GetNamespace()),
-					client.MatchingLabels(labelsForContourIngressWithoutEListenerName(r.KafkaCluster.Name))); err != nil {
-					return errors.Wrap(err, "error when getting list of envoy ingress resources for deletion")
-				}
-
-				for _, removeObject := range contourResources.Items {
-					if !strings.Contains(removeObject.GetLabels()[util.ExternalListenerLabelNameKey], eListener.Name) ||
-						util.ObjectManagedByClusterRegistry(&removeObject) ||
-						!removeObject.GetDeletionTimestamp().IsZero() {
-						continue
-					}
-					if err := r.Delete(ctx, &removeObject); client.IgnoreNotFound(err) != nil {
-						return errors.Wrap(err, "error when removing contour ingress resources")
-					}
-					log.V(1).Info(fmt.Sprintf("Deleted contour ingress '%s' resource '%s' for externalListener '%s'", gvk.Kind, removeObject.GetName(), eListener.Name))
-					deletionCounter++
-				}
-			}
-			if deletionCounter > 0 {
-				log.Info(fmt.Sprintf("Removed '%d' resources for contour ingress", deletionCounter))
-			}
+			unused = append(unused, eListener.Name)
 		}
+	}
+	// Cleaning up unused contour resources when ingress controller is not contour or externalListener access method is not ClusterIP
+	if err := r.DeleteUnusedIngress(log, "contour", unused, nil, labelsForContourIngressWithoutEListenerName(r.KafkaCluster.Name),
+		corev1.SchemeGroupVersion.WithKind("Service"),
+		contour.GroupVersion.WithKind("HTTPProxy")); err != nil {
+		return err
 	}
 
 	log.V(1).Info("Reconciled")
