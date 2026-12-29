@@ -179,9 +179,7 @@ test: generate fmt envtest-binaries ## Run all unit and integration tests.
 		-timeout 1h
 	cd properties && go test -coverprofile cover.out -cover -failfast -v -covermode=count ./pkg/... ./internal/...
 	@echo "Running tests in third_party/github.com/banzaicloud/operator-tools..."
-	cd third_party/github.com/banzaicloud/operator-tools && \
-	KUBEBUILDER_ASSETS=$$($(BIN_DIR)/setup-envtest --print path --bin-dir $(BIN_DIR) use $(ENVTEST_K8S_VERSION)) \
-	go test ./... -v -failfast
+	cd third_party/github.com/banzaicloud/operator-tools && go test ./... -v -failfast
 	@echo "Running tests in third_party/github.com/banzaicloud/k8s-objectmatcher..."
 	cd third_party/github.com/banzaicloud/k8s-objectmatcher && go test ./...
 	@echo "Running tests in third_party/github.com/banzaicloud/go-cruise-control..."
@@ -195,10 +193,7 @@ test-unit: ## Run unit tests across all modules without a Kubernetes control pla
 	packages=$$(go list ./... | grep -Fxv "$$integration") && \
 	go test -timeout 1h $$packages
 	go -C properties test ./pkg/... ./internal/...
-	cd third_party/github.com/banzaicloud/operator-tools && \
-	integration=$$(go list ./pkg/reconciler) && \
-	packages=$$(go list ./... | grep -Fxv "$$integration") && \
-	go test $$packages
+	go -C third_party/github.com/banzaicloud/operator-tools test ./...
 	go -C third_party/github.com/banzaicloud/k8s-objectmatcher test ./...
 	go -C third_party/github.com/banzaicloud/go-cruise-control test ./...
 	go -C tests/e2e test -tags= ./...
@@ -206,8 +201,7 @@ test-unit: ## Run unit tests across all modules without a Kubernetes control pla
 test-integration: envtest-binaries ## Run the integration suites with envtest.
 	KUBEBUILDER_ASSETS=$$("$(BIN_DIR)/setup-envtest" --print path --bin-dir "$(BIN_DIR)" use "$(ENVTEST_K8S_VERSION)") && \
 	export KUBEBUILDER_ASSETS && \
-	go test -count=1 -v -failfast -timeout 1h ./tests/integration/... && \
-	go -C third_party/github.com/banzaicloud/operator-tools test -count=1 -v -failfast ./pkg/reconciler
+	go test -count=1 -v -failfast -timeout 1h ./tests/integration/...
 
 # Run e2e tests. Set IMG_E2E to use a custom operator image; otherwise the chart default is used.
 test-e2e:
@@ -277,14 +271,7 @@ generate: bin/controller-gen gen-license-header ## Generate source code for APIs
 	cd api && $(CONTROLLER_GEN) object:headerFile=$(BOILERPLATE_DIR)/header.go.generated.txt paths="./..."
 	@echo "Running generate in third_party/github.com/banzaicloud/operator-tools..."
 	cd third_party/github.com/banzaicloud/operator-tools && \
-	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/secret/... && \
-	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/volume/... && \
-	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/prometheus/... && \
-	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/types/... && \
-	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/typeoverride/... && \
-	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/helm/...
-	@echo "Generating type documentation for operator-tools..."
-	cd third_party/github.com/banzaicloud/operator-tools && go run cmd/docs.go
+	$(CONTROLLER_GEN) object:headerFile=./hack/boilerplate.go.txt paths=./pkg/types/...
 
 .PHONY: check-diff
 check-diff: generate ## Check for uncommitted changes

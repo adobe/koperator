@@ -267,7 +267,7 @@ go test -v ./controllers/...
 Location: `tests/integration/`. These suites use `envtest` to start a local Kubernetes API server and etcd without running workloads.
 
 ```bash
-# Run first-party integration tests and the local operator-tools reconciler tests
+# Run the integration tests
 make test-integration
 
 # Run all first-party integration tests with envtest binaries available

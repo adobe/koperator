@@ -1,5 +1,0 @@
-apiVersion: v1
-appVersion: "3.7.1"
-description: A Helm chart to install Banzai Cloud logging-operator
-name: logging-operator
-version: 3.7.1
