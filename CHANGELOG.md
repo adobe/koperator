@@ -8,8 +8,19 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ## [Unreleased]
 
+### Deprecated
+
+- (ingress) `ingressControllerTargetPort` of an external listener is ignored: Envoy listens on the `anyCastPort`, and
+  Contour never used this setting. Remove it from your manifests. A later release removes the field (#457).
+
 ### Fixed
 
+- (ingress) The Service of Envoy forwards the `anyCastPort` to the port on which Envoy listens. Before, these connections
+  failed if `anyCastPort` and `ingressControllerTargetPort` (both 29092 by default) were different. The upgrade restarts
+  Envoy once in such a cluster, not the brokers. If Envoy cannot open an `anyCastPort` below 1024, use a higher one, or
+  set the sysctl `net.ipv4.ip_unprivileged_port_start` in `envoyConfig.podSecurityContext` (#457).
+- (webhook) The webhook checks the `anyCastPort`, on which Envoy listens, for a collision with the other ports of Envoy.
+  Before, it checked `ingressControllerTargetPort` (#457).
 - With `webhook.enabled=true`, the webhook no longer rejects `externalStartingPort: 0` with `NodePort`, where Kubernetes
   chooses the ports, and `externalStartingPort: -1`, which turns on TLS for Envoy and Contour (#463).
 - A Contour listener without `anyCastPort` uses the default port 29092. Before, it crashed each reconcile (#463).

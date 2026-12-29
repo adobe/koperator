@@ -119,11 +119,11 @@ func checkExternalListenerStartingPort(kafkaClusterSpec *banzaicloudv1beta1.Kafk
 				outOfRangeBrokerIDs = append(outOfRangeBrokerIDs, broker.Id)
 			}
 
-			if externalPort == extListener.GetIngressControllerTargetPort() {
-				collidingPortsBrokerIDs = append(collidingPortsBrokerIDs, broker.Id)
-			}
-
 			if kafkaClusterSpec.GetIngressController() == "envoy" {
+				// Envoy serves only the listeners with LoadBalancer. With NodePort, the anyCastPort has no effect.
+				if extListener.GetAccessMethod() == corev1.ServiceTypeLoadBalancer && externalPort == extListener.GetAnyCastPort() {
+					collidingPortsBrokerIDs = append(collidingPortsBrokerIDs, broker.Id)
+				}
 				if externalPort == kafkaClusterSpec.EnvoyConfig.GetEnvoyAdminPort() || externalPort == kafkaClusterSpec.EnvoyConfig.GetEnvoyHealthCheckPort() {
 					collidingPortsBrokerIDs = append(collidingPortsBrokerIDs, broker.Id)
 				}
@@ -138,8 +138,8 @@ func checkExternalListenerStartingPort(kafkaClusterSpec *banzaicloudv1beta1.Kafk
 
 		if len(collidingPortsBrokerIDs) > 0 {
 			errmsg := invalidExternalListenerStartingPortErrMsg + ": " + fmt.Sprintf("ExternalListener '%s' would generate external access port numbers ("+ //nolint:goconst
-				"externalStartingPort + Broker ID) that collide with either the envoy admin port ('%d'), the envoy health-check port ('%d'), or the ingressControllerTargetPort ('%d') for brokers %v",
-				extListener.Name, kafkaClusterSpec.EnvoyConfig.GetEnvoyAdminPort(), kafkaClusterSpec.EnvoyConfig.GetEnvoyHealthCheckPort(), extListener.GetIngressControllerTargetPort(), collidingPortsBrokerIDs)
+				"externalStartingPort + Broker ID) that collide with either the envoy admin port ('%d'), the envoy health-check port ('%d'), or the anyCastPort ('%d') for brokers %v",
+				extListener.Name, kafkaClusterSpec.EnvoyConfig.GetEnvoyAdminPort(), kafkaClusterSpec.EnvoyConfig.GetEnvoyHealthCheckPort(), extListener.GetAnyCastPort(), collidingPortsBrokerIDs)
 			fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("externalStartingPort"), extListener.ExternalStartingPort, errmsg)
 			allErrs = append(allErrs, fldErr)
 		}
@@ -147,7 +147,7 @@ func checkExternalListenerStartingPort(kafkaClusterSpec *banzaicloudv1beta1.Kafk
 	return allErrs
 }
 
-// checkTargetPortsCollisionForEnvoy checks if the IngressControllerTargetPort collides with the other container ports for envoy deployment
+// checkTargetPortsCollisionForEnvoy checks if the anyCastPort, on which Envoy listens, collides with the other container ports for envoy deployment
 func checkTargetPortsCollisionForEnvoy(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
 	if kafkaClusterSpec.GetIngressController() != "envoy" {
 		return nil
@@ -165,23 +165,37 @@ func checkTargetPortsCollisionForEnvoy(kafkaClusterSpec *banzaicloudv1beta1.Kafk
 	}
 
 	for i, extListener := range kafkaClusterSpec.ListenersConfig.ExternalListeners {
-		// the ingress controller target port only has impact while using LoadBalancer to access the Kafka cluster
+		// the anyCastPort only has impact while using LoadBalancer to access the Kafka cluster
 		if extListener.GetAccessMethod() != corev1.ServiceTypeLoadBalancer {
 			continue
 		}
 
-		if extListener.GetIngressControllerTargetPort() == ap {
-			errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
-				"ExternalListener '%s' uses an ingress controller target port number that collides with the envoy's admin port", extListener.Name)
-			fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("ingressControllerTargetPort"), extListener.GetIngressControllerTargetPort(), errmsg)
-			allErrs = append(allErrs, fldErr)
+		// Each Envoy of the listener can have its own ports. The merge changes its input, so it gets a copy.
+		ingressConfigs, _, err := util.GetIngressConfigs(*kafkaClusterSpec, *extListener.DeepCopy())
+		anyCastPortPath := field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("anyCastPort")
+		if err != nil {
+			allErrs = append(allErrs, field.InternalError(anyCastPortPath, err))
+			continue
+		}
+		collidesWith := func(port func(*banzaicloudv1beta1.EnvoyConfig) int32) bool {
+			for _, ingressConfig := range ingressConfigs {
+				if port(ingressConfig.EnvoyConfig) == extListener.GetAnyCastPort() {
+					return true
+				}
+			}
+			return false
 		}
 
-		if extListener.GetIngressControllerTargetPort() == hcp {
+		if collidesWith((*banzaicloudv1beta1.EnvoyConfig).GetEnvoyAdminPort) {
 			errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
-				"ExternalListener '%s' uses an ingress controller target port number that collides with the envoy's health-check port", extListener.Name)
-			fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("ingressControllerTargetPort"), extListener.GetIngressControllerTargetPort(), errmsg)
-			allErrs = append(allErrs, fldErr)
+				"ExternalListener '%s' uses an anyCastPort that collides with the envoy's admin port", extListener.Name)
+			allErrs = append(allErrs, field.Invalid(anyCastPortPath, extListener.GetAnyCastPort(), errmsg))
+		}
+
+		if collidesWith((*banzaicloudv1beta1.EnvoyConfig).GetEnvoyHealthCheckPort) {
+			errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
+				"ExternalListener '%s' uses an anyCastPort that collides with the envoy's health-check port", extListener.Name)
+			allErrs = append(allErrs, field.Invalid(anyCastPortPath, extListener.GetAnyCastPort(), errmsg))
 		}
 	}
 

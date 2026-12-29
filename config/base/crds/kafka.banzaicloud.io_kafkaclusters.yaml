@@ -23388,8 +23388,9 @@ spec:
                           type: string
                         ingressControllerTargetPort:
                           description: |-
-                            IngressControllerTargetPort defines the container port that the ingress controller uses for handling external traffic.
-                            If not defined, 29092 will be used as the default IngressControllerTargetPort value.
+                            IngressControllerTargetPort is ignored: Envoy listens on the anyCastPort.
+
+                            Deprecated: remove it from your manifests. A later release removes this field.
                           format: int32
                           maximum: 65535
                           minimum: 1024

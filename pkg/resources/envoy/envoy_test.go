@@ -25,11 +25,14 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 func TestReconcileDeletesUnusedIngress(t *testing.T) {
@@ -99,4 +102,36 @@ func TestReconcileKeepsIngressWithLabelOfUnusedListener(t *testing.T) {
 	var services corev1.ServiceList
 	require.NoError(t, c.List(t.Context(), &services))
 	require.Len(t, services.Items, len(configs))
+}
+
+func TestServiceForwardsToThePortsOfEnvoy(t *testing.T) {
+	t.Parallel()
+	for _, tlsEnabled := range []bool{true, false} {
+		cluster, listener := testKafkaCluster(tlsEnabled, testBrokerIDs...)
+		listener.AnyCastPort = util.Int32Pointer(9097)
+		config := v1beta1.IngressConfig{EnvoyConfig: &v1beta1.EnvoyConfig{}}
+		r := New(nil, cluster)
+		const name = util.IngressConfigGlobalName
+
+		var listening []int32
+		for _, l := range allListeners(parseRendered(t, GenerateEnvoyConfig(cluster, listener, config, name, name, logr.Discard()))) {
+			port, _, err := unstructured.NestedFloat64(l, "address", "socketAddress", "portValue")
+			require.NoError(t, err)
+			listening = append(listening, int32(port))
+		}
+		namedPorts := map[string]int32{}
+		for _, port := range r.deployment(logr.Discard(), listener, config, name, name).(*appsv1.Deployment).Spec.Template.Spec.Containers[0].Ports {
+			namedPorts[port.Name] = port.ContainerPort
+		}
+
+		ports := r.service(logr.Discard(), listener, config, name, name).(*corev1.Service).Spec.Ports
+		require.Contains(t, listening, int32(9097))
+		for _, port := range ports {
+			target := port.TargetPort.IntVal
+			if port.TargetPort.Type == intstr.String {
+				target = namedPorts[port.TargetPort.StrVal]
+			}
+			require.Contains(t, listening, target, "TLS %t: port %s of the Service", tlsEnabled, port.Name)
+		}
+	}
 }
