@@ -19,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -259,12 +258,6 @@ func (cc *cruiseControlScaler) IsReady(ctx context.Context) bool {
 	return status.Status.IsReady()
 }
 
-// IsUp returns true if Cruise Control is online.
-func (cc *cruiseControlScaler) IsUp(ctx context.Context) bool {
-	_, err := cc.client.State(ctx, api.StateRequestWithDefaults())
-	return err == nil
-}
-
 // UserTasks returns list of Result describing User Tasks from Cruise Control for the provided task IDs.
 func (cc *cruiseControlScaler) UserTasks(ctx context.Context, taskIDs ...string) ([]*Result, error) {
 	req := &api.UserTasksRequest{
@@ -437,138 +430,6 @@ func (cc *cruiseControlScaler) RemoveBrokersWithParams(ctx context.Context, para
 	}, nil
 }
 
-// AddBrokers requests Cruise Control to add the list of provided brokers to the Kafka cluster
-// by reassigning partition replicas to them.
-// Request returns an error if not all brokers are available in Cruise Control.
-func (cc *cruiseControlScaler) AddBrokers(ctx context.Context, brokerIDs ...string) (*Result, error) {
-	if len(brokerIDs) == 0 {
-		return nil, errors.New("no broker id(s) provided for add brokers request")
-	}
-
-	brokersToAdd, err := brokerIDsFromStringSlice(brokerIDs)
-	if err != nil {
-		cc.log.Error(err, "failed to cast broker IDs from string slice")
-		return nil, err
-	}
-
-	states := []KafkaBrokerState{KafkaBrokerAlive, KafkaBrokerNew}
-	availableBrokers, err := cc.BrokersWithState(ctx, states...)
-	if err != nil {
-		cc.log.Error(err, "failed to retrieve list of available brokers from Cruise Control")
-		return nil, err
-	}
-
-	availableBrokersMap := stringSliceToMap(availableBrokers)
-	unavailableBrokerIDs := make([]string, 0, len(brokerIDs))
-	for _, id := range brokerIDs {
-		if _, ok := availableBrokersMap[id]; !ok {
-			unavailableBrokerIDs = append(unavailableBrokerIDs, id)
-		}
-	}
-
-	if len(unavailableBrokerIDs) > 0 {
-		cc.log.Error(err, "there are offline brokers to be added", "broker(s)", unavailableBrokerIDs)
-		return nil, errors.New("not all brokers are available which are meant to be added to the Kafka cluster")
-	}
-
-	addBrokerReq := &api.AddBrokerRequest{
-		AllowCapacityEstimation: true,
-		BrokerIDs:               brokersToAdd,
-		DataFrom:                types.ProposalDataSourceValidWindows,
-		UseReadyDefaultGoals:    true,
-	}
-	addBrokerResp, err := cc.client.AddBroker(ctx, addBrokerReq)
-	if err != nil {
-		return &Result{
-			TaskID:             addBrokerResp.TaskID,
-			StartedAt:          addBrokerResp.Date,
-			ResponseStatusCode: addBrokerResp.StatusCode,
-			RequestURL:         addBrokerResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             addBrokerResp.TaskID,
-		StartedAt:          addBrokerResp.Date,
-		ResponseStatusCode: addBrokerResp.StatusCode,
-		RequestURL:         addBrokerResp.RequestURL,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
-}
-
-// RemoveBrokers requests Cruise Control to move partition replicase off from the provided brokers.
-// The broker list and operation properties can be added with the use of the params argument.
-func (cc *cruiseControlScaler) RemoveBrokers(ctx context.Context, brokerIDs ...string) (*Result, error) {
-	if len(brokerIDs) == 0 {
-		return nil, errors.New("no broker id(s) provided for remove brokers request")
-	}
-
-	clusterStateReq := api.KafkaClusterStateRequestWithDefaults()
-	clusterStateResp, err := cc.client.KafkaClusterState(ctx, clusterStateReq)
-	if err != nil {
-		return nil, err
-	}
-
-	brokersToRemove := make([]int32, 0, len(brokerIDs))
-	brokerStates := clusterStateResp.Result.KafkaBrokerState
-	for _, brokerID := range brokerIDs {
-		replicas, ok := brokerStates.ReplicaCountByBrokerID[brokerID]
-		if !ok || replicas <= 0 {
-			cc.log.Info("removing broker is skipped as it is either not available or has 0 partition replicas",
-				"broker_id", brokerID, "replicas", replicas)
-			continue
-		}
-		var bID int
-		bID, err = strconv.Atoi(brokerID)
-		if err != nil {
-			cc.log.Error(err, "failed to cast broker ID from string to integer", "broker_id", brokerID)
-			return nil, err
-		}
-		// Broker IDs are always within valid range for int32 conversion
-		if bID < 0 || bID > math.MaxInt32 {
-			err := fmt.Errorf("broker ID %d out of valid range for int32 conversion", bID)
-			cc.log.Error(err, "invalid broker ID detected", "broker_id", brokerID)
-			return nil, err
-		}
-		brokersToRemove = append(brokersToRemove, int32(bID))
-	}
-
-	if len(brokersToRemove) == 0 {
-		return &Result{
-			State: v1beta1.CruiseControlTaskCompleted,
-		}, nil
-	}
-
-	rmBrokerReq := &api.RemoveBrokerRequest{
-		AllowCapacityEstimation: true,
-		BrokerIDs:               brokersToRemove,
-		DataFrom:                types.ProposalDataSourceValidWindows,
-		UseReadyDefaultGoals:    true,
-	}
-	rmBrokerResp, err := cc.client.RemoveBroker(ctx, rmBrokerReq)
-
-	if err != nil {
-		return &Result{
-			TaskID:             rmBrokerResp.TaskID,
-			StartedAt:          rmBrokerResp.Date,
-			ResponseStatusCode: rmBrokerResp.StatusCode,
-			RequestURL:         rmBrokerResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             rmBrokerResp.TaskID,
-		StartedAt:          rmBrokerResp.Date,
-		ResponseStatusCode: rmBrokerResp.StatusCode,
-		RequestURL:         rmBrokerResp.RequestURL,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
-}
-
 func (cc *cruiseControlScaler) RebalanceWithParams(ctx context.Context, params map[string]string) (*Result, error) {
 	rebalanceReq := &api.RebalanceRequest{
 		AllowCapacityEstimation: true,
@@ -703,69 +564,6 @@ func parseBrokerIDsAndLogDirsToMap(brokerIDsAndLogDirs string) (map[int32][]stri
 	return brokerIDLogDirMap, nil
 }
 
-func (cc *cruiseControlScaler) KafkaClusterLoad(ctx context.Context) (*api.KafkaClusterLoadResponse, error) {
-	clusterLoadResp, err := cc.client.KafkaClusterLoad(ctx, api.KafkaClusterLoadRequestWithDefaults())
-	if err != nil {
-		return nil, err
-	}
-	return clusterLoadResp, nil
-}
-
-// RebalanceDisks performs a disk rebalance via Cruise Control for the provided list of brokers.
-func (cc *cruiseControlScaler) RebalanceDisks(ctx context.Context, brokerIDs ...string) (*Result, error) {
-	clusterLoadResp, err := cc.client.KafkaClusterLoad(ctx, api.KafkaClusterLoadRequestWithDefaults())
-	if err != nil {
-		return nil, err
-	}
-
-	brokerIDsMap := stringSliceToMap(brokerIDs)
-
-	brokersWithEmptyDisks := make([]int32, 0, len(brokerIDs))
-	for _, brokerStat := range clusterLoadResp.Result.Brokers {
-		if _, ok := brokerIDsMap[strconv.Itoa(int(brokerStat.Broker))]; !ok {
-			continue
-		}
-		for _, diskState := range brokerStat.DiskState {
-			if diskState.NumReplicas <= 0 && !diskState.DiskMB.Dead {
-				brokersWithEmptyDisks = append(brokersWithEmptyDisks, brokerStat.Broker)
-			}
-		}
-	}
-
-	if len(brokersWithEmptyDisks) == 0 {
-		return &Result{
-			State: v1beta1.CruiseControlTaskCompleted,
-		}, nil
-	}
-
-	rebalanceReq := &api.RebalanceRequest{
-		AllowCapacityEstimation:       true,
-		DestinationBrokerIDs:          brokersWithEmptyDisks,
-		DataFrom:                      types.ProposalDataSourceValidWindows,
-		UseReadyDefaultGoals:          true,
-		ExcludeRecentlyRemovedBrokers: true,
-	}
-	rebalanceResp, err := cc.client.Rebalance(ctx, rebalanceReq)
-	if err != nil {
-		return &Result{
-			TaskID:             rebalanceResp.TaskID,
-			StartedAt:          rebalanceResp.Date,
-			ResponseStatusCode: rebalanceResp.StatusCode,
-			RequestURL:         rebalanceResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             rebalanceResp.TaskID,
-		StartedAt:          rebalanceResp.Date,
-		ResponseStatusCode: rebalanceResp.StatusCode,
-		RequestURL:         rebalanceResp.RequestURL,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
-}
-
 // BrokersWithState returns a list of IDs for Kafka brokers which are available in Cruise Control
 // and have one of the expected states.
 func (cc *cruiseControlScaler) BrokersWithState(ctx context.Context, states ...KafkaBrokerState) ([]string, error) {
@@ -795,56 +593,16 @@ func (cc *cruiseControlScaler) BrokersWithState(ctx context.Context, states ...K
 	return brokersIDs, nil
 }
 
-// KafkaClusterState returns the state of the Kafka cluster
-func (cc *cruiseControlScaler) KafkaClusterState(ctx context.Context) (*types.KafkaClusterState, error) {
-	clusterStateReq := api.KafkaClusterStateRequestWithDefaults()
-	clusterStateResp, err := cc.client.KafkaClusterState(ctx, clusterStateReq)
+// PartitionReplicasByBroker returns the number of partition replicas for every broker in the Kafka cluster.
+func (cc *cruiseControlScaler) PartitionReplicasByBroker(ctx context.Context) (map[string]int32, error) {
+	resp, err := cc.client.KafkaClusterState(ctx, api.KafkaClusterStateRequestWithDefaults())
 	if err != nil {
 		return nil, err
 	}
-	return clusterStateResp.Result, nil
+	return resp.Result.KafkaBrokerState.ReplicaCountByBrokerID, nil
 }
 
-// PartitionReplicasByBroker returns the number of partition replicas for every broker in the Kafka cluster.
-func (cc *cruiseControlScaler) PartitionReplicasByBroker(ctx context.Context) (map[string]int32, error) {
-	replicas, _, err := cc.PartitionLeadersReplicasByBroker(ctx)
-	return replicas, err
-}
-
-// PartitionLeadersReplicasByBroker returns the partition replica and leader counts for every broker in the Kafka cluster.
-func (cc *cruiseControlScaler) PartitionLeadersReplicasByBroker(ctx context.Context) (brokerIDReplicaCounts map[string]int32, brokerIDLeaderCounts map[string]int32, err error) {
-	clusterStateReq := api.KafkaClusterStateRequestWithDefaults()
-	clusterStateResp, err := cc.client.KafkaClusterState(ctx, clusterStateReq)
-	if err != nil {
-		return nil, nil, err
-	}
-	return clusterStateResp.Result.KafkaBrokerState.ReplicaCountByBrokerID, clusterStateResp.Result.KafkaBrokerState.LeaderCountByBrokerID, nil
-}
-
-// BrokerWithLeastPartitionReplicas returns the ID of the broker which host the least partition replicas.
-func (cc *cruiseControlScaler) BrokerWithLeastPartitionReplicas(ctx context.Context) (string, error) {
-	var brokerWithLeastPartitionReplicas string
-
-	brokerPartitions, err := cc.PartitionReplicasByBroker(ctx)
-	if err != nil {
-		cc.log.Error(err, "could not retrieve partition map for brokers")
-		return brokerWithLeastPartitionReplicas, err
-	}
-	if len(brokerPartitions) == 0 {
-		return "", errors.New("no broker replica counts available for downscale selection")
-	}
-
-	replicaCount := int32(math.MaxInt32)
-	for brokerID, replica := range brokerPartitions {
-		if replicaCount > replica {
-			replicaCount = replica
-			brokerWithLeastPartitionReplicas = brokerID
-		}
-	}
-	return brokerWithLeastPartitionReplicas, nil
-}
-
-// LogDirsByBroker returns the ID of the broker which host the least partition replicas.
+// LogDirsByBroker returns the online and the offline log dirs of each broker.
 func (cc *cruiseControlScaler) LogDirsByBroker(ctx context.Context) (map[string]map[LogDirState][]string, error) {
 	resp, err := cc.client.KafkaClusterState(ctx, api.KafkaClusterStateRequestWithDefaults())
 	if err != nil {

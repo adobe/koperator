@@ -42,22 +42,11 @@ func NewMockFromCluster(context.Context, client.Client, *v1beta1.KafkaCluster) (
 func (m *mockKafkaClient) Open(context.Context) error { return nil }
 func (m *mockKafkaClient) Close() error               { return nil }
 
-func (m *mockKafkaClient) NumBrokers() int           { return 1 }
-func (m *mockKafkaClient) Brokers() map[int32]string { return map[int32]string{0: ""} }
-
-func (m *mockKafkaClient) DescribeCluster() ([]Broker, int32, error) {
-	return []Broker{{ID: 0}}, 0, nil
-}
+func (m *mockKafkaClient) NumBrokers() int { return 1 }
 
 func (m *mockKafkaClient) ActiveController(bool) (int32, error) { return -1, nil }
 
 func (m *mockKafkaClient) UnregisterBroker(int32) error { return nil }
-
-func (m *mockKafkaClient) ListTopics() (map[string]TopicDetail, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return maps.Clone(m.topics), nil
-}
 
 func (m *mockKafkaClient) GetTopic(ctx context.Context, name string) (*TopicDetail, error) {
 	if err := ctx.Err(); err != nil {
@@ -69,21 +58,6 @@ func (m *mockKafkaClient) GetTopic(ctx context.Context, name string) (*TopicDeta
 		return &topic, nil
 	}
 	return nil, nil
-}
-
-func (m *mockKafkaClient) DescribeTopic(name string) (*TopicMetadata, error) {
-	topic, err := m.GetTopic(context.Background(), name)
-	if err != nil {
-		return nil, err
-	}
-	if topic == nil {
-		return nil, errors.New("not found")
-	}
-	metadata := &TopicMetadata{Name: name}
-	for id := range topic.NumPartitions {
-		metadata.Partitions = append(metadata.Partitions, PartitionMetadata{ID: id})
-	}
-	return metadata, nil
 }
 
 func (m *mockKafkaClient) CreateTopic(opts *CreateTopicOptions) error {
@@ -98,7 +72,7 @@ func (m *mockKafkaClient) CreateTopic(opts *CreateTopicOptions) error {
 	return nil
 }
 
-func (m *mockKafkaClient) DeleteTopic(name string, _ bool) error {
+func (m *mockKafkaClient) DeleteTopic(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.topics[name]; !exists {

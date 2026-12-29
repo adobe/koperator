@@ -229,9 +229,8 @@ func TestKafkaTopicZooKeeperTeardownDeletesTopicThroughKafka(t *testing.T) {
 					calls = append(calls, "get")
 					return &kafkaclient.TopicDetail{NumPartitions: 1, ReplicationFactor: 1}, nil
 				},
-				deleteTopic: func(name string, wait bool) error {
+				deleteTopic: func(name string) error {
 					require.Equal(t, topic.Spec.Name, name)
-					require.True(t, wait)
 					calls = append(calls, "delete")
 					deleteAttempts++
 					if deleteAttempts == 1 {

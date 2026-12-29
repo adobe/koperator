@@ -17,27 +17,9 @@ package scale
 
 import (
 	"fmt"
-	"math"
-	"strconv"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
-
-func brokerIDsFromStringSlice(brokerIDs []string) ([]int32, error) {
-	brokers := make([]int32, len(brokerIDs))
-	for idx, id := range brokerIDs {
-		bid, err := strconv.Atoi(id)
-		if err != nil {
-			return nil, err
-		}
-		// Broker IDs are always within valid range for int32 conversion
-		if bid < 0 || bid > math.MaxInt32 {
-			return nil, fmt.Errorf("broker ID %d out of valid range for int32 conversion", bid)
-		}
-		brokers[idx] = int32(bid)
-	}
-	return brokers, nil
-}
 
 func CruiseControlURLFromKafkaCluster(instance *v1beta1.KafkaCluster) string {
 	if instance == nil {
@@ -67,14 +49,6 @@ func cruiseControlURL(endpoint string, secure bool) string {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://%s/%s", scheme, endpoint, "kafkacruisecontrol")
-}
-
-func stringSliceToMap(s []string) map[string]bool {
-	brokerIDsMap := make(map[string]bool, len(s))
-	for _, id := range s {
-		brokerIDsMap[id] = true
-	}
-	return brokerIDsMap
 }
 
 func kafkaBrokerStatesToMap(states ...KafkaBrokerState) map[KafkaBrokerState]bool {

@@ -282,7 +282,7 @@ func TestDeleteUserACLsDoesNotReplayLostReply(t *testing.T) {
 	t.Cleanup(cluster.Close)
 	client := openTestClient(t, cluster)
 	// Warm the broker connection before injecting a lost reply.
-	_, _, err := client.DescribeCluster()
+	_, _, err := client.PartitionHealth()
 	require.NoError(t, err)
 	var requests atomic.Int32
 	cluster.ControlKey(int16(kmsg.DeleteACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {

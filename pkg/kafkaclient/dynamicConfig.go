@@ -77,7 +77,7 @@ func (k *kafkaClient) DescribePerBrokerConfig(brokerID int32, keys []string) ([]
 }
 
 func (k *kafkaClient) requireBroker(brokerID int32) error {
-	if !slices.ContainsFunc(k.brokers, func(broker Broker) bool { return broker.ID == brokerID }) {
+	if !slices.Contains(k.brokers, brokerID) {
 		return errorfactory.New(errorfactory.BrokersNotReady{}, errors.New("brokerNotReady"), fmt.Sprintf("could not get %d broker", brokerID))
 	}
 	return nil

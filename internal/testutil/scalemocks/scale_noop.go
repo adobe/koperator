@@ -18,9 +18,6 @@ package scalemocks
 import (
 	"context"
 
-	api "github.com/banzaicloud/go-cruise-control/pkg/api"
-	cctypes "github.com/banzaicloud/go-cruise-control/pkg/types"
-
 	v1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/scale"
 )
@@ -30,7 +27,6 @@ import (
 type noopCruiseControlScaler struct{}
 
 func (n *noopCruiseControlScaler) IsReady(ctx context.Context) bool { return false }
-func (n *noopCruiseControlScaler) IsUp(ctx context.Context) bool    { return false }
 
 func (n *noopCruiseControlScaler) Status(ctx context.Context) (scale.StatusTaskResult, error) {
 	// Report CC components as not ready without error
@@ -50,10 +46,6 @@ func (n *noopCruiseControlScaler) StatusTask(ctx context.Context, taskId string)
 
 func (n *noopCruiseControlScaler) UserTasks(ctx context.Context, taskIDs ...string) ([]*scale.Result, error) {
 	return []*scale.Result{}, nil
-}
-
-func (n *noopCruiseControlScaler) AddBrokers(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
-	return &scale.Result{State: v1beta1.CruiseControlTaskActive}, nil
 }
 
 func (n *noopCruiseControlScaler) AddBrokersWithParams(ctx context.Context, params map[string]string) (*scale.Result, error) {
@@ -76,15 +68,7 @@ func (n *noopCruiseControlScaler) DropRecentlyRemovedBrokers(ctx context.Context
 	return nil
 }
 
-func (n *noopCruiseControlScaler) RemoveBrokers(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
-	return &scale.Result{State: v1beta1.CruiseControlTaskActive}, nil
-}
-
 func (n *noopCruiseControlScaler) RemoveDisksWithParams(ctx context.Context, params map[string]string) (*scale.Result, error) {
-	return &scale.Result{State: v1beta1.CruiseControlTaskActive}, nil
-}
-
-func (n *noopCruiseControlScaler) RebalanceDisks(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
 	return &scale.Result{State: v1beta1.CruiseControlTaskActive}, nil
 }
 
@@ -92,24 +76,12 @@ func (n *noopCruiseControlScaler) BrokersWithState(ctx context.Context, states .
 	return []string{}, nil
 }
 
-func (n *noopCruiseControlScaler) KafkaClusterState(ctx context.Context) (*cctypes.KafkaClusterState, error) {
-	return &cctypes.KafkaClusterState{}, nil
-}
-
 func (n *noopCruiseControlScaler) PartitionReplicasByBroker(ctx context.Context) (map[string]int32, error) {
 	return map[string]int32{}, nil
 }
 
-func (n *noopCruiseControlScaler) BrokerWithLeastPartitionReplicas(ctx context.Context) (string, error) {
-	return "", nil
-}
-
 func (n *noopCruiseControlScaler) LogDirsByBroker(ctx context.Context) (map[string]map[scale.LogDirState][]string, error) {
 	return map[string]map[scale.LogDirState][]string{}, nil
-}
-
-func (n *noopCruiseControlScaler) KafkaClusterLoad(ctx context.Context) (*api.KafkaClusterLoadResponse, error) {
-	return &api.KafkaClusterLoadResponse{}, nil
 }
 
 // NewNoopCruiseControlScaler returns a singleton-ish no-op scaler instance.

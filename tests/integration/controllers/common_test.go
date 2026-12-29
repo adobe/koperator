@@ -185,13 +185,11 @@ func getMockedKafkaClientForCluster(kafkaCluster *banzaicloudv1beta1.KafkaCluste
 	return mockKafkaClient, func() { _ = mockKafkaClient.Close() }
 }
 
+// resetMockKafkaClient makes the next client of the cluster start without topics and ACLs.
 func resetMockKafkaClient(kafkaCluster *banzaicloudv1beta1.KafkaCluster) {
-	// delete all topics
-	mockKafkaClient, _ := getMockedKafkaClientForCluster(kafkaCluster)
-	topics, _ := mockKafkaClient.ListTopics()
-	for topicName := range topics {
-		_ = mockKafkaClient.DeleteTopic(topicName, false)
-	}
+	mockKafkaClientsMu.Lock()
+	defer mockKafkaClientsMu.Unlock()
+	delete(mockKafkaClients, types.NamespacedName{Name: kafkaCluster.Name, Namespace: kafkaCluster.Namespace})
 }
 
 func newScaleFactoryForCluster(

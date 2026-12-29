@@ -28,7 +28,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -163,12 +162,6 @@ func StringSliceRemove(list []string, s string) []string {
 		}
 	}
 	return list
-}
-
-func AreStringSlicesIdentical(a, b []string) bool {
-	sort.Strings(a)
-	sort.Strings(b)
-	return reflect.DeepEqual(a, b)
 }
 
 // returns the union of the ids of the configured (Spec.Brokers) and the running (BrokerState) brokers

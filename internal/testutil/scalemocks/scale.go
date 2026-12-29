@@ -29,8 +29,6 @@ import (
 	context "context"
 	reflect "reflect"
 
-	api "github.com/banzaicloud/go-cruise-control/pkg/api"
-	types "github.com/banzaicloud/go-cruise-control/pkg/types"
 	scale "github.com/banzaicloud/koperator/pkg/scale"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -59,26 +57,6 @@ func (m *MockCruiseControlScaler) EXPECT() *MockCruiseControlScalerMockRecorder 
 	return m.recorder
 }
 
-// AddBrokers mocks base method.
-func (m *MockCruiseControlScaler) AddBrokers(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
-	m.ctrl.T.Helper()
-	varargs := []any{ctx}
-	for _, a := range brokerIDs {
-		varargs = append(varargs, a)
-	}
-	ret := m.ctrl.Call(m, "AddBrokers", varargs...)
-	ret0, _ := ret[0].(*scale.Result)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// AddBrokers indicates an expected call of AddBrokers.
-func (mr *MockCruiseControlScalerMockRecorder) AddBrokers(ctx any, brokerIDs ...any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx}, brokerIDs...)
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddBrokers", reflect.TypeOf((*MockCruiseControlScaler)(nil).AddBrokers), varargs...)
-}
-
 // AddBrokersWithParams mocks base method.
 func (m *MockCruiseControlScaler) AddBrokersWithParams(ctx context.Context, params map[string]string) (*scale.Result, error) {
 	m.ctrl.T.Helper()
@@ -92,21 +70,6 @@ func (m *MockCruiseControlScaler) AddBrokersWithParams(ctx context.Context, para
 func (mr *MockCruiseControlScalerMockRecorder) AddBrokersWithParams(ctx, params any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddBrokersWithParams", reflect.TypeOf((*MockCruiseControlScaler)(nil).AddBrokersWithParams), ctx, params)
-}
-
-// BrokerWithLeastPartitionReplicas mocks base method.
-func (m *MockCruiseControlScaler) BrokerWithLeastPartitionReplicas(ctx context.Context) (string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "BrokerWithLeastPartitionReplicas", ctx)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// BrokerWithLeastPartitionReplicas indicates an expected call of BrokerWithLeastPartitionReplicas.
-func (mr *MockCruiseControlScalerMockRecorder) BrokerWithLeastPartitionReplicas(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BrokerWithLeastPartitionReplicas", reflect.TypeOf((*MockCruiseControlScaler)(nil).BrokerWithLeastPartitionReplicas), ctx)
 }
 
 // BrokersWithState mocks base method.
@@ -162,50 +125,6 @@ func (mr *MockCruiseControlScalerMockRecorder) IsReady(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsReady", reflect.TypeOf((*MockCruiseControlScaler)(nil).IsReady), ctx)
 }
 
-// IsUp mocks base method.
-func (m *MockCruiseControlScaler) IsUp(ctx context.Context) bool {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsUp", ctx)
-	ret0, _ := ret[0].(bool)
-	return ret0
-}
-
-// IsUp indicates an expected call of IsUp.
-func (mr *MockCruiseControlScalerMockRecorder) IsUp(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsUp", reflect.TypeOf((*MockCruiseControlScaler)(nil).IsUp), ctx)
-}
-
-// KafkaClusterLoad mocks base method.
-func (m *MockCruiseControlScaler) KafkaClusterLoad(ctx context.Context) (*api.KafkaClusterLoadResponse, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "KafkaClusterLoad", ctx)
-	ret0, _ := ret[0].(*api.KafkaClusterLoadResponse)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// KafkaClusterLoad indicates an expected call of KafkaClusterLoad.
-func (mr *MockCruiseControlScalerMockRecorder) KafkaClusterLoad(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "KafkaClusterLoad", reflect.TypeOf((*MockCruiseControlScaler)(nil).KafkaClusterLoad), ctx)
-}
-
-// KafkaClusterState mocks base method.
-func (m *MockCruiseControlScaler) KafkaClusterState(ctx context.Context) (*types.KafkaClusterState, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "KafkaClusterState", ctx)
-	ret0, _ := ret[0].(*types.KafkaClusterState)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// KafkaClusterState indicates an expected call of KafkaClusterState.
-func (mr *MockCruiseControlScalerMockRecorder) KafkaClusterState(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "KafkaClusterState", reflect.TypeOf((*MockCruiseControlScaler)(nil).KafkaClusterState), ctx)
-}
-
 // LogDirsByBroker mocks base method.
 func (m *MockCruiseControlScaler) LogDirsByBroker(ctx context.Context) (map[string]map[scale.LogDirState][]string, error) {
 	m.ctrl.T.Helper()
@@ -236,26 +155,6 @@ func (mr *MockCruiseControlScalerMockRecorder) PartitionReplicasByBroker(ctx any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PartitionReplicasByBroker", reflect.TypeOf((*MockCruiseControlScaler)(nil).PartitionReplicasByBroker), ctx)
 }
 
-// RebalanceDisks mocks base method.
-func (m *MockCruiseControlScaler) RebalanceDisks(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
-	m.ctrl.T.Helper()
-	varargs := []any{ctx}
-	for _, a := range brokerIDs {
-		varargs = append(varargs, a)
-	}
-	ret := m.ctrl.Call(m, "RebalanceDisks", varargs...)
-	ret0, _ := ret[0].(*scale.Result)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// RebalanceDisks indicates an expected call of RebalanceDisks.
-func (mr *MockCruiseControlScalerMockRecorder) RebalanceDisks(ctx any, brokerIDs ...any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx}, brokerIDs...)
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RebalanceDisks", reflect.TypeOf((*MockCruiseControlScaler)(nil).RebalanceDisks), varargs...)
-}
-
 // RebalanceWithParams mocks base method.
 func (m *MockCruiseControlScaler) RebalanceWithParams(ctx context.Context, params map[string]string) (*scale.Result, error) {
 	m.ctrl.T.Helper()
@@ -269,26 +168,6 @@ func (m *MockCruiseControlScaler) RebalanceWithParams(ctx context.Context, param
 func (mr *MockCruiseControlScalerMockRecorder) RebalanceWithParams(ctx, params any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RebalanceWithParams", reflect.TypeOf((*MockCruiseControlScaler)(nil).RebalanceWithParams), ctx, params)
-}
-
-// RemoveBrokers mocks base method.
-func (m *MockCruiseControlScaler) RemoveBrokers(ctx context.Context, brokerIDs ...string) (*scale.Result, error) {
-	m.ctrl.T.Helper()
-	varargs := []any{ctx}
-	for _, a := range brokerIDs {
-		varargs = append(varargs, a)
-	}
-	ret := m.ctrl.Call(m, "RemoveBrokers", varargs...)
-	ret0, _ := ret[0].(*scale.Result)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// RemoveBrokers indicates an expected call of RemoveBrokers.
-func (mr *MockCruiseControlScalerMockRecorder) RemoveBrokers(ctx any, brokerIDs ...any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx}, brokerIDs...)
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveBrokers", reflect.TypeOf((*MockCruiseControlScaler)(nil).RemoveBrokers), varargs...)
 }
 
 // RemoveBrokersWithParams mocks base method.

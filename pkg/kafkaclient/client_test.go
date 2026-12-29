@@ -39,7 +39,7 @@ func TestOpen(t *testing.T) {
 	t.Cleanup(cluster.Close)
 	client := openTestClient(t, cluster)
 	require.Equal(t, 1, client.NumBrokers())
-	require.Equal(t, map[int32]string{0: cluster.ListenAddrs()[0]}, client.Brokers())
+	require.Equal(t, []int32{0}, client.(*kafkaClient).brokers)
 }
 
 func TestOpenUnreachable(t *testing.T) {
@@ -263,7 +263,7 @@ func TestOpenRediscoversAnUnreachableController(t *testing.T) {
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], OperationTimeout: 2})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	require.NoError(t, client.Open(t.Context()))
-	require.Equal(t, map[int32]string{0: cluster.ListenAddrs()[0]}, client.Brokers())
+	require.Equal(t, []int32{0}, client.(*kafkaClient).brokers)
 }
 
 func TestOpenRejectsIncompleteControllerReply(t *testing.T) {
@@ -329,10 +329,10 @@ func TestCloseAndReopen(t *testing.T) {
 	t.Cleanup(cluster.Close)
 	client := openTestClient(t, cluster)
 	require.NoError(t, client.Close())
-	_, err := client.ListTopics()
+	_, _, err := client.PartitionHealth()
 	require.Error(t, err)
 	require.NoError(t, client.Open(t.Context()))
-	_, err = client.ListTopics()
+	_, _, err = client.PartitionHealth()
 	require.NoError(t, err)
 }
 

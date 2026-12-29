@@ -346,7 +346,7 @@ if err != nil {
 defer close()
 
 // Use client methods
-topics, err := client.ListTopics()
+topic, err := client.GetTopic(ctx, "my-topic")
 ```
 
 ### Owner Reference Cleanup in Tests
