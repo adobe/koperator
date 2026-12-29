@@ -106,7 +106,9 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 			gomega.Expect(strings.Fields(subjects)).NotTo(gomega.ContainElement(tenantNamespace))
 		})
 
-		requireCreatingKafkaCluster(tenant, "../../config/samples/kraft/simplekafkacluster_kraft.yaml", "")
+		requireEnvoyCertificateAndHostnames(tenant, 100, 101, 102)
+		requireCreatingKafkaCluster(tenant, "../../config/samples/kraft/simplekafkacluster_kraft.yaml", addEnvoyListener)
+		requireMessagesThroughEnvoy(tenant, 100, 101, 102)
 
 		testKRaftBrokerScaling()
 
@@ -135,6 +137,9 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 		})
 
 		testBrokerRecovery("100")
+
+		// The scaling, the rolling upgrade and the recovery changed the brokers behind Envoy.
+		requireMessagesThroughEnvoy(tenant, 100, 101, 102)
 
 		ginkgo.It("Running the operator without permission errors", func() {
 			logs := kubectl(admin, "logs", "deployment/"+release+"-operator", "--all-containers")

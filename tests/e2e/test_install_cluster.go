@@ -19,6 +19,8 @@ import (
 	"github.com/gruntwork-io/terratest/modules/k8s"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
+
+	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
 func testInstallZookeeperCluster() bool {
@@ -36,7 +38,7 @@ func testInstallZookeeperCluster() bool {
 	})
 }
 
-func testInstallKafkaCluster(kafkaClusterManifestPath, readOnlyConfig string) bool { //nolint:unparam // Note: respecting Ginkgo testing interface by returning bool.
+func testInstallKafkaCluster(kafkaClusterManifestPath string, change func(*v1beta1.KafkaCluster)) bool { //nolint:unparam // Note: respecting Ginkgo testing interface by returning bool.
 	return ginkgo.When("Installing Kafka cluster", func() {
 		var kubectlOptions k8s.KubectlOptions
 		var err error
@@ -47,6 +49,6 @@ func testInstallKafkaCluster(kafkaClusterManifestPath, readOnlyConfig string) bo
 		})
 
 		kubectlOptions.Namespace = koperatorLocalHelmDescriptor.Namespace
-		requireCreatingKafkaCluster(kubectlOptions, kafkaClusterManifestPath, readOnlyConfig)
+		requireCreatingKafkaCluster(kubectlOptions, kafkaClusterManifestPath, change)
 	})
 }

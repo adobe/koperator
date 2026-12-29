@@ -6,7 +6,7 @@ metadata:
 spec:
   clusterRef:
     name: kafka
-    namespace: kafka
+    namespace: {{or .Namespace "kafka"}}
   name: {{ .TopicName }}
   partitions: {{or .Partition 2}}
   replicationFactor: {{or .ReplicationFactor 2}}

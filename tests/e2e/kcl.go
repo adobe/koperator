@@ -299,7 +299,7 @@ func producingMessagesInternally(kubectlOptions k8s.KubectlOptions, internalKafk
 	if tlsSecretName != "" {
 		args = append(args, kclTLSOptions()...)
 	}
-	args = append(args, "produce", topicName)
+	args = append(args, "produce", topicName, "--delivery-timeout", kclProduceTimeout.String())
 
 	// The record is piped in as stdin rather than interpolated into a shell command, so a message
 	// containing spaces or shell metacharacters (the tests produce a timestamp) cannot be mangled.

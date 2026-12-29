@@ -31,14 +31,14 @@ import (
 )
 
 // requireCreatingKafkaCluster creates a KafkaCluster and
-// checks the success of that operation.
-func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath, readOnlyConfig string) {
+// checks the success of that operation. If change is not nil, it adapts the cluster of the manifest first.
+func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath string, change func(*v1beta1.KafkaCluster)) {
 	ginkgo.It("Deploying a KafkaCluster", func() {
 		ginkgo.By("Checking existing KafkaClusters")
 		switch {
 		case isExistingK8SResource(kubectlOptions, kafkaKind, kafkaClusterName):
 			ginkgo.By(fmt.Sprintf("KafkaCluster %s already exists\n", kafkaClusterName))
-		case readOnlyConfig == "":
+		case change == nil:
 			ginkgo.By("Deploying a KafkaCluster")
 			applyK8sResourceManifest(kubectlOptions, manifestPath)
 		default:
@@ -46,7 +46,7 @@ func requireCreatingKafkaCluster(kubectlOptions k8s.KubectlOptions, manifestPath
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var cluster v1beta1.KafkaCluster
 			gomega.Expect(yaml.Unmarshal(raw, &cluster)).To(gomega.Succeed())
-			cluster.Spec.ReadOnlyConfig += "\n" + readOnlyConfig
+			change(&cluster)
 			manifest, err := yaml.Marshal(cluster)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			// The operator can be ready a moment before its Service routes to the webhook.
