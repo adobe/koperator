@@ -74,7 +74,11 @@ To complete this guide, you will need a Kubernetes 1.35.0+ cluster (with a sugge
 
 #### Install ZooKeeper
 
-The version of Kafka that is installed by the operator requires Apache ZooKeeper. You'll need to deploy a ZooKeeper cluster if you don’t already have one.
+The sample cluster of this quick start uses Apache ZooKeeper. Deploy a ZooKeeper cluster if you don't already have one.
+
+A Kafka cluster in KRaft mode needs no ZooKeeper. To use KRaft, skip this step, and create the cluster from
+[`simplekafkacluster_kraft.yaml`](config/samples/kraft/simplekafkacluster_kraft.yaml) instead of `simplekafkacluster.yaml`.
+See [KRaft](https://opensource.adobe.com/koperator/docs/kraft/).
 
 1. Install ZooKeeper using [Pravega’s Zookeeper Operator](https://github.com/pravega/zookeeper-operator).
 
@@ -195,18 +199,18 @@ spec:
 EOF
 ```
 
-1. If SSL encryption is disabled for Kafka, you can use the following commands to send and receive messages within a Kubernetes cluster.
+1. If SSL encryption is disabled for Kafka, you can use the following commands to send and receive messages within a Kubernetes cluster. For the KRaft sample, use `kafka-headless:29092` as the address.
 
 To send messages, run this command and type your test messages:
 
 ```sh
-kubectl -n kafka run kafka-producer -it --image=adobe/kafka:2.13-3.9.1 --rm=true --restart=Never -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-headless:29092 --topic my-topic
+kubectl -n kafka run kafka-producer -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 --rm=true --restart=Never -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-all-broker:29092 --topic my-topic
 ```
 
 To receive messages, run the following command:
 
 ```sh
-kubectl -n kafka run kafka-consumer -it --image=adobe/kafka:2.13-3.9.1 --rm=true --restart=Never -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-headless:29092 --topic my-topic --from-beginning
+kubectl -n kafka run kafka-consumer -it --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 --rm=true --restart=Never -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-all-broker:29092 --topic my-topic --from-beginning
 ```
 
 ## Documentation

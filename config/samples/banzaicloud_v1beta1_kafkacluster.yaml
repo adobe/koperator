@@ -15,12 +15,12 @@ spec:
   #   - name: "remote-debug"
   #     containerPort: 5005
   #     protocol: "TCP"
-  # Specify the usable ingress controller, only envoy and istioingress supported can be left blank
+  # Specify the ingress controller for the external listeners: envoy, which is the default, or contour
   ingressController: "envoy"
   # Specify the zookeeper addresses where the Kafka should store it's metadata
   # This configuration has no impact if the KafkaCluster is under KRaft mode
   zkAddresses:
-    - "zookeeper-client.zookeeper:2181"
+    - "zookeeper-server-client.zookeeper:2181"
   # Specify the zookeeper path where the Kafka related metadatas should be placed
   # By default it is bound to "/" and can be left blank
   # This configuration has no impact if the KafkaCluster is under KRaft mode
@@ -39,7 +39,7 @@ spec:
 
   # Specify the Kafka Broker related settings
   # clusterImage can specify the whole kafkacluster image in one place
-  #clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.1
+  #clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12" # renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
 
   #clusterWideConfig specifies the cluster-wide kafka config cluster wide, all these can be overridden per-broker
   #clusterWideConfig: |
@@ -51,21 +51,20 @@ spec:
   #  auto.create.topics.enable=false
 
   #rollingUpgradeConfig specifies the rolling upgrade config for the cluster
-  #rollingUpgradeConfig:
+  rollingUpgradeConfig:
+    # failureThreshold controls how many failures the cluster can tolerate during a rolling upgrade. Once the number of
+    # failures reaches this threshold a rolling upgrade flow stops. The number of failures is computed as the sum of
+    # distinct broker replicas with either offline replicas or out of sync replicas and the number of alerts triggered by
+    # alerts with 'rollingupgrade'
+    failureThreshold: 1
 
-  # failureThreshold controls how many failures the cluster can tolerate during a rolling upgrade. Once the number of
-  # failures reaches this threshold a rolling upgrade flow stops. The number of failures is computed as the sum of
-  #	distinct broker replicas with either offline replicas or out of sync replicas and the number of alerts triggered by
-  #	alerts with 'rollingupgrade'
-  #  failureThreshold: 1
-
-  # concurrentBrokerRestartCountPerRack controls how many brokers can be restarted in parallel during a rolling upgrade. If
-  # it is set to a value greater than 1, the operator will restart up to that amount of brokers in parallel, if the
-  # brokers are within the same AZ (as specified by "broker.rack" in broker read-only configs). Since using Kafka broker
-  # racks spreads out the replicas, we know that restarting multiple brokers in the same rack will not cause more than
-  # 1/Nth of the replicas of a topic-partition to be unavailable at the same time, where N is the number of racks used.
-  # This is a safe way to speed up the rolling upgrade.
-  #  concurrentBrokerRestartCountPerRack: 1
+    # concurrentBrokerRestartCountPerRack controls how many brokers can be restarted in parallel during a rolling upgrade. If
+    # it is set to a value greater than 1, the operator will restart up to that amount of brokers in parallel, if the
+    # brokers are within the same AZ (as specified by "broker.rack" in broker read-only configs). Since using Kafka broker
+    # racks spreads out the replicas, we know that restarting multiple brokers in the same rack will not cause more than
+    # 1/Nth of the replicas of a topic-partition to be unavailable at the same time, where N is the number of racks used.
+    # This is a safe way to speed up the rolling upgrade.
+    concurrentBrokerRestartCountPerRack: 1
 
   # brokerConfigGroups specifies multiple broker configs with unique name
   brokerConfigGroups:
@@ -182,7 +181,7 @@ spec:
         cruise.control.metrics.topic.min.insync.replicas=1
       brokerConfig:
         # Docker image used by the operator to create the Broker with id 0
-        #image: "ghcr.io/adobe/koperator/kafka:2.13-3.9.1
+        #image: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12" # renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
         # resourceRequirements works exactly like Container resources, the user can specify the limit and the requests
         # through this property
         #resourceRequirements:
@@ -253,24 +252,24 @@ spec:
         #volumeMounts:
         #  - mountPath: "/opt/kafka/libs/extra-jars"
         #    name: "jars"
-    - image: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12" # renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
-      id: 1
-      config: |
+    - id: 1
+      readOnlyConfig: |
         auto.create.topics.enable=false
-      storageConfigs:
-        - mountPath: "/kafka-logs"
-          pvcSpec:
-            accessModes:
-              - ReadWriteOnce
-            resources:
-              requests:
-                storage: 10Gi
       brokerConfig:
+        image: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12" # renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
+        storageConfigs:
+          - mountPath: "/kafka-logs"
+            pvcSpec:
+              accessModes:
+                - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 10Gi
         # BrokerIngressMapping allows to set specific ingress to a specific broker mappings.
         # If left empty, all broker will inherit the default one specified under external listeners config
         # Only used when ExternalListeners.Config is populated
         brokerIngressMapping:
-          - " ingress-az1"
+          - "ingress-az1"
     - id: 2
       readOnlyConfig: |
         auto.create.topics.enable=false
@@ -306,8 +305,9 @@ spec:
         config:
           # defaultIngressConfig describes which ingress configuration to use
           # when non set on the brokerIngressMapping field inside BrokerConfig
-          defaultIngressConfig: "az2"
-          # ingressConfig bundles the two available ingress configuration envoy and istio ingress
+          defaultIngressConfig: "ingress-az2"
+          # ingressConfig holds the ingress configurations by name. Each has an envoyConfig, or a contourIngressConfig when
+          # ingressController is contour
           ingressConfig:
             # Ingress config name should be unique per external listener
             ingress-az1:
@@ -363,49 +363,18 @@ spec:
                 # tolerations can be specified, which set the pod's tolerations
                 # tolerations:
                 # annotations defines the annotations placed on the envoy ingress controller deployment
-                annotations: az1
+                annotations:
+                  zone: "az1"
                 # If specified and supported by the platform, traffic through the
                 # cloud-provider load-balancer will be restricted to the specified client
                 # IPs. This field will be ignored if the
                 # cloud-provider does not support the feature."
                 # More info: https://kubernetes.io/docs/tasks/access-application-cluster/configure-cloud-provider-firewall/
                 # loadBalancerSourceRanges:
-            ingress-az1-istio:
-              istioIngressConfig:
-                # annotations can be used to place annotations on the istio ingress controller deployment
-                annotations: istio-az1
-                # resourceRequirements works exactly like Container resources, the user can specify the limit and the requests
-                # through this property
-                # resourceRequirements:
-                #  limits:
-                #    memory: "300Mi"
-                #    cpu: "200m"
-                #  requests:
-                #    memory: "300Mi"
-                #    cpu: "200m"
-                #  replicas describes how many pods will be used for the created envoy proxy
-                #  replicas: 1
-
-                # nodeSelector can be specified, which set the pod to fit on a node
-                # nodeSelector:
-
-                # tolerations can be specified, which set the pod's tolerations
-                # tolerations:
-
-                # allows to set the created gateway configuration
-                # gatewayConfig:
-
-                # annotations will be placed on the created virtual service
-                # virtualServiceAnnotations:
-
-                # annotations defines the annotations placed on the envoy ingress controller deployment
-                # annotations:
-
-                # If specified and supported by the platform, this will restrict traffic through the cloud-provider
-                # load-balancer will be restricted to the specified client IPs. This field will be ignored if the
-                # cloud-provider does not support the feature."
-                # More info: https://kubernetes.io/docs/tasks/access-application-cluster/configure-cloud-provider-firewall/
-                # loadBalancerSourceRanges:
+            ingress-az2:
+              envoyConfig:
+                annotations:
+                  zone: "az2"
     # internalListeners specifies settings required to access kafka externally
     internalListeners:
       # type defines the used security type ssl, plaintext, sasl_plaintext, sasl_ssl
