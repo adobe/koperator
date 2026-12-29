@@ -302,7 +302,7 @@ func installK8sCRDs(kubectlOptions k8s.KubectlOptions, crdManifestPaths ...strin
 
 // k8sObjectFromResourceManifest returns the K8s object meta from the
 // specified resource manifest.
-func k8sObjectFromResourceManifest(resourceManifest []byte) (*unstructured.Unstructured, error) { //nolint:unused // Note: this might come in handy for manual K8s resource operations.
+func k8sObjectFromResourceManifest(resourceManifest []byte) (*unstructured.Unstructured, error) {
 	unstructured := new(unstructured.Unstructured)
 	err := yaml.Unmarshal(resourceManifest, &unstructured)
 	if err != nil {
@@ -319,7 +319,7 @@ func k8sObjectFromResourceManifest(resourceManifest []byte) (*unstructured.Unstr
 // k8sResourcesFromManifest splits the specified YAML manifest to separate resource
 // manifests based on the --- YAML node delimiter and also trims the results for
 // the delimiter and the leading or trailing whitespaces.
-func k8sResourcesFromManifest(manifest []byte) [][]byte { //nolint:unused // Note: this might come in handy for manual K8s resource operations.
+func k8sResourcesFromManifest(manifest []byte) [][]byte {
 	resources := bytes.Split(manifest, []byte("\n---\n"))
 	for resourceIndex, resource := range resources {
 		resources[resourceIndex] = bytes.Trim(resource, "\n-")
@@ -330,7 +330,7 @@ func k8sResourcesFromManifest(manifest []byte) [][]byte { //nolint:unused // Not
 
 // k8sResourcesFromManifestPaths returns the YAML resource manifests as raw data
 // found in the specified manifest paths.
-func k8sResourcesFromManifestPaths(manifestPaths ...string) ([][]byte, error) { //nolint:unused // Note: this might come in handy for manual K8s resource operations.
+func k8sResourcesFromManifestPaths(manifestPaths ...string) ([][]byte, error) {
 	resources := make([][]byte, 0, len(manifestPaths))
 	for _, manifestPath := range manifestPaths {
 		var manifest []byte
