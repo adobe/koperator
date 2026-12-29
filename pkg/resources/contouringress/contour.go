@@ -169,7 +169,7 @@ func (r *Reconciler) brokerService(_ logr.Logger, id int32, extListener v1beta1.
 			Type: corev1.ServiceTypeClusterIP,
 			Ports: []corev1.ServicePort{{
 				Name:       fmt.Sprintf("broker-%d", id),
-				Port:       *extListener.AnyCastPort,
+				Port:       extListener.GetAnyCastPort(),
 				TargetPort: intstr.FromInt(int(extListener.ContainerPort)),
 				Protocol:   corev1.ProtocolTCP,
 			},
@@ -200,7 +200,7 @@ func (r *Reconciler) clusterService(_ logr.Logger, extListener v1beta1.ExternalL
 			Type:     corev1.ServiceTypeClusterIP,
 			Ports: []corev1.ServicePort{{
 				Name:       "tcp-all-broker",
-				Port:       *extListener.AnyCastPort,
+				Port:       extListener.GetAnyCastPort(),
 				TargetPort: intstr.FromInt(int(extListener.ContainerPort)),
 				Protocol:   corev1.ProtocolTCP,
 			},

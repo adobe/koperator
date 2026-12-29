@@ -154,6 +154,16 @@ func checkExternalListenerStartingPort(kafkaClusterSpec *banzaicloudv1beta1.Kafk
 	var allErrs field.ErrorList
 	const maxPort int32 = 65535
 	for i, extListener := range kafkaClusterSpec.ListenersConfig.ExternalListeners {
+		// Two values are not added to the broker IDs: with NodePort, 0 lets Kubernetes choose the ports. With the other
+		// access methods, -1 turns on TLS, and all brokers use the anyCastPort.
+		if extListener.GetAccessMethod() == corev1.ServiceTypeNodePort {
+			if extListener.ExternalStartingPort == 0 {
+				continue
+			}
+		} else if extListener.TLSEnabled() {
+			continue
+		}
+
 		var outOfRangeBrokerIDs, collidingPortsBrokerIDs []int32
 		for _, broker := range kafkaClusterSpec.Brokers {
 			externalPort := util.GetExternalPortForBroker(extListener.ExternalStartingPort, broker.Id)
