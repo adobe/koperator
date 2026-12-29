@@ -28,6 +28,10 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 - (ingress) A broker whose `brokerIngressMapping` changes advertises the address of its new ingress config. Before, the
   operator chose the new or the previous address at random at each reconcile. A KRaft broker could keep the previous
   one after its restart, when the operator no longer uses it (#457).
+- (kafka) `super.users` has the right certificate name for an internal TLS listener for the brokers or the controllers
+  that uses the generated certificate and comes after another such listener and one with its own `serverSSLCertSecret`,
+  in this order. Before, the user of that `serverSSLCertSecret` became a superuser instead. The upgrade restarts the
+  brokers of such a cluster once (#457).
 
 ## [0.35.0] - 2026-12-29
 
