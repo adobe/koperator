@@ -46,7 +46,8 @@ type kafkaUserTest struct {
 
 func newKafkaUserTest(t *testing.T, funcs interceptor.Funcs, grants ...v1alpha1.UserTopicGrant) *kafkaUserTest {
 	t.Helper()
-	kafka := kfake.MustCluster(kfake.NumBrokers(1))
+	// kfake uses the empty username for an unauthenticated connection.
+	kafka := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
 	t.Cleanup(kafka.Close)
 	original := newKafkaFromCluster
 	t.Cleanup(func() { SetNewKafkaFromCluster(original) })
@@ -91,18 +92,14 @@ func (k *kafkaUserTest) topics(t *testing.T) []string {
 	broker := kafkaclient.New(&kafkaclient.KafkaConfig{BrokerURI: k.kafka.ListenAddrs()[0]})
 	require.NoError(t, broker.Open(t.Context()))
 	defer func() { require.NoError(t, broker.Close()) }()
-	// The filter of ListUserACLs matches nothing in kfake.
-	k.kafka.ControlKey(int16(kmsg.DescribeACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
-		filter := req.(*kmsg.DescribeACLsRequest)
-		filter.ResourceType, filter.ResourcePatternType = kmsg.ACLResourceTypeTopic, kmsg.ACLResourcePatternTypeAny
-		filter.Operation, filter.PermissionType = kmsg.ACLOperationAny, kmsg.ACLPermissionTypeAny
-		return nil, nil, false
-	})
 	acls, err := broker.ListUserACLs()
 	require.NoError(t, err)
 	var topics []string
 	for _, acl := range acls {
-		topics = append(topics, acl.ResourceName)
+		// A read grant also has a group ACL.
+		if acl.ResourceType == kmsg.ACLResourceTypeTopic.String() {
+			topics = append(topics, acl.ResourceName)
+		}
 	}
 	slices.Sort(topics)
 	return slices.Compact(topics)

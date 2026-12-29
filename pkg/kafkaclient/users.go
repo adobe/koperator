@@ -98,9 +98,12 @@ func (k *kafkaClient) createACLs(bindings []kmsg.CreateACLsRequestCreation) erro
 }
 
 func (k *kafkaClient) ListUserACLs() ([]ACL, error) {
-	// Preserve the legacy empty filter (UNKNOWN fields).
+	// Match every ACL. Kafka rejects the zero values, UNKNOWN.
 	req := kmsg.NewPtrDescribeACLsRequest()
-	req.ResourcePatternType = kmsg.ACLResourcePatternTypeUnknown
+	req.ResourceType = kmsg.ACLResourceTypeAny
+	req.ResourcePatternType = kmsg.ACLResourcePatternTypeAny
+	req.Operation = kmsg.ACLOperationAny
+	req.PermissionType = kmsg.ACLPermissionTypeAny
 	var resp *kmsg.DescribeACLsResponse
 	if err := k.retryACLControllerChange(func(ctx context.Context, broker *kgo.Broker) error {
 		response, err := req.RequestWith(ctx, broker)
