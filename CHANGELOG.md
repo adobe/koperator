@@ -32,6 +32,8 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
   that uses the generated certificate and comes after another such listener and one with its own `serverSSLCertSecret`,
   in this order. Before, the user of that `serverSSLCertSecret` became a superuser instead. The upgrade restarts the
   brokers of such a cluster once (#457).
+- (operator) A write of the cluster status that ends in a time-out is reported and tried again. Before, the operator
+  could go on as if the status were stored (#457).
 
 ## [0.35.0] - 2026-12-29
 

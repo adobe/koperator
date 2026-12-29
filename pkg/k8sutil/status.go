@@ -72,7 +72,7 @@ func UpdateBrokerConfigurationBackup(c client.Client, cluster *banzaicloudv1beta
 		return err
 	}
 
-	return util.RetryOnConflict(util.DefaultBackOffForConflict, updateFn)
+	return retry.RetryOnConflict(util.DefaultBackOffForConflict, updateFn)
 }
 
 func generateBrokerConfigurationBackups(cluster *banzaicloudv1beta1.KafkaCluster) (bool, error) {

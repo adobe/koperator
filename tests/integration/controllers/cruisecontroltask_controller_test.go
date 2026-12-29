@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -103,7 +104,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 		JustBeforeEach(func(ctx SpecContext) {
 			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{mountPath}))
 
-			err := util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+			err := retry.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      kafkaCluster.Name,
 					Namespace: kafkaCluster.Namespace,
@@ -183,7 +184,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 		  }`
 			err = k8sClient.Update(ctx, kafkaCluster)
 			Expect(err).NotTo(HaveOccurred())
-			err = util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+			err = retry.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      kafkaCluster.Name,
 					Namespace: kafkaCluster.Namespace,
@@ -263,7 +264,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 		  }`
 			err = k8sClient.Update(ctx, kafkaCluster)
 			Expect(err).NotTo(HaveOccurred())
-			err = util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+			err = retry.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Name:      kafkaCluster.Name,
 					Namespace: kafkaCluster.Namespace,
@@ -539,7 +540,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 // removeBrokersFromSpec removes the brokers from the spec and marks them for downscale. The operator does the
 // marking when Cruise Control knows the brokers, which the KafkaCluster reconciler cannot find out here.
 func removeBrokersFromSpec(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, ids ...int32) {
-	err := util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+	err := retry.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
 		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(kafkaCluster), kafkaCluster); err != nil {
 			return err
 		}
@@ -550,7 +551,7 @@ func removeBrokersFromSpec(ctx context.Context, kafkaCluster *v1beta1.KafkaClust
 	})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = util.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
+	err = retry.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
 		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(kafkaCluster), kafkaCluster); err != nil {
 			return err
 		}
