@@ -108,7 +108,7 @@ var (
 		Namespace:    "prometheus",
 		SetValues: map[string]string{
 			"crds.enabled":                  verboseLoggingEnabled,
-			"defaultRules.enabled":          falseString,
+			"defaultRules.create":           falseString,
 			"alertmanager.enabled":          falseString,
 			"grafana.enabled":               falseString,
 			"kubeApiServer.enabled":         falseString,
@@ -120,7 +120,10 @@ var (
 			"kubeProxy.enabled":             falseString,
 			"kubeStateMetrics.enabled":      falseString,
 			"nodeExporter.enabled":          falseString,
-			"prometheus.enabled":            falseString,
+			"prometheus.enabled":            trueString,
+			// With this feature, the operator adds a finalizer to the Prometheus object. Helm deletes the operator first, so
+			// nothing would remove the finalizer and the uninstall would hang.
+			"prometheusOperator.featureGates.StatusForConfigurationResources": falseString,
 		},
 		HelmExtraArguments: map[string][]string{
 			installAction: {timeoutFlag, timeoutValue},
