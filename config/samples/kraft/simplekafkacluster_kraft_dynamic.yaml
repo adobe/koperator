@@ -274,7 +274,7 @@ spec:
       # Location where the Cruise Control frontend is deployed
       webserver.ui.diskpath=./cruise-control-ui/dist/
       # URL path prefix for UI
-      webserver.ui.urlprefix=/*s
+      webserver.ui.urlprefix=/*
       # Time After which request is converted to Async
       webserver.request.maxBlockTimeMs=10000
       # Default Session Expiry Period

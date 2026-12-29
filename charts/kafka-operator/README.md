@@ -151,7 +151,7 @@ For cluster health, and for the removal of brokers and disks, see
 To uninstall/delete the `kafka-operator` release:
 
 ```
-$ helm delete --purge kafka-operator
+helm uninstall kafka-operator --namespace=kafka
 ```
 
 The command removes all the Kubernetes components associated with the chart and deletes the release.
