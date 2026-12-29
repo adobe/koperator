@@ -34,27 +34,25 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	apiutil "github.com/banzaicloud/koperator/api/util"
 	banzaiv1alpha1 "github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/internal/testutil/scalemocks"
-	"github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
 	"github.com/banzaicloud/koperator/pkg/scale"
 	"github.com/banzaicloud/koperator/pkg/util"
 )
 
-func TestBrokersJBODSelector(t *testing.T) {
+func TestBrokersWithoutJBOD(t *testing.T) {
 	testCases := []struct {
 		testName               string
 		capacityConfig         string
 		brokerIDs              []string
-		expectedBrokersJBOD    []string
 		expectedBrokersNotJBOD []string
 	}{
 		{
 			testName:               "All JBOD because there is no custom config",
 			brokerIDs:              []string{"0", "1", "2"},
 			capacityConfig:         "",
-			expectedBrokersJBOD:    []string{"0", "1", "2"},
 			expectedBrokersNotJBOD: []string(nil),
 		},
 		{
@@ -83,7 +81,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"0", "1"},
 			expectedBrokersNotJBOD: []string(nil),
 		},
 		{
@@ -112,7 +109,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"1"},
 			expectedBrokersNotJBOD: []string(nil),
 		},
 		{
@@ -141,7 +137,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"1", "3"},
 			expectedBrokersNotJBOD: []string(nil),
 		},
 		{
@@ -170,7 +165,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"4", "3"},
 			expectedBrokersNotJBOD: []string(nil),
 		},
 		{
@@ -208,7 +202,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"0", "1"},
 			expectedBrokersNotJBOD: []string{"2"},
 		},
 		{
@@ -228,7 +221,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"0", "1", "2"},
 			expectedBrokersNotJBOD: []string(nil),
 		},
 		{
@@ -248,7 +240,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string(nil),
 			expectedBrokersNotJBOD: []string{"0", "1", "2"},
 		},
 		{
@@ -277,7 +268,6 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"1"},
 			expectedBrokersNotJBOD: []string{"0", "2"},
 		},
 		{
@@ -306,138 +296,123 @@ func TestBrokersJBODSelector(t *testing.T) {
 			  }
 			]
 		  }`,
-			expectedBrokersJBOD:    []string{"0", "2"},
 			expectedBrokersNotJBOD: []string{"1"},
 		},
 	}
 	for _, testCase := range testCases {
-		brokersJBOD, brokersNotJBOD, err := brokersJBODSelector(testCase.brokerIDs, testCase.capacityConfig)
+		brokersNotJBOD, err := brokersWithoutJBOD(testCase.brokerIDs, testCase.capacityConfig)
 		assert.NoError(t, err)
-		assert.ElementsMatch(t, testCase.expectedBrokersJBOD, brokersJBOD, "testName", testCase.testName)
 		assert.ElementsMatch(t, testCase.expectedBrokersNotJBOD, brokersNotJBOD, "testName", testCase.testName)
 	}
 }
 
-func TestCreateCCOperation(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	ttlSecondsAfterFinished := 60
-
-	testCases := []struct {
-		operationType      banzaiv1alpha1.CruiseControlTaskOperation
-		brokerIDs          []string
-		isJBOD             bool
-		brokerIdsToLogDirs map[string][]string
-		parameterCheck     func(t *testing.T, params map[string]string)
-	}{
-		{
-			operationType:      banzaiv1alpha1.OperationAddBroker,
-			brokerIDs:          []string{"1", "2", "3"},
-			isJBOD:             false,
-			brokerIdsToLogDirs: nil,
-			parameterCheck: func(t *testing.T, params map[string]string) {
-				assert.Equal(t, "1,2,3", params[scale.ParamBrokerID])
-				assert.Equal(t, "true", params[scale.ParamExcludeDemoted])
-				assert.Equal(t, "true", params[scale.ParamExcludeRemoved])
-			},
-		},
-		{
-			operationType:      banzaiv1alpha1.OperationRemoveBroker,
-			brokerIDs:          []string{"1"},
-			isJBOD:             false,
-			brokerIdsToLogDirs: nil,
-			parameterCheck: func(t *testing.T, params map[string]string) {
-				assert.Equal(t, "1", params[scale.ParamBrokerID])
-				assert.Equal(t, "true", params[scale.ParamExcludeDemoted])
-				assert.Equal(t, "true", params[scale.ParamExcludeRemoved])
-			},
-		},
-		{
-			operationType:      banzaiv1alpha1.OperationRemoveBroker,
-			brokerIDs:          []string{"1", "2", "3"},
-			isJBOD:             false,
-			brokerIdsToLogDirs: nil,
-			parameterCheck: func(t *testing.T, params map[string]string) {
-				assert.Equal(t, "1,2,3", params[scale.ParamBrokerID])
-				assert.Equal(t, "true", params[scale.ParamExcludeDemoted])
-				assert.Equal(t, "true", params[scale.ParamExcludeRemoved])
-			},
-		},
-		{
-			operationType: banzaiv1alpha1.OperationRemoveDisks,
-			brokerIDs:     []string{"1", "2"},
-			isJBOD:        false,
-			brokerIdsToLogDirs: map[string][]string{
-				"1": {"logdir1", "logdir2"},
-				"2": {"logdir1"},
-			},
-			parameterCheck: func(t *testing.T, params map[string]string) {
-				// can be in any order
-				expectedString1 := "1-logdir1,1-logdir2,2-logdir1"
-				expectedString2 := "2-logdir1,1-logdir1,1-logdir2"
-				assert.Contains(t, []string{expectedString1, expectedString2}, params[scale.ParamBrokerIDAndLogDirs])
-			},
-		},
-		{
-			operationType:      banzaiv1alpha1.OperationRebalance,
-			brokerIDs:          []string{"1", "2", "3"},
-			isJBOD:             true,
-			brokerIdsToLogDirs: nil,
-			parameterCheck: func(t *testing.T, params map[string]string) {
-				assert.Equal(t, "1,2,3", params[scale.ParamDestbrokerIDs])
-				assert.Equal(t, "true", params[scale.ParamRebalanceDisk])
-				assert.Equal(t, "true", params[scale.ParamExcludeDemoted])
-				assert.Equal(t, "true", params[scale.ParamExcludeRemoved])
-			},
-		},
+func TestCreateOperation(t *testing.T) {
+	brokerState := func(state v1beta1.CruiseControlState) v1beta1.BrokerState {
+		return v1beta1.BrokerState{GracefulActionState: v1beta1.GracefulActionState{CruiseControlState: state}}
 	}
-
-	mockCtrl := gomock.NewController(t)
-	for _, testCase := range testCases {
-		mockClient := mocks.NewMockClient(mockCtrl)
-		mockSubResourceClient := mocks.NewMockSubResourceClient(mockCtrl)
-		scheme := runtime.NewScheme()
-		_ = v1beta1.AddToScheme(scheme)
-		_ = corev1.AddToScheme(scheme)
-
-		r := CruiseControlTaskReconciler{
-			Client:       mockClient,
-			DirectClient: mockClient,
-			Scheme:       scheme,
+	volumeState := func(state v1beta1.CruiseControlVolumeState, mountPaths ...string) v1beta1.BrokerState {
+		volumes := make(map[string]v1beta1.VolumeState)
+		for _, mountPath := range mountPaths {
+			volumes[mountPath] = v1beta1.VolumeState{CruiseControlVolumeState: state}
 		}
+		return v1beta1.BrokerState{GracefulActionState: v1beta1.GracefulActionState{VolumeStates: volumes}}
+	}
+	notJBOD := `{"brokerCapacities": [{"brokerId": "-1", "capacity": {"DISK": "100"}}]}`
 
-		kafkaCluster := &v1beta1.KafkaCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "kafka",
-				Namespace: "kafka",
-			}}
-		mockClient.EXPECT().Get(ctx, client.ObjectKeyFromObject(kafkaCluster), gomock.AssignableToTypeOf(kafkaCluster)).
-			Do(func(_ context.Context, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) {
-				kafkaCluster.DeepCopyInto(obj.(*v1beta1.KafkaCluster))
-			}).Return(nil)
+	for name, tc := range map[string]struct {
+		brokers        map[string]v1beta1.BrokerState
+		capacityConfig string
+		operation      banzaiv1alpha1.CruiseControlTaskOperation
+		targetsParam   string
+		targets        []string
+		otherParams    map[string]string
+	}{
+		"add brokers": {
+			brokers: map[string]v1beta1.BrokerState{
+				"1": brokerState(v1beta1.GracefulUpscaleRequired), "2": brokerState(v1beta1.GracefulUpscaleRequired),
+			},
+			operation: banzaiv1alpha1.OperationAddBroker, targetsParam: scale.ParamBrokerID, targets: []string{"1", "2"},
+			otherParams: map[string]string{scale.ParamExcludeDemoted: "true", scale.ParamExcludeRemoved: "true"},
+		},
+		"remove brokers": {
+			brokers: map[string]v1beta1.BrokerState{
+				"3": brokerState(v1beta1.GracefulDownscaleRequired), "4": brokerState(v1beta1.GracefulDownscaleRequired),
+			},
+			operation: banzaiv1alpha1.OperationRemoveBroker, targetsParam: scale.ParamBrokerID, targets: []string{"3", "4"},
+			otherParams: map[string]string{scale.ParamExcludeDemoted: "true", scale.ParamExcludeRemoved: "true"},
+		},
+		"remove disks": {
+			brokers: map[string]v1beta1.BrokerState{
+				"1": volumeState(v1beta1.GracefulDiskRemovalRequired, "/a", "/b"), "2": volumeState(v1beta1.GracefulDiskRemovalRequired, "/a"),
+			},
+			operation: banzaiv1alpha1.OperationRemoveDisks, targetsParam: scale.ParamBrokerIDAndLogDirs,
+			targets: []string{"1-/a/kafka", "1-/b/kafka", "2-/a/kafka"},
+		},
+		"rebalance disks": {
+			brokers: map[string]v1beta1.BrokerState{
+				"1": volumeState(v1beta1.GracefulDiskRebalanceRequired, "/a"), "2": volumeState(v1beta1.GracefulDiskRebalanceRequired, "/a"),
+			},
+			operation: banzaiv1alpha1.OperationRebalance, targetsParam: scale.ParamDestbrokerIDs, targets: []string{"1", "2"},
+			otherParams: map[string]string{
+				scale.ParamExcludeDemoted: "true", scale.ParamExcludeRemoved: "true", scale.ParamRebalanceDisk: "true",
+			},
+		},
+		"rebalance brokers without JBOD": {
+			brokers:        map[string]v1beta1.BrokerState{"1": volumeState(v1beta1.GracefulDiskRebalanceRequired, "/a")},
+			capacityConfig: notJBOD,
+			operation:      banzaiv1alpha1.OperationRebalance, targetsParam: scale.ParamDestbrokerIDs, targets: []string{"1"},
+			otherParams: map[string]string{scale.ParamExcludeDemoted: "true", scale.ParamExcludeRemoved: "true"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			scheme := runtime.NewScheme()
+			require.NoError(t, v1beta1.AddToScheme(scheme))
+			require.NoError(t, banzaiv1alpha1.AddToScheme(scheme))
+			ttl := 60
+			cluster := &v1beta1.KafkaCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka", UID: "cluster-uid"},
+				Spec: v1beta1.KafkaClusterSpec{
+					Brokers: []v1beta1.Broker{{Id: 1}, {Id: 2}},
+					CruiseControlConfig: v1beta1.CruiseControlConfig{
+						CapacityConfig:             tc.capacityConfig,
+						CruiseControlOperationSpec: &v1beta1.CruiseControlOperationSpec{TTLSecondsAfterFinished: &ttl},
+					},
+				},
+				Status: v1beta1.KafkaClusterStatus{BrokersState: tc.brokers},
+			}
+			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).
+				WithStatusSubresource(cluster, &banzaiv1alpha1.CruiseControlOperation{}).Build()
+			scaler := scalemocks.NewMockCruiseControlScaler(gomock.NewController(t))
+			scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, nil).AnyTimes()
+			scaler.EXPECT().BrokersWithState(gomock.Any(), gomock.Any()).Return([]string{"1", "2"}, nil).AnyTimes()
+			online := map[scale.LogDirState][]string{scale.LogDirStateOnline: {"/a/kafka", "/b/kafka"}}
+			scaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{"1": online, "2": online}, nil).AnyTimes()
+			r := &CruiseControlTaskReconciler{
+				Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+			}
 
-		// Mock the Create call and capture the operation
-		var createdOperation *banzaiv1alpha1.CruiseControlOperation
-		mockClient.EXPECT().Create(ctx, gomock.AssignableToTypeOf(&banzaiv1alpha1.CruiseControlOperation{})).Do(func(ctx context.Context, obj client.Object, opts ...client.CreateOption) {
-			createdOperation = obj.(*banzaiv1alpha1.CruiseControlOperation)
-			createdOperation.ObjectMeta.Name = "generated-name"
-		}).Return(nil)
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			require.NoError(t, err)
 
-		// Mock the Status call
-		mockClient.EXPECT().Status().Return(mockSubResourceClient)
-
-		// Mock the Update call
-		mockSubResourceClient.EXPECT().Update(ctx, gomock.AssignableToTypeOf(&banzaiv1alpha1.CruiseControlOperation{})).Do(func(ctx context.Context, obj client.Object, opts ...client.UpdateOption) {
-			arg := obj.(*banzaiv1alpha1.CruiseControlOperation)
-			createdOperation.Status = arg.Status
-		}).Return(nil)
-
-		_, err := r.createCCOperation(ctx, kafkaCluster, banzaiv1alpha1.ErrorPolicyRetry, &ttlSecondsAfterFinished, testCase.operationType, testCase.brokerIDs, testCase.isJBOD, testCase.brokerIdsToLogDirs)
-		assert.NoError(t, err)
-
-		// Use the captured operation for further assertions
-		assert.Equal(t, testCase.operationType, createdOperation.Status.CurrentTask.Operation)
-		testCase.parameterCheck(t, createdOperation.Status.CurrentTask.Parameters)
+			operations := &banzaiv1alpha1.CruiseControlOperationList{}
+			require.NoError(t, kube.List(ctx, operations, client.InNamespace("kafka"), client.MatchingLabels(apiutil.LabelsForKafka("kafka"))))
+			require.Len(t, operations.Items, 1)
+			operation := &operations.Items[0]
+			assert.True(t, metav1.IsControlledBy(operation, cluster))
+			assert.Equal(t, "kafka-"+strings.ReplaceAll(string(tc.operation), "_", "")+"-", operation.GenerateName)
+			assert.Equal(t, banzaiv1alpha1.CruiseControlOperationSpec{
+				ErrorPolicy: banzaiv1alpha1.ErrorPolicyRetry, TTLSecondsAfterFinished: &ttl,
+			}, operation.Spec)
+			assert.Equal(t, tc.operation, operation.CurrentTaskOperation())
+			params := operation.CurrentTaskParameters()
+			assert.ElementsMatch(t, tc.targets, strings.Split(params[tc.targetsParam], ","))
+			delete(params, tc.targetsParam)
+			assert.Equal(t, len(tc.otherParams), len(params))
+			for param, value := range tc.otherParams {
+				assert.Equal(t, value, params[param], param)
+			}
+		})
 	}
 }
 

@@ -28,7 +28,6 @@ import (
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	"github.com/go-logr/logr"
 
-	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
@@ -48,28 +47,7 @@ const (
 	notEnoughValidWindowsExceptionErrString = "NotEnoughValidWindowsException"
 )
 
-var (
-	newCruiseControlScaler   = createNewDefaultCruiseControlScaler
-	addBrokerSupportedParams = map[string]struct{}{
-		ParamBrokerID:       {},
-		ParamExcludeDemoted: {},
-		ParamExcludeRemoved: {},
-	}
-	removeBrokerSupportedParams = map[string]struct{}{
-		ParamBrokerID:       {},
-		ParamExcludeDemoted: {},
-		ParamExcludeRemoved: {},
-	}
-	rebalanceSupportedParams = map[string]struct{}{
-		ParamDestbrokerIDs:  {},
-		ParamRebalanceDisk:  {},
-		ParamExcludeDemoted: {},
-		ParamExcludeRemoved: {},
-	}
-	removeDisksSupportedParams = map[string]struct{}{
-		ParamBrokerIDAndLogDirs: {},
-	}
-)
+var newCruiseControlScaler = createNewDefaultCruiseControlScaler
 
 func ScaleFactoryFn() func(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) (CruiseControlScaler, error) {
 	return func(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) (CruiseControlScaler, error) {
@@ -295,62 +273,60 @@ func parseBrokerIDtoSlice(brokerid string) ([]int32, error) {
 	return brokerIDIntSlice, nil
 }
 
+// setParams calls the setter of each parameter. It ignores parameters without a setter.
+func setParams(params map[string]string, setters map[string]func(string) error) error {
+	for param, value := range params {
+		if set, ok := setters[param]; ok {
+			if err := set(value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// setTo returns a setter that parses a value into field.
+func setTo[T any](field *T, parse func(string) (T, error)) func(string) error {
+	return func(value string) (err error) {
+		*field, err = parse(value)
+		return err
+	}
+}
+
+// submittedTask returns the result of a request that starts a task in Cruise Control.
+func submittedTask(resp types.GenericResponse, proposal *types.OptimizationResult, err error) (*Result, error) {
+	result := &Result{
+		TaskID:             resp.TaskID,
+		StartedAt:          resp.Date,
+		ResponseStatusCode: resp.StatusCode,
+		RequestURL:         resp.RequestURL,
+	}
+	if err != nil {
+		result.State, result.Err = v1beta1.CruiseControlTaskCompletedWithError, err
+		return result, err
+	}
+	result.State, result.Result = v1beta1.CruiseControlTaskActive, proposal
+	return result, nil
+}
+
 // AddBrokersWithParams requests Cruise Control to add the list of provided brokers to the Kafka cluster
 // by reassigning partition replicas to them. The broker list and operation properties can be added
 // with the use of the params argument.
 func (cc *cruiseControlScaler) AddBrokersWithParams(ctx context.Context, params map[string]string) (*Result, error) {
-	addBrokerReq := &api.AddBrokerRequest{
+	req := &api.AddBrokerRequest{
 		AllowCapacityEstimation: true,
 		DataFrom:                types.ProposalDataSourceValidWindows,
 		UseReadyDefaultGoals:    true,
 	}
-	for param, pvalue := range params {
-		if _, ok := addBrokerSupportedParams[param]; ok {
-			switch param {
-			case ParamBrokerID:
-				ret, err := parseBrokerIDtoSlice(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				addBrokerReq.BrokerIDs = ret
-			case ParamExcludeDemoted:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				addBrokerReq.ExcludeRecentlyDemotedBrokers = ret
-			case ParamExcludeRemoved:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				addBrokerReq.ExcludeRecentlyRemovedBrokers = ret
-			default:
-				return nil, fmt.Errorf("unsupported %s parameter: %s, supported parameters: %s", v1alpha1.OperationAddBroker, param, addBrokerSupportedParams)
-			}
-		}
+	if err := setParams(params, map[string]func(string) error{
+		ParamBrokerID:       setTo(&req.BrokerIDs, parseBrokerIDtoSlice),
+		ParamExcludeDemoted: setTo(&req.ExcludeRecentlyDemotedBrokers, strconv.ParseBool),
+		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, strconv.ParseBool),
+	}); err != nil {
+		return nil, err
 	}
-
-	addBrokerResp, err := cc.client.AddBroker(ctx, addBrokerReq)
-	if err != nil {
-		return &Result{
-			TaskID:             addBrokerResp.TaskID,
-			StartedAt:          addBrokerResp.Date,
-			ResponseStatusCode: addBrokerResp.StatusCode,
-			RequestURL:         addBrokerResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             addBrokerResp.TaskID,
-		StartedAt:          addBrokerResp.Date,
-		ResponseStatusCode: addBrokerResp.StatusCode,
-		RequestURL:         addBrokerResp.RequestURL,
-		Result:             addBrokerResp.Result,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
+	resp, err := cc.client.AddBroker(ctx, req)
+	return submittedTask(resp.GenericResponse, resp.Result, err)
 }
 
 // StopExecution requests Cruise Control to stop running operation gracefully
@@ -375,167 +351,56 @@ func (cc *cruiseControlScaler) StopExecution(ctx context.Context) (*Result, erro
 	}, nil
 }
 
+// RemoveBrokersWithParams requests Cruise Control to move all partition replicas off the brokers in params.
 func (cc *cruiseControlScaler) RemoveBrokersWithParams(ctx context.Context, params map[string]string) (*Result, error) {
-	rmBrokerReq := &api.RemoveBrokerRequest{
+	req := &api.RemoveBrokerRequest{
 		AllowCapacityEstimation: true,
 		DataFrom:                types.ProposalDataSourceValidWindows,
 		UseReadyDefaultGoals:    true,
 	}
-	for param, pvalue := range params {
-		if _, ok := removeBrokerSupportedParams[param]; ok {
-			switch param {
-			case ParamBrokerID:
-				ret, err := parseBrokerIDtoSlice(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rmBrokerReq.BrokerIDs = ret
-			case ParamExcludeDemoted:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rmBrokerReq.ExcludeRecentlyDemotedBrokers = ret
-			case ParamExcludeRemoved:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rmBrokerReq.ExcludeRecentlyRemovedBrokers = ret
-			default:
-				return nil, fmt.Errorf("unsupported %s parameter: %s, supported parameters: %s", v1alpha1.OperationRemoveBroker, param, removeBrokerSupportedParams)
-			}
-		}
+	if err := setParams(params, map[string]func(string) error{
+		ParamBrokerID:       setTo(&req.BrokerIDs, parseBrokerIDtoSlice),
+		ParamExcludeDemoted: setTo(&req.ExcludeRecentlyDemotedBrokers, strconv.ParseBool),
+		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, strconv.ParseBool),
+	}); err != nil {
+		return nil, err
 	}
-
-	rmBrokerResp, err := cc.client.RemoveBroker(ctx, rmBrokerReq)
-	if err != nil {
-		return &Result{
-			TaskID:             rmBrokerResp.TaskID,
-			StartedAt:          rmBrokerResp.Date,
-			ResponseStatusCode: rmBrokerResp.StatusCode,
-			RequestURL:         rmBrokerResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             rmBrokerResp.TaskID,
-		StartedAt:          rmBrokerResp.Date,
-		ResponseStatusCode: rmBrokerResp.StatusCode,
-		RequestURL:         rmBrokerResp.RequestURL,
-		Result:             rmBrokerResp.Result,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
+	resp, err := cc.client.RemoveBroker(ctx, req)
+	return submittedTask(resp.GenericResponse, resp.Result, err)
 }
 
+// RebalanceWithParams requests Cruise Control to rebalance the brokers in params, or their disks.
 func (cc *cruiseControlScaler) RebalanceWithParams(ctx context.Context, params map[string]string) (*Result, error) {
-	rebalanceReq := &api.RebalanceRequest{
+	req := &api.RebalanceRequest{
 		AllowCapacityEstimation: true,
 		DataFrom:                types.ProposalDataSourceValidWindows,
 		UseReadyDefaultGoals:    true,
 	}
-
-	for param, pvalue := range params {
-		if _, ok := rebalanceSupportedParams[param]; ok {
-			switch param {
-			case ParamDestbrokerIDs:
-				ret, err := parseBrokerIDtoSlice(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rebalanceReq.DestinationBrokerIDs = ret
-			case ParamRebalanceDisk:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rebalanceReq.RebalanceDisk = ret
-			case ParamExcludeDemoted:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rebalanceReq.ExcludeRecentlyDemotedBrokers = ret
-			case ParamExcludeRemoved:
-				ret, err := strconv.ParseBool(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				rebalanceReq.ExcludeRecentlyRemovedBrokers = ret
-			default:
-				return nil, fmt.Errorf("unsupported %s parameter: %s, supported parameters: %s", v1alpha1.OperationRebalance, param, rebalanceSupportedParams)
-			}
-		}
+	if err := setParams(params, map[string]func(string) error{
+		ParamDestbrokerIDs:  setTo(&req.DestinationBrokerIDs, parseBrokerIDtoSlice),
+		ParamRebalanceDisk:  setTo(&req.RebalanceDisk, strconv.ParseBool),
+		ParamExcludeDemoted: setTo(&req.ExcludeRecentlyDemotedBrokers, strconv.ParseBool),
+		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, strconv.ParseBool),
+	}); err != nil {
+		return nil, err
 	}
-
-	rebalanceResp, err := cc.client.Rebalance(ctx, rebalanceReq)
-	if err != nil {
-		return &Result{
-			TaskID:             rebalanceResp.TaskID,
-			StartedAt:          rebalanceResp.Date,
-			ResponseStatusCode: rebalanceResp.StatusCode,
-			RequestURL:         rebalanceResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             rebalanceResp.TaskID,
-		StartedAt:          rebalanceResp.Date,
-		ResponseStatusCode: rebalanceResp.StatusCode,
-		RequestURL:         rebalanceResp.RequestURL,
-		Result:             rebalanceResp.Result,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
+	resp, err := cc.client.Rebalance(ctx, req)
+	return submittedTask(resp.GenericResponse, resp.Result, err)
 }
 
+// RemoveDisksWithParams requests Cruise Control to move all partition replicas off the disks in params.
 func (cc *cruiseControlScaler) RemoveDisksWithParams(ctx context.Context, params map[string]string) (*Result, error) {
-	removeReq := &api.RemoveDisksRequest{}
-
-	for param, pvalue := range params {
-		if _, ok := removeDisksSupportedParams[param]; ok {
-			switch param {
-			case ParamBrokerIDAndLogDirs:
-				ret, err := parseBrokerIDsAndLogDirsToMap(pvalue)
-				if err != nil {
-					return nil, err
-				}
-				removeReq.BrokerIDAndLogDirs = ret
-			default:
-				return nil, fmt.Errorf("unsupported %s parameter: %s, supported parameters: %s", v1alpha1.OperationRemoveDisks, param, removeDisksSupportedParams)
-			}
-		}
+	req := &api.RemoveDisksRequest{}
+	if err := setParams(params, map[string]func(string) error{
+		ParamBrokerIDAndLogDirs: setTo(&req.BrokerIDAndLogDirs, parseBrokerIDsAndLogDirsToMap),
+	}); err != nil {
+		return nil, err
 	}
-
-	if len(removeReq.BrokerIDAndLogDirs) == 0 {
-		return &Result{
-			State: v1beta1.CruiseControlTaskCompleted,
-		}, nil
+	if len(req.BrokerIDAndLogDirs) == 0 {
+		return &Result{State: v1beta1.CruiseControlTaskCompleted}, nil
 	}
-
-	removeResp, err := cc.client.RemoveDisks(ctx, removeReq)
-	if err != nil {
-		return &Result{
-			TaskID:             removeResp.TaskID,
-			StartedAt:          removeResp.Date,
-			ResponseStatusCode: removeResp.StatusCode,
-			RequestURL:         removeResp.RequestURL,
-			State:              v1beta1.CruiseControlTaskCompletedWithError,
-			Err:                err,
-		}, err
-	}
-
-	return &Result{
-		TaskID:             removeResp.TaskID,
-		StartedAt:          removeResp.Date,
-		ResponseStatusCode: removeResp.StatusCode,
-		RequestURL:         removeResp.RequestURL,
-		Result:             removeResp.Result,
-		State:              v1beta1.CruiseControlTaskActive,
-	}, nil
+	resp, err := cc.client.RemoveDisks(ctx, req)
+	return submittedTask(resp.GenericResponse, resp.Result, err)
 }
 
 func parseBrokerIDsAndLogDirsToMap(brokerIDsAndLogDirs string) (map[int32][]string, error) {

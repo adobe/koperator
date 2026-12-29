@@ -17,6 +17,7 @@ package scale
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +27,8 @@ import (
 
 	"github.com/banzaicloud/go-cruise-control/pkg/client"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
 func TestParseBrokerIDsAndLogDirToMap(t *testing.T) {
@@ -104,6 +107,79 @@ func TestDropRecentlyRemovedBrokers(t *testing.T) {
 		query.Del("json")
 		require.Empty(t, query)
 		server.Close()
+	}
+}
+
+// The requests that move data send exactly these parameters.
+func TestTaskRequests(t *testing.T) {
+	defaults := "allow_capacity_estimation=true&data_from=VALID_WINDOWS&dryrun=false&json=true&use_ready_default_goals=true"
+	exclude := map[string]string{ParamExcludeDemoted: "true", ParamExcludeRemoved: "true"}
+	with := func(key, value string) map[string]string {
+		params := maps.Clone(exclude)
+		params[key] = value
+		params["unknown"] = "ignored"
+		return params
+	}
+	type call func(CruiseControlScaler, context.Context, map[string]string) (*Result, error)
+	for name, tc := range map[string]struct {
+		call   call
+		params map[string]string
+		bad    map[string]string
+		path   string
+		query  string
+	}{
+		"add brokers": {CruiseControlScaler.AddBrokersWithParams, with(ParamBrokerID, "1,102"), with(ParamBrokerID, "x"), "add_broker",
+			defaults + "&brokerid=1,102&exclude_recently_demoted_brokers=true&exclude_recently_removed_brokers=true"},
+		"remove brokers": {CruiseControlScaler.RemoveBrokersWithParams, with(ParamBrokerID, "1,102"), with(ParamExcludeRemoved, "x"), "remove_broker",
+			defaults + "&brokerid=1,102&exclude_recently_demoted_brokers=true&exclude_recently_removed_brokers=true"},
+		"rebalance": {CruiseControlScaler.RebalanceWithParams, with(ParamDestbrokerIDs, "1,102"), with(ParamRebalanceDisk, "x"), "rebalance",
+			defaults + "&destination_broker_ids=1,102&exclude_recently_demoted_brokers=true&exclude_recently_removed_brokers=true"},
+		"rebalance disks": {CruiseControlScaler.RebalanceWithParams, map[string]string{ParamDestbrokerIDs: "1", ParamRebalanceDisk: "true"},
+			with(ParamDestbrokerIDs, "1,"), "rebalance", defaults + "&destination_broker_ids=1&rebalance_disk=true"},
+		"remove disks": {CruiseControlScaler.RemoveDisksWithParams, with(ParamBrokerIDAndLogDirs, "1-/logs/kafka"),
+			with(ParamBrokerIDAndLogDirs, "1"), "remove_disks", "brokerid_and_logdirs=1-/logs/kafka&dryrun=false&json=true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var requests []*url.URL
+			status := http.StatusOK
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.URL)
+				w.Header().Set("User-Task-ID", "task")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"summary": {"numReplicaMovements": 7}, "version": 1}`))
+			}))
+			defer server.Close()
+			scaler, err := NewCruiseControlScaler(t.Context(), server.URL+"/kafkacruisecontrol")
+			require.NoError(t, err)
+
+			result, err := tc.call(scaler, t.Context(), tc.bad)
+			require.Error(t, err)
+			require.Nil(t, result)
+			require.Empty(t, requests, "wrong parameters must not reach Cruise Control")
+
+			result, err = tc.call(scaler, t.Context(), tc.params)
+			require.NoError(t, err)
+			require.Len(t, requests, 1)
+			require.Equal(t, "/kafkacruisecontrol/"+tc.path, requests[0].Path)
+			want, err := url.ParseQuery(tc.query)
+			require.NoError(t, err)
+			require.Equal(t, want, requests[0].Query())
+			require.Equal(t, "task", result.TaskID)
+			require.Equal(t, http.StatusOK, result.ResponseStatusCode)
+			require.Contains(t, result.RequestURL, tc.path)
+			require.NotEmpty(t, result.StartedAt)
+			require.Equal(t, v1beta1.CruiseControlTaskActive, result.State)
+			require.EqualValues(t, 7, result.Result.Summary.NumReplicaMovements)
+
+			status = http.StatusInternalServerError
+			result, err = tc.call(scaler, t.Context(), tc.params)
+			require.Error(t, err)
+			require.Equal(t, err, result.Err)
+			require.Equal(t, v1beta1.CruiseControlTaskCompletedWithError, result.State)
+			require.Equal(t, http.StatusInternalServerError, result.ResponseStatusCode)
+			require.Equal(t, "task", result.TaskID)
+			require.Nil(t, result.Result)
+		})
 	}
 }
 

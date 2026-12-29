@@ -236,11 +236,11 @@ func TestGetStatusDoesNotPanicWhenStatusNil(t *testing.T) {
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&v1alpha1.CruiseControlOperation{}).
 		WithObjects(kafkaCluster).Build()
-	r := &CruiseControlOperationReconciler{Client: fakeClient, DirectClient: fakeClient, Scheme: scheme, scaler: mockScaler}
+	r := &CruiseControlOperationReconciler{Client: fakeClient, DirectClient: fakeClient, Scheme: scheme}
 	ref := client.ObjectKey{Name: "kafka", Namespace: "default"}
 
 	// With the bug this panics; with the fix it returns a wrapped timestamp parse error.
-	_, err := r.getStatus(context.Background(), logr.Discard(), kafkaCluster,
+	_, err := r.getStatus(context.Background(), logr.Discard(), mockScaler, kafkaCluster,
 		ref, v1alpha1.CruiseControlOperationList{})
 	var parseErr *time.ParseError
 	require.ErrorAs(t, err, &parseErr)
@@ -833,8 +833,8 @@ func TestGetStatusIgnoresRunningAsyncStatusOfOldClusterUID(t *testing.T) {
 	scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{Status: wantStatus}, nil)
 
 	kube := teardownClient(t, cluster, interceptor.Funcs{}, staleStatusOp)
-	r := &CruiseControlOperationReconciler{Client: kube, DirectClient: kube, Scheme: kube.Scheme(), scaler: scaler}
-	got, err := r.getStatus(ctx, logr.Discard(), cluster, client.ObjectKeyFromObject(cluster),
+	r := &CruiseControlOperationReconciler{Client: kube, DirectClient: kube, Scheme: kube.Scheme()}
+	got, err := r.getStatus(ctx, logr.Discard(), scaler, cluster, client.ObjectKeyFromObject(cluster),
 		v1alpha1.CruiseControlOperationList{Items: []v1alpha1.CruiseControlOperation{*staleStatusOp}})
 	require.NoError(t, err)
 	require.Equal(t, *wantStatus, got)
