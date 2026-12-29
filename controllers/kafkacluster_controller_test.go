@@ -489,56 +489,6 @@ func TestNormalReconcileTransitionsToRunning(t *testing.T) {
 	t.Logf("Final state: %s", updatedCluster.Status.State)
 }
 
-// TestUpdateAndFetchLatestReturnsLatestVersion tests Bug #2 fix:
-// Ensures that updateAndFetchLatest actually fetches the latest version from API server
-func TestUpdateAndFetchLatestReturnsLatestVersion(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = v1beta1.AddToScheme(scheme)
-
-	cluster := &v1beta1.KafkaCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "test-cluster",
-			Namespace:       "test-namespace",
-			ResourceVersion: "1",
-			Finalizers:      []string{"old-finalizer"},
-		},
-		Spec: v1beta1.KafkaClusterSpec{},
-	}
-
-	fakeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithObjects(cluster).
-		Build()
-
-	reconciler := &KafkaClusterReconciler{
-		Client: fakeClient,
-	}
-
-	// Modify the cluster to add a new finalizer
-	cluster.SetFinalizers(append(cluster.GetFinalizers(), "new-finalizer"))
-
-	// Call updateAndFetchLatest
-	updated, err := reconciler.updateAndFetchLatest(context.Background(), cluster)
-	if err != nil {
-		t.Fatalf("updateAndFetchLatest failed: %v", err)
-	}
-
-	// The returned cluster should have the updated finalizers
-	if len(updated.GetFinalizers()) != 2 {
-		t.Errorf("Expected 2 finalizers, got: %d", len(updated.GetFinalizers()))
-	}
-
-	// The ResourceVersion should be updated (fake client increments it)
-	if updated.ResourceVersion == "1" {
-		t.Error("Expected ResourceVersion to be updated, but it remained the same")
-	}
-
-	// TypeMeta should be preserved
-	if updated.Kind != cluster.Kind {
-		t.Errorf("TypeMeta.Kind not preserved: expected %s, got %s", cluster.Kind, updated.Kind)
-	}
-}
-
 // TestFinalizerRemovalWithConcurrentUpdates tests Bug #3 fix:
 // Ensures that finalizer removal properly handles concurrent updates
 func TestFinalizerRemovalWithConcurrentUpdates(t *testing.T) {
@@ -572,18 +522,18 @@ func TestFinalizerRemovalWithConcurrentUpdates(t *testing.T) {
 	}
 
 	// Remove topics finalizer
-	updated, err := reconciler.removeFinalizer(context.Background(), cluster, clusterTopicsFinalizer)
+	err := reconciler.removeFinalizer(context.Background(), cluster, clusterTopicsFinalizer)
 	if err != nil {
 		t.Fatalf("removeFinalizer failed: %v", err)
 	}
 
 	// Verify the returned cluster has the latest state
-	if len(updated.GetFinalizers()) != 2 {
-		t.Errorf("Expected 2 finalizers after removal, got: %d", len(updated.GetFinalizers()))
+	if len(cluster.GetFinalizers()) != 2 {
+		t.Errorf("Expected 2 finalizers after removal, got: %d", len(cluster.GetFinalizers()))
 	}
 
 	// Verify topics finalizer was removed
-	for _, f := range updated.GetFinalizers() {
+	for _, f := range cluster.GetFinalizers() {
 		if f == clusterTopicsFinalizer {
 			t.Error("Topics finalizer should have been removed")
 		}
@@ -688,18 +638,12 @@ func TestEnsureFinalizersIdempotent(t *testing.T) {
 	}
 
 	// First call should add missing finalizers
-	updated, err := reconciler.ensureFinalizers(context.Background(), cluster)
-	if err != nil {
-		t.Fatalf("ensureFinalizers failed: %v", err)
-	}
+	require.NoError(t, reconciler.ensureFinalizers(t.Context(), cluster))
+	require.Len(t, cluster.GetFinalizers(), 3)
 
-	if len(updated.GetFinalizers()) != 3 {
-		t.Errorf("Expected 3 finalizers, got: %d", len(updated.GetFinalizers()))
-	}
-	version := updated.ResourceVersion
-	updated, err = reconciler.ensureFinalizers(context.Background(), updated)
-	require.NoError(t, err)
-	require.Equal(t, version, updated.ResourceVersion, "unchanged finalizers must not cause an update")
+	version := cluster.ResourceVersion
+	require.NoError(t, reconciler.ensureFinalizers(t.Context(), cluster))
+	require.Equal(t, version, cluster.ResourceVersion, "unchanged finalizers must not cause an update")
 }
 
 func TestKafkaClusterFinalizersProtectInterruptedProvisioning(t *testing.T) {

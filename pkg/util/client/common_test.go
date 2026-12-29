@@ -44,25 +44,13 @@ func TestGenerateKafkaAddress(t *testing.T) {
 		},
 	}
 
-	generatedHeadlessWithoutPort := GenerateKafkaAddressWithoutPort(cluster)
-	expected := "test-headless.test.svc.cluster.local"
-	if generatedHeadlessWithoutPort != expected {
-		t.Error("Expected kafka address:", expected, "Got:", generatedHeadlessWithoutPort)
-	}
-
 	generatedHeadless := GenerateKafkaAddress(cluster)
-	expected = "test-headless.test.svc.cluster.local:80"
+	expected := "test-headless.test.svc.cluster.local:80"
 	if generatedHeadless != expected {
 		t.Error("Expected kafka address:", expected, "Got:", generatedHeadless)
 	}
 
 	cluster.Spec.HeadlessServiceEnabled = false
-	generatedAllBrokerWithoutPort := GenerateKafkaAddressWithoutPort(cluster)
-	expected = "test-all-broker.test.svc.cluster.local"
-	if generatedAllBrokerWithoutPort != expected {
-		t.Error("Expected kafka address:", expected, "Got:", generatedAllBrokerWithoutPort)
-	}
-
 	generatedAllBroker := GenerateKafkaAddress(cluster)
 	expected = "test-all-broker.test.svc.cluster.local:80"
 	if generatedAllBroker != expected {

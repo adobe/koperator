@@ -26,7 +26,7 @@ import (
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/k8sutil"
-	"github.com/banzaicloud/koperator/pkg/resources/cruisecontrolmonitoring"
+	"github.com/banzaicloud/koperator/pkg/resources/monitoring"
 	"github.com/banzaicloud/koperator/pkg/resources/templates"
 	"github.com/banzaicloud/koperator/pkg/util"
 	pkicommon "github.com/banzaicloud/koperator/pkg/util/pki"
@@ -145,7 +145,7 @@ fi`},
 									MountPath: jmxVolumePath,
 								},
 								{
-									Name:      fmt.Sprintf(cruisecontrolmonitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name),
+									Name:      fmt.Sprintf(monitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name),
 									MountPath: "/etc/jmx-exporter/",
 								},
 							}...),
@@ -162,10 +162,10 @@ fi`},
 							},
 						},
 						{
-							Name: fmt.Sprintf(cruisecontrolmonitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name),
+							Name: fmt.Sprintf(monitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name),
 							VolumeSource: corev1.VolumeSource{
 								ConfigMap: &corev1.ConfigMapVolumeSource{
-									LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(cruisecontrolmonitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name)},
+									LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(monitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name)},
 									DefaultMode:          util.Int32Pointer(0644),
 								},
 							},

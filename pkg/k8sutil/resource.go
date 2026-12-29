@@ -37,8 +37,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	runtimeClient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-
 	"github.com/banzaicloud/koperator/pkg/util/kafka"
 	properties "github.com/banzaicloud/koperator/properties/pkg"
 )
@@ -88,98 +86,60 @@ func EnsureMissingObject(ctx context.Context, client runtimeClient.Client, key t
 // Reconcile reconciles K8S resources
 func Reconcile(log logr.Logger, client runtimeClient.Client, desired runtime.Object, cr *v1beta1.KafkaCluster) error {
 	desiredType := reflect.TypeOf(desired)
-	var current = desired.DeepCopyObject().(runtimeClient.Object)
-	var err error
+	current := desired.DeepCopyObject().(runtimeClient.Object)
+	key := runtimeClient.ObjectKeyFromObject(current)
+	log = log.WithValues("kind", desiredType, "name", key.Name)
 
-	switch desired.(type) {
-	default:
-		key := runtimeClient.ObjectKeyFromObject(current)
-		log = log.WithValues("kind", desiredType, "name", key.Name)
-
-		err = client.Get(context.TODO(), key, current)
-		if err != nil && !apierrors.IsNotFound(err) {
+	err := client.Get(context.TODO(), key, current)
+	if apierrors.IsNotFound(err) {
+		if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desired); err != nil {
+			return errors.WrapIf(err, "could not apply last state to annotation")
+		}
+		if err := client.Create(context.TODO(), desired.(runtimeClient.Object)); err != nil {
 			return errorfactory.New(
 				errorfactory.APIFailure{},
 				err,
-				"getting resource failed",
+				"creating resource failed",
 				"kind", desiredType, "name", key.Name,
 			)
 		}
-		if apierrors.IsNotFound(err) {
-			if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desired); err != nil {
-				return errors.WrapIf(err, "could not apply last state to annotation")
-			}
-			if err := client.Create(context.TODO(), desired.(runtimeClient.Object)); err != nil {
-				return errorfactory.New(
-					errorfactory.APIFailure{},
-					err,
-					"creating resource failed",
-					"kind", desiredType, "name", key.Name,
-				)
-			}
-			log.Info("resource created")
-			return nil
-		}
-		// TODO check if this ClusterIssuer part here is necessary or can be handled in default (baluchicken)
-	case *certv1.ClusterIssuer:
-		key := runtimeClient.ObjectKeyFromObject(current)
-		err = client.Get(context.TODO(), types.NamespacedName{Namespace: metav1.NamespaceAll, Name: key.Name}, current)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return errorfactory.New(
-				errorfactory.APIFailure{},
-				err,
-				"getting resource failed",
-				"kind", desiredType, "name", key.Name,
-			)
-		}
-		if apierrors.IsNotFound(err) {
-			if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desired); err != nil {
-				return errors.WrapIf(err, "could not apply last state to annotation")
-			}
-			if err := client.Create(context.TODO(), desired.(runtimeClient.Object)); err != nil {
-				return errorfactory.New(
-					errorfactory.APIFailure{},
-					err,
-					"creating resource failed",
-					"kind", desiredType, "name", key.Name,
-				)
-			}
-			log.Info("resource created")
-			return nil
+		log.Info("resource created")
+		return nil
+	}
+	if err != nil {
+		return errorfactory.New(
+			errorfactory.APIFailure{},
+			err,
+			"getting resource failed",
+			"kind", desiredType, "name", key.Name,
+		)
+	}
+	if !CheckIfObjectUpdated(log, desiredType, current, desired) {
+		return nil
+	}
+	if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desired); err != nil {
+		return errors.WrapIf(err, "could not apply last state to annotation")
+	}
+
+	desired.(runtimeClient.Object).SetResourceVersion(current.GetResourceVersion())
+	if svc, ok := desired.(*corev1.Service); ok {
+		svc.Spec.ClusterIP = current.(*corev1.Service).Spec.ClusterIP
+		svc.Spec.HealthCheckNodePort = current.(*corev1.Service).Spec.HealthCheckNodePort
+	}
+
+	// Update the broker status before the ConfigMap. If either write fails, the ConfigMap still differs
+	// from the desired one, so the next reconcile tries both again. In the opposite order, a failed status
+	// write would be lost, and the broker would not be restarted with its new configuration.
+	if configMap, ok := desired.(*corev1.ConfigMap); ok {
+		if err := updateBrokerConfigStatus(log, client, current.(*corev1.ConfigMap), configMap, cr); err != nil {
+			return err
 		}
 	}
-	if err == nil {
-		if CheckIfObjectUpdated(log, desiredType, current, desired) {
-			if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desired); err != nil {
-				return errors.WrapIf(err, "could not apply last state to annotation")
-			}
 
-			switch d := desired.(type) {
-			default:
-				d.(metav1.ObjectMetaAccessor).GetObjectMeta().SetResourceVersion(current.(metav1.ObjectMetaAccessor).GetObjectMeta().GetResourceVersion())
-			case *corev1.Service:
-				svc := desired.(*corev1.Service)
-				svc.ResourceVersion = current.(*corev1.Service).ResourceVersion
-				svc.Spec.ClusterIP = current.(*corev1.Service).Spec.ClusterIP
-				svc.Spec.HealthCheckNodePort = current.(*corev1.Service).Spec.HealthCheckNodePort
-				desired = svc
-			}
-
-			// Update the broker status before the ConfigMap. If either write fails, the ConfigMap still differs
-			// from the desired one, so the next reconcile tries both again. In the opposite order, a failed status
-			// write would be lost, and the broker would not be restarted with its new configuration.
-			if configMap, ok := desired.(*corev1.ConfigMap); ok {
-				if err := updateBrokerConfigStatus(log, client, current.(*corev1.ConfigMap), configMap, cr); err != nil {
-					return err
-				}
-			}
-
-			if err := client.Update(context.TODO(), desired.(runtimeClient.Object)); err != nil {
-				return errorfactory.New(errorfactory.APIFailure{}, err, "updating resource failed", "kind", desiredType)
-			}
-			log.Info("resource updated")
-		}
+	if err := client.Update(context.TODO(), desired.(runtimeClient.Object)); err != nil {
+		return errorfactory.New(errorfactory.APIFailure{}, err, "updating resource failed", "kind", desiredType)
 	}
+	log.Info("resource updated")
 	return nil
 }
 

@@ -85,13 +85,7 @@ func (s *KafkaTopicValidator) validate(ctx context.Context, kafkaTopic *banzaicl
 		log.Error(err, errorDuringValidationMsg)
 		return nil, apierrors.NewInternalError(errors.WithMessage(err, errorDuringValidationMsg))
 	}
-	if len(fieldErrs) == 0 {
-		return nil, nil
-	}
-	log.Info("rejected", "invalid field(s)", fieldErrs.ToAggregate().Error())
-	return nil, apierrors.NewInvalid(
-		kafkaTopic.GetObjectKind().GroupVersionKind().GroupKind(),
-		kafkaTopic.Name, fieldErrs)
+	return nil, rejection(s.Log, kafkaTopic, fieldErrs)
 }
 
 func (s *KafkaTopicValidator) validateKafkaTopic(ctx context.Context, log logr.Logger, topic *banzaicloudv1alpha1.KafkaTopic, checkKafka bool) (field.ErrorList, error) {

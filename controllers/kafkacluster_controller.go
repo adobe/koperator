@@ -37,13 +37,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
-
-	apiutil "github.com/banzaicloud/koperator/api/util"
 
 	"github.com/banzaicloud/k8s-objectmatcher/patch"
 
@@ -57,12 +56,10 @@ import (
 	"github.com/banzaicloud/koperator/pkg/resources"
 	"github.com/banzaicloud/koperator/pkg/resources/contouringress"
 	"github.com/banzaicloud/koperator/pkg/resources/cruisecontrol"
-	"github.com/banzaicloud/koperator/pkg/resources/cruisecontrolmonitoring"
 	"github.com/banzaicloud/koperator/pkg/resources/envoy"
 	"github.com/banzaicloud/koperator/pkg/resources/kafka"
-	"github.com/banzaicloud/koperator/pkg/resources/kafkamonitoring"
+	"github.com/banzaicloud/koperator/pkg/resources/monitoring"
 	"github.com/banzaicloud/koperator/pkg/resources/nodeportexternalaccess"
-	"github.com/banzaicloud/koperator/pkg/util"
 
 	contour "github.com/projectcontour/contour/apis/projectcontour/v1"
 )
@@ -170,7 +167,7 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		return r.checkFinalizers(ctx, instance)
 	}
 
-	if instance, err = r.ensureFinalizers(ctx, instance); err != nil {
+	if err = r.ensureFinalizers(ctx, instance); err != nil {
 		return requeueWithError(log, "failed to ensure finalizers on kafkacluster instance", err)
 	}
 
@@ -220,8 +217,7 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		envoy.New(r.Client, instance),
 		nodeportexternalaccess.New(r.Client, instance),
 		contouringress.New(r.Client, instance),
-		kafkamonitoring.New(r.Client, instance),
-		cruisecontrolmonitoring.New(r.Client, instance),
+		monitoring.New(r.Client, instance),
 		kafka.New(r.Client, r.DirectClient, instance, r.KafkaClientProvider).
 			WithPodRecoveryBackoff(r.podRecoveryBackoff()).WithDiskDrainBackoff(r.diskDrainBackoff()),
 		ccReconciler,
@@ -259,43 +255,25 @@ func (r *KafkaClusterReconciler) Reconcile(ctx context.Context, request ctrl.Req
 				continue
 			case allBrokerStartupErrors(err):
 				log.Info("Brokers may still be starting up", "error", err.Error())
-				return ctrl.Result{
-					RequeueAfter: time.Duration(15) * time.Second,
-				}, nil
+				return requeueAfter(15)
 			case errors.As(err, &errorfactory.ResourceNotReady{}):
 				log.Info("A new resource was not found or may not be ready", "error", err.Error())
-				return ctrl.Result{
-					RequeueAfter: time.Duration(7) * time.Second,
-				}, nil
+				return requeueAfter(7)
 			case errors.As(err, &errorfactory.ReconcileRollingUpgrade{}):
 				log.Info("Rolling Upgrade in Progress")
-				return ctrl.Result{
-					RequeueAfter: time.Duration(15) * time.Second,
-				}, nil
+				return requeueAfter(15)
 			case errors.As(err, &errorfactory.CruiseControlNotReady{}):
 				log.Info("Cruise Control is not ready, requeuing", "error", err.Error())
 				if ccErr := ccReconciler.EnsureMissingResources(ctx, log); ccErr != nil {
 					log.Error(ccErr, "ensuring missing Cruise Control resources while Cruise Control is not ready failed")
 				}
-				return ctrl.Result{
-					RequeueAfter: time.Duration(15) * time.Second,
-				}, nil
-			case errors.As(err, &errorfactory.CruiseControlTaskTimeout{}):
-				return ctrl.Result{
-					RequeueAfter: time.Duration(20) * time.Second,
-				}, nil
-			case errors.As(err, &errorfactory.CruiseControlTaskFailure{}):
-				return ctrl.Result{
-					RequeueAfter: time.Duration(20) * time.Second,
-				}, nil
+				return requeueAfter(15)
 			case errors.As(err, &errorfactory.PerBrokerConfigNotReady{}):
 				log.V(1).Info("dynamically updated broker configuration hasn't propagated through yet")
 				// for exponential backoff
 				return ctrl.Result{}, err
 			case errors.As(err, &errorfactory.LoadBalancerIPNotReady{}):
-				return ctrl.Result{
-					RequeueAfter: time.Duration(30) * time.Second,
-				}, nil
+				return requeueAfter(30)
 			case errors.As(err, &errorfactory.NodeAccessForbidden{}):
 				r.events.set(r.Recorder, instance, eventNodeAccessForbidden, eventNodeAccessForbiddenMessage, "Nodes")
 				log.Info("operator is not allowed to read Nodes, requeuing until the permission is granted", "error", err.Error())
@@ -383,7 +361,7 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 	log.Info("KafkaCluster is marked for deletion, checking for children")
 
 	// If the main finalizer is gone then we've already finished up
-	if !apiutil.StringSliceContains(cluster.GetFinalizers(), clusterFinalizer) {
+	if !controllerutil.ContainsFinalizer(cluster, clusterFinalizer) {
 		return reconciled()
 	}
 
@@ -394,7 +372,7 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		}
 		return requeueWithError(log, "failed to refresh deleting kafkacluster", err)
 	}
-	if fresh.UID != cluster.UID || !apiutil.StringSliceContains(fresh.Finalizers, clusterFinalizer) {
+	if fresh.UID != cluster.UID || !controllerutil.ContainsFinalizer(fresh, clusterFinalizer) {
 		return reconciled()
 	}
 	cluster = fresh
@@ -409,8 +387,8 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		log.Info("Still waiting for KafkaTopic deletion", "topic", topic)
 		return requeueAfter(3)
 	}
-	if apiutil.StringSliceContains(cluster.GetFinalizers(), clusterTopicsFinalizer) {
-		if cluster, err = r.removeFinalizer(ctx, cluster, clusterTopicsFinalizer); err != nil {
+	if controllerutil.ContainsFinalizer(cluster, clusterTopicsFinalizer) {
+		if err = r.removeFinalizer(ctx, cluster, clusterTopicsFinalizer); err != nil {
 			return requeueWithError(log, "failed to remove topics finalizer from kafkacluster", err)
 		}
 	}
@@ -426,12 +404,12 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 	}
 
 	// Delete matching KafkaUsers without waiting for their finalizers.
-	if apiutil.StringSliceContains(cluster.GetFinalizers(), clusterUsersFinalizer) {
+	if controllerutil.ContainsFinalizer(cluster, clusterUsersFinalizer) {
 		log.Info(fmt.Sprintf("Sending delete kafkausers request to all namespaces for cluster %s/%s", cluster.Namespace, cluster.Name))
 		if _, err := r.deleteClusterChildren(ctx, cluster, &v1alpha1.KafkaUserList{}, userClusterRef); err != nil {
 			return requeueWithError(log, "failed to delete children kafkausers", err)
 		}
-		if cluster, err = r.removeFinalizer(ctx, cluster, clusterUsersFinalizer); err != nil {
+		if err = r.removeFinalizer(ctx, cluster, clusterUsersFinalizer); err != nil {
 			return requeueWithError(log, "failed to remove users finalizer from kafkacluster", err)
 		}
 	}
@@ -440,19 +418,12 @@ func (r *KafkaClusterReconciler) checkFinalizers(ctx context.Context, cluster *v
 		// user finalizations are done before it does its final cleanup
 		log.Info("Tearing down any PKI resources for the kafkacluster")
 		if err = pki.GetPKIManager(r.Client, cluster, v1beta1.PKIBackendProvided).FinalizePKI(ctx); err != nil {
-			// Use errors.As for consistency with the rest of the controller
-			if errors.As(err, &errorfactory.ResourceNotReady{}) {
-				log.Info("The PKI is not ready to be torn down")
-				return ctrl.Result{
-					RequeueAfter: time.Duration(5) * time.Second,
-				}, nil
-			}
 			return requeueWithError(log, "failed to finalize PKI", err)
 		}
 	}
 
 	log.Info("Finalizing deletion of kafkacluster instance")
-	if _, err = r.removeFinalizer(ctx, cluster, clusterFinalizer); err != nil {
+	if err = r.removeFinalizer(ctx, cluster, clusterFinalizer); err != nil {
 		if client.IgnoreNotFound(err) == nil {
 			// We may have been a requeue from earlier with all conditions met - but with
 			// the state of the finalizer not yet reflected in the response we got.
@@ -502,35 +473,20 @@ func userClusterRef(obj client.Object) v1alpha1.ClusterReference {
 	return obj.(*v1alpha1.KafkaUser).Spec.ClusterRef
 }
 
-func (r *KafkaClusterReconciler) ensureFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster) (updated *v1beta1.KafkaCluster, err error) {
-	originalCount := len(cluster.Finalizers)
-	finalizers := []string{clusterFinalizer, clusterTopicsFinalizer, clusterUsersFinalizer}
-	for _, finalizer := range finalizers {
-		if apiutil.StringSliceContains(cluster.GetFinalizers(), finalizer) {
-			continue
-		}
-		cluster.SetFinalizers(append(cluster.GetFinalizers(), finalizer))
+func (r *KafkaClusterReconciler) ensureFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster) error {
+	changed := false
+	for _, finalizer := range []string{clusterFinalizer, clusterTopicsFinalizer, clusterUsersFinalizer} {
+		changed = controllerutil.AddFinalizer(cluster, finalizer) || changed
 	}
-	if len(cluster.Finalizers) == originalCount {
-		return cluster, nil
+	if !changed {
+		return nil
 	}
-	return r.updateAndFetchLatest(ctx, cluster)
+	return r.Update(ctx, cluster)
 }
 
-func (r *KafkaClusterReconciler) removeFinalizer(ctx context.Context, cluster *v1beta1.KafkaCluster, finalizer string) (updated *v1beta1.KafkaCluster, err error) {
-	cluster.SetFinalizers(util.StringSliceRemove(cluster.GetFinalizers(), finalizer))
-	return r.updateAndFetchLatest(ctx, cluster)
-}
-
-func (r *KafkaClusterReconciler) updateAndFetchLatest(ctx context.Context, cluster *v1beta1.KafkaCluster) (*v1beta1.KafkaCluster, error) {
-	typeMeta := cluster.TypeMeta
-	err := r.Update(ctx, cluster)
-	if err != nil {
-		return nil, err
-	}
-
-	cluster.TypeMeta = typeMeta
-	return cluster, nil
+func (r *KafkaClusterReconciler) removeFinalizer(ctx context.Context, cluster *v1beta1.KafkaCluster, finalizer string) error {
+	controllerutil.RemoveFinalizer(cluster, finalizer)
+	return r.Update(ctx, cluster)
 }
 
 // SetupKafkaClusterWithManager registers kafka cluster controller to the manager

@@ -89,7 +89,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 	pkiManager := New(fakeClient, newMockCluster())
 	ctx := context.Background()
 	user := createKafkaUser()
-	_, err = pkiManager.ReconcileUserCertificate(ctx, user, sch, "")
+	_, err = pkiManager.ReconcileUserCertificate(ctx, user, "")
 	if err != nil && err.Error() != fmt.Sprintf("%s: %s", notFoundApprovedCsrErrMsg, notApprovedErrMsg) {
 		t.Fatal("failed to reconcile user certificate", err)
 	}

@@ -38,7 +38,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	csrclient "k8s.io/client-go/kubernetes/typed/certificates/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -56,7 +55,7 @@ const (
 
 // ReconcileUserCertificate ensures and returns a user certificate - should be idempotent
 func (c *k8sCSR) ReconcileUserCertificate(
-	ctx context.Context, user *v1alpha1.KafkaUser, scheme *runtime.Scheme, _ string) (*pkicommon.UserCertificate, error) {
+	ctx context.Context, user *v1alpha1.KafkaUser, _ string) (*pkicommon.UserCertificate, error) {
 	log := logr.FromContextOrDiscard(ctx)
 	var clientKey []byte
 	var signingReq *certsigningreqv1.CertificateSigningRequest
@@ -69,7 +68,7 @@ func (c *k8sCSR) ReconcileUserCertificate(
 			return nil, err
 		}
 		secret = generateUserSecret(clientKey, user.Spec.SecretName, user.GetNamespace())
-		err = controllerutil.SetControllerReference(user, secret, scheme)
+		err = controllerutil.SetControllerReference(user, secret, c.client.Scheme())
 		if err != nil {
 			return nil, err
 		}

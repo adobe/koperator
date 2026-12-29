@@ -19,12 +19,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
 	"github.com/prometheus/common/model"
-	"golang.org/x/exp/slices"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
@@ -131,64 +131,75 @@ func (e *examiner) examineAlert(ctx context.Context, rollingUpgradeAlertCount in
 }
 
 func (e *examiner) processAlert(ctx context.Context, ds disableScaling) (bool, error) {
-	switch e.Alert.Annotations["command"] {
+	command := e.Alert.Annotations["command"]
+	if err := validateAlert(command, e.Alert); err != nil {
+		return false, err
+	}
+
+	var err error
+	switch command {
 	case AddPvcCommand:
-		validators := AlertValidators{newAddPvcValidator(e.Alert)}
-		if err := validators.ValidateAlert(); err != nil {
-			return false, err
-		}
-		err := addPvc(e.Log, e.Alert.Labels, e.Alert.Annotations, e.Client)
-		if err != nil {
-			return false, err
-		}
-
-		return true, nil
+		err = addPvc(e.Log, e.Alert.Labels, e.Alert.Annotations, e.Client)
 	case ResizePvcCommand:
-		validators := AlertValidators{newResizePvcValidator(e.Alert)}
-		if err := validators.ValidateAlert(); err != nil {
-			return false, err
-		}
-		err := resizePvc(e.Log, e.Alert.Labels, e.Alert.Annotations, e.Client)
-		if err != nil {
-			return false, err
-		}
-
-		return true, nil
+		err = resizePvc(e.Log, e.Alert.Labels, e.Alert.Annotations, e.Client)
 	case DownScaleCommand:
-		validators := AlertValidators{newDownScaleValidator(e.Alert)}
-		if err := validators.ValidateAlert(); err != nil {
-			return false, err
-		}
 		if ds.Down {
 			e.Log.Info("downscale is skipped due to downscale limit")
 			return false, nil
 		}
-		err := downScale(ctx, e.Log, e.Alert.Labels, e.Client)
-		if err != nil {
-			return false, err
-		}
-
-		return true, nil
+		err = downScale(ctx, e.Log, e.Alert.Labels, e.Client)
 	case UpScaleCommand:
-		validators := AlertValidators{newUpScaleValidator(e.Alert)}
-		if err := validators.ValidateAlert(); err != nil {
-			return false, err
-		}
 		if ds.Up {
 			e.Log.Info("upscale is skipped due to upscale limit")
 			return false, nil
 		}
-		err := upScale(e.Log, e.Alert.Labels, e.Alert.Annotations, e.Client)
-		if err != nil {
-			return false, err
-		}
-
-		return true, nil
-	// Used only for testing purposes
+		err = upScale(e.Log, e.Alert.Labels, e.Alert.Annotations, e.Client)
 	case testingCommand:
-		return true, nil
+	default:
+		return false, nil
 	}
-	return false, nil
+	return err == nil, err
+}
+
+// validateAlert checks that the alert has the labels and annotations that its command needs.
+func validateAlert(command model.LabelValue, alert *currentAlertStruct) error {
+	var label model.LabelName
+	switch command {
+	case AddPvcCommand, ResizePvcCommand:
+		label = "persistentvolumeclaim"
+	case UpScaleCommand, DownScaleCommand:
+		label = v1beta1.KafkaCRLabelKey
+	default:
+		return nil
+	}
+
+	violation := ""
+	if _, ok := alert.Labels[label]; !ok {
+		violation = string(label) + " label doesn't exist"
+	} else if command == ResizePvcCommand {
+		if _, err := resource.ParseQuantity(string(alert.Annotations["incrementBy"])); err != nil {
+			violation = "incrementBy not valid quantity"
+		}
+	}
+	if violation == "" {
+		return nil
+	}
+	return errors.NewWithDetails("alert validation failed", "violations", []string{violation})
+}
+
+// skipForCCTask reports whether the command must wait for a Cruise Control task.
+func skipForCCTask(log logr.Logger, cluster *v1beta1.KafkaCluster, command string) bool {
+	ids := kafka.GetBrokersWithPendingOrRunningCCTask(cluster)
+	if len(ids) == 0 {
+		return false
+	}
+	var keyVals []any
+	for _, id := range ids {
+		brokerID := strconv.Itoa(int(id))
+		keyVals = append(keyVals, brokerID, cluster.Status.BrokersState[brokerID].GracefulActionState.CruiseControlState)
+	}
+	log.Info(command+" is skipped as there are brokers which are pending task to be initiated in CC or already have a running CC task", keyVals...)
+	return true
 }
 
 func addPvc(log logr.Logger, alertLabels model.LabelSet, alertAnnotations model.LabelSet, client client.Client) error {
@@ -204,11 +215,11 @@ func addPvc(log logr.Logger, alertLabels model.LabelSet, alertAnnotations model.
 	}
 
 	// Check for skipping in case of pending or running CC task
-	ccTaskExists, err := pendingOrRunningCCTaskExists(pvc.Labels, string(alertLabels["namespace"]), client, log)
+	cr, err := k8sutil.GetCr(pvc.Labels[v1beta1.KafkaCRLabelKey], string(alertLabels["namespace"]), client)
 	if err != nil {
 		return err
 	}
-	if ccTaskExists {
+	if skipForCCTask(log, cr, "addPvc") {
 		return nil
 	}
 
@@ -316,14 +327,7 @@ func downScale(ctx context.Context, log logr.Logger, labels model.LabelSet, clie
 		return err
 	}
 
-	if ids := kafka.GetBrokersWithPendingOrRunningCCTask(cr); len(ids) > 0 {
-		var keyVals []interface{}
-		for _, id := range ids {
-			brokerId := strconv.Itoa(int(id))
-			keyVals = append(keyVals, brokerId, cr.Status.BrokersState[brokerId].GracefulActionState.CruiseControlState)
-		}
-		log.Info("downscale is skipped as there are brokers which are pending task to be initiated in CC "+
-			"or already have a running CC task", keyVals...)
+	if skipForCCTask(log, cr, "downscale") {
 		return nil
 	}
 
@@ -378,15 +382,7 @@ func upScale(log logr.Logger, labels model.LabelSet, annotations model.LabelSet,
 		return err
 	}
 
-	if ids := kafka.GetBrokersWithPendingOrRunningCCTask(cr); len(ids) > 0 {
-		var keyVals []interface{}
-		for _, id := range ids {
-			brokerId := strconv.Itoa(int(id))
-			keyVals = append(keyVals, brokerId, cr.Status.BrokersState[brokerId].GracefulActionState.CruiseControlState)
-		}
-
-		log.Info("upscale is skipped as there are brokers which are pending task to be initiated in CC or already have a running CC task", keyVals...)
-
+	if skipForCCTask(log, cr, "upscale") {
 		return nil
 	}
 
@@ -463,26 +459,6 @@ func getPvc(name, namespace string, client client.Client) (*corev1.PersistentVol
 	return pvc, nil
 }
 
-func pendingOrRunningCCTaskExists(pvcLabels map[string]string, namespace string, client client.Client, log logr.Logger) (bool, error) {
-	kafkaCluster, err := k8sutil.GetCr(pvcLabels[v1beta1.KafkaCRLabelKey], namespace, client)
-	if err != nil {
-		return false, err
-	}
-
-	if ids := kafka.GetBrokersWithPendingOrRunningCCTask(kafkaCluster); len(ids) > 0 {
-		var keyVals []interface{}
-		for _, id := range ids {
-			brokerId := strconv.Itoa(int(id))
-			keyVals = append(keyVals, brokerId, kafkaCluster.Status.BrokersState[brokerId].GracefulActionState.CruiseControlState)
-		}
-
-		log.Info("addPvc is skipped as there are brokers which are pending task to be initiated in CC or already have a running CC task", keyVals...)
-
-		return true, nil
-	}
-	return false, nil
-}
-
 func unboundPvcOnNodeExists(c client.Client, pvc *corev1.PersistentVolumeClaim, log logr.Logger, nodeName string) (bool, error) {
 	kafkaPvcList := &corev1.PersistentVolumeClaimList{}
 
@@ -492,17 +468,9 @@ func unboundPvcOnNodeExists(c client.Client, pvc *corev1.PersistentVolumeClaim, 
 		return false, err
 	}
 
-	kafkaPvcListOnNode := &corev1.PersistentVolumeClaimList{}
 	for _, pvc := range kafkaPvcList.Items {
-		if pvc.Annotations["volume.kubernetes.io/selected-node"] == nodeName {
-			kafkaPvcListOnNode.Items = append(kafkaPvcListOnNode.Items, pvc)
-		}
-	}
-
-	for _, pvc := range kafkaPvcListOnNode.Items {
-		if pvc.Status.Phase == corev1.ClaimPending {
+		if pvc.Annotations["volume.kubernetes.io/selected-node"] == nodeName && pvc.Status.Phase == corev1.ClaimPending {
 			log.Info("addPvc is skipped because a PVC exists on the node which is unbound", "node", nodeName)
-
 			return true, nil
 		}
 	}

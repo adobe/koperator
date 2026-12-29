@@ -239,7 +239,6 @@ func main() {
 	kafkaTopicReconciler := &controllers.KafkaTopicReconciler{
 		Client:       mgr.GetClient(),
 		DirectClient: mgr.GetAPIReader(),
-		Scheme:       mgr.GetScheme(),
 		Namespaces:   namespaceList,
 	}
 
@@ -251,7 +250,6 @@ func main() {
 	// Create a new  kafka user reconciler
 	kafkaUserReconciler := &controllers.KafkaUserReconciler{
 		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
 	}
 
 	if err = controllers.SetupKafkaUserWithManager(mgr, !certSigningDisabled, certManagerEnabled).Complete(kafkaUserReconciler); err != nil {
@@ -262,7 +260,6 @@ func main() {
 	kafkaClusterCCReconciler := &controllers.CruiseControlTaskReconciler{
 		Client:       mgr.GetClient(),
 		DirectClient: mgr.GetAPIReader(),
-		Scheme:       mgr.GetScheme(),
 		ScaleFactory: scale.ScaleFactoryFn(),
 	}
 
@@ -274,7 +271,6 @@ func main() {
 	cruiseControlOperationReconciler := controllers.CruiseControlOperationReconciler{
 		Client:       mgr.GetClient(),
 		DirectClient: mgr.GetAPIReader(),
-		Scheme:       mgr.GetScheme(),
 		ScaleFactory: scale.ScaleFactoryFn(),
 	}
 
@@ -285,7 +281,6 @@ func main() {
 
 	cruiseControlOperationTTLReconciler := controllers.CruiseControlOperationTTLReconciler{
 		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
 	}
 
 	if err = controllers.SetupCruiseControlOperationTTLWithManager(mgr).Complete(&cruiseControlOperationTTLReconciler); err != nil {

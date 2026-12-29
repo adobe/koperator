@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -47,9 +48,7 @@ var clusterRefLabel = "kafkaCluster"
 var newKafkaFromCluster = kafkaclient.NewFromCluster
 
 func requeueAfter(sec int) (ctrl.Result, error) {
-	return ctrl.Result{
-		RequeueAfter: time.Duration(sec) * time.Second,
-	}, nil
+	return ctrl.Result{RequeueAfter: time.Duration(sec) * time.Second}, nil
 }
 
 // requeueWithError is a convenience wrapper around logging an error message
@@ -105,18 +104,12 @@ func isKRaftTeardown(cluster *v1beta1.KafkaCluster) bool {
 func checkBrokerConnectionError(logger logr.Logger, err error) (ctrl.Result, error) {
 	switch {
 	case errors.As(err, &errorfactory.BrokersUnreachable{}):
-		return ctrl.Result{
-			RequeueAfter: time.Duration(15) * time.Second,
-		}, nil
+		return requeueAfter(15)
 	case errors.As(err, &errorfactory.BrokersNotReady{}):
-		return ctrl.Result{
-			RequeueAfter: time.Duration(15) * time.Second,
-		}, nil
+		return requeueAfter(15)
 	case errors.As(err, &errorfactory.ResourceNotReady{}):
 		logger.Info("Needed resource for broker connection not found, may not be ready")
-		return ctrl.Result{
-			RequeueAfter: time.Duration(5) * time.Second,
-		}, nil
+		return requeueAfter(5)
 	default:
 		return requeueWithError(logger, err.Error(), err)
 	}
@@ -133,6 +126,16 @@ func listNamespaces(namespaces []string) []string {
 		return []string{metav1.NamespaceAll}
 	}
 	return namespaces
+}
+
+// ensureClusterLabel writes the label with the cluster, if the object does not have it.
+func ensureClusterLabel(ctx context.Context, c client.Client, cluster *v1beta1.KafkaCluster, obj client.Object) error {
+	labels := applyClusterRefLabel(cluster, obj.GetLabels())
+	if maps.Equal(labels, obj.GetLabels()) {
+		return nil
+	}
+	obj.SetLabels(labels)
+	return c.Update(ctx, obj)
 }
 
 // applyClusterRefLabel returns a copy of labels with the cluster reference label set.

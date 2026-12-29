@@ -18,7 +18,6 @@ import (
 	"context"
 	"crypto/tls"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
@@ -77,7 +76,7 @@ func (m *mockPKIManager) FinalizePKI(ctx context.Context) error {
 }
 
 func (m *mockPKIManager) ReconcileUserCertificate(
-	ctx context.Context, user *v1alpha1.KafkaUser, scheme *runtime.Scheme, clusterDomain string) (*pki.UserCertificate, error) {
+	ctx context.Context, user *v1alpha1.KafkaUser, clusterDomain string) (*pki.UserCertificate, error) {
 	return &pki.UserCertificate{}, nil
 }
 

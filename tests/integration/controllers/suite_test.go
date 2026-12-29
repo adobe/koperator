@@ -175,7 +175,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	kafkaTopicReconciler := &controllers.KafkaTopicReconciler{
 		Client:       mgr.GetClient(),
 		DirectClient: mgr.GetAPIReader(),
-		Scheme:       mgr.GetScheme(),
 	}
 
 	err = controllers.SetupKafkaTopicWithManager(mgr, 10).Complete(kafkaTopicReconciler)
@@ -184,7 +183,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	// Create a new  kafka user reconciler
 	kafkaUserReconciler := controllers.KafkaUserReconciler{
 		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
 	}
 
 	err = controllers.SetupKafkaUserWithManager(mgr, true, true).Complete(&kafkaUserReconciler)
@@ -193,7 +191,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	kafkaClusterCCReconciler = controllers.CruiseControlTaskReconciler{
 		Client:       mgr.GetClient(),
 		DirectClient: mgr.GetAPIReader(),
-		Scheme:       mgr.GetScheme(),
 		ScaleFactory: controllerMocks.NewNoopScaleFactory(),
 	}
 
@@ -203,7 +200,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	cruiseControlOperationReconciler = controllers.CruiseControlOperationReconciler{
 		Client:       mgr.GetClient(),
 		DirectClient: mgr.GetAPIReader(),
-		Scheme:       mgr.GetScheme(),
 		ScaleFactory: controllerMocks.NewNoopScaleFactory(),
 	}
 
@@ -212,7 +208,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 
 	cruiseControlOperationTTLReconciler := controllers.CruiseControlOperationTTLReconciler{
 		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
 	}
 
 	err = controllers.SetupCruiseControlOperationTTLWithManager(mgr).Complete(&cruiseControlOperationTTLReconciler)

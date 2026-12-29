@@ -153,7 +153,7 @@ func TestKafkaTopicTeardownBrokerAccess(t *testing.T) {
 			if !tt.liveTopic {
 				cached = teardownCacheWithLiveCluster(kube)
 			}
-			r := &KafkaTopicReconciler{Client: cached, DirectClient: kube, Scheme: kube.Scheme()}
+			r := &KafkaTopicReconciler{Client: cached, DirectClient: kube}
 
 			key := client.ObjectKeyFromObject(topic)
 			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})

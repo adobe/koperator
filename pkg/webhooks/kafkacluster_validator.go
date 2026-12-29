@@ -18,12 +18,12 @@ package webhooks
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"github.com/go-logr/logr"
@@ -36,48 +36,18 @@ type KafkaClusterValidator struct {
 	Log logr.Logger
 }
 
-func (s KafkaClusterValidator) ValidateUpdate(ctx context.Context, kafkaClusterOld, kafkaClusterNew *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
-	var allErrs field.ErrorList
-	log := s.Log.WithValues("name", kafkaClusterNew.GetName(), "namespace", kafkaClusterNew.GetNamespace())
-
-	listenerErrs := checkInternalAndExternalListeners(&kafkaClusterNew.Spec)
-	if listenerErrs != nil {
-		allErrs = append(allErrs, listenerErrs...)
-	}
+func (s KafkaClusterValidator) ValidateUpdate(_ context.Context, kafkaClusterOld, kafkaClusterNew *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
+	allErrs := checkListeners(&kafkaClusterNew.Spec)
 	// Only reject the removal of the last broker. A cluster that already has none, or is being deleted, must still
 	// accept updates, because the operator removes its finalizers with one.
 	if len(kafkaClusterOld.Spec.Brokers) > 0 && kafkaClusterNew.DeletionTimestamp == nil {
 		allErrs = append(allErrs, checkBrokersNotEmpty(&kafkaClusterNew.Spec)...)
 	}
-
-	if len(allErrs) == 0 {
-		return nil, nil
-	}
-
-	log.Info("rejected", "invalid field(s)", allErrs.ToAggregate().Error())
-	return nil, apierrors.NewInvalid(
-		kafkaClusterNew.GroupVersionKind().GroupKind(),
-		kafkaClusterNew.Name, allErrs)
+	return nil, rejection(s.Log, kafkaClusterNew, allErrs)
 }
 
-func (s KafkaClusterValidator) ValidateCreate(ctx context.Context, kafkaCluster *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
-	var allErrs field.ErrorList
-	log := s.Log.WithValues("name", kafkaCluster.GetName(), "namespace", kafkaCluster.GetNamespace())
-
-	listenerErrs := checkInternalAndExternalListeners(&kafkaCluster.Spec)
-	if listenerErrs != nil {
-		allErrs = append(allErrs, listenerErrs...)
-	}
-	allErrs = append(allErrs, checkBrokersNotEmpty(&kafkaCluster.Spec)...)
-
-	if len(allErrs) == 0 {
-		return nil, nil
-	}
-
-	log.Info("rejected", "invalid field(s)", allErrs.ToAggregate().Error())
-	return nil, apierrors.NewInvalid(
-		kafkaCluster.GroupVersionKind().GroupKind(),
-		kafkaCluster.Name, allErrs)
+func (s KafkaClusterValidator) ValidateCreate(_ context.Context, kafkaCluster *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
+	return nil, rejection(s.Log, kafkaCluster, append(checkListeners(&kafkaCluster.Spec), checkBrokersNotEmpty(&kafkaCluster.Spec)...))
 }
 
 func (s KafkaClusterValidator) ValidateDelete(_ context.Context, _ *banzaicloudv1beta1.KafkaCluster) (warnings admission.Warnings, err error) {
@@ -94,28 +64,11 @@ func checkBrokersNotEmpty(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec)
 }
 
 // checkListeners validates the spec.listenersConfig object
-func checkInternalAndExternalListeners(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
-	var allErrs field.ErrorList
-
-	allErrs = append(allErrs, checkInternalListeners(kafkaClusterSpec)...)
-
-	allErrs = append(allErrs, checkExternalListeners(kafkaClusterSpec)...)
-
-	return allErrs
-}
-
-func checkInternalListeners(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
-	return checkUniqueListenerContainerPort(kafkaClusterSpec.ListenersConfig)
-}
-
-func checkExternalListeners(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
-	var allErrs field.ErrorList
-
-	allErrs = append(allErrs, checkExternalListenerStartingPort(kafkaClusterSpec)...)
-
-	allErrs = append(allErrs, checkTargetPortsCollisionForEnvoy(kafkaClusterSpec)...)
-
-	return allErrs
+func checkListeners(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
+	return slices.Concat(
+		checkUniqueListenerContainerPort(kafkaClusterSpec.ListenersConfig),
+		checkExternalListenerStartingPort(kafkaClusterSpec),
+		checkTargetPortsCollisionForEnvoy(kafkaClusterSpec))
 }
 
 // checkUniqueListenerContainerPort checks for duplicate containerPort numbers across both internal and external listeners
@@ -146,11 +99,6 @@ func checkUniqueListenerContainerPort(listeners banzaicloudv1beta1.ListenersConf
 
 // checkExternalListenerStartingPort checks the generic sanity of the resulting external port (valid number between 1 and 65535)
 func checkExternalListenerStartingPort(kafkaClusterSpec *banzaicloudv1beta1.KafkaClusterSpec) field.ErrorList {
-	// if there are no externalListeners, there is no need to perform the rest of the checks in this function
-	if kafkaClusterSpec.ListenersConfig.ExternalListeners == nil {
-		return nil
-	}
-
 	var allErrs field.ErrorList
 	const maxPort int32 = 65535
 	for i, extListener := range kafkaClusterSpec.ListenersConfig.ExternalListeners {
@@ -216,26 +164,24 @@ func checkTargetPortsCollisionForEnvoy(kafkaClusterSpec *banzaicloudv1beta1.Kafk
 		allErrs = append(allErrs, fldErr)
 	}
 
-	if kafkaClusterSpec.ListenersConfig.ExternalListeners != nil {
-		for i, extListener := range kafkaClusterSpec.ListenersConfig.ExternalListeners {
-			// the ingress controller target port only has impact while using LoadBalancer to access the Kafka cluster
-			if extListener.GetAccessMethod() != corev1.ServiceTypeLoadBalancer {
-				continue
-			}
+	for i, extListener := range kafkaClusterSpec.ListenersConfig.ExternalListeners {
+		// the ingress controller target port only has impact while using LoadBalancer to access the Kafka cluster
+		if extListener.GetAccessMethod() != corev1.ServiceTypeLoadBalancer {
+			continue
+		}
 
-			if extListener.GetIngressControllerTargetPort() == ap {
-				errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
-					"ExternalListener '%s' uses an ingress controller target port number that collides with the envoy's admin port", extListener.Name)
-				fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("ingressControllerTargetPort"), extListener.GetIngressControllerTargetPort(), errmsg)
-				allErrs = append(allErrs, fldErr)
-			}
+		if extListener.GetIngressControllerTargetPort() == ap {
+			errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
+				"ExternalListener '%s' uses an ingress controller target port number that collides with the envoy's admin port", extListener.Name)
+			fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("ingressControllerTargetPort"), extListener.GetIngressControllerTargetPort(), errmsg)
+			allErrs = append(allErrs, fldErr)
+		}
 
-			if extListener.GetIngressControllerTargetPort() == hcp {
-				errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
-					"ExternalListener '%s' uses an ingress controller target port number that collides with the envoy's health-check port", extListener.Name)
-				fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("ingressControllerTargetPort"), extListener.GetIngressControllerTargetPort(), errmsg)
-				allErrs = append(allErrs, fldErr)
-			}
+		if extListener.GetIngressControllerTargetPort() == hcp {
+			errmsg := invalidContainerPortForIngressControllerErrMsg + ": " + fmt.Sprintf(
+				"ExternalListener '%s' uses an ingress controller target port number that collides with the envoy's health-check port", extListener.Name)
+			fldErr := field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(i).Child("ingressControllerTargetPort"), extListener.GetIngressControllerTargetPort(), errmsg)
+			allErrs = append(allErrs, fldErr)
 		}
 	}
 

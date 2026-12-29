@@ -389,7 +389,7 @@ func TestCreateOperation(t *testing.T) {
 			online := map[scale.LogDirState][]string{scale.LogDirStateOnline: {"/a/kafka", "/b/kafka"}}
 			scaler.EXPECT().LogDirsByBroker(gomock.Any()).Return(map[string]map[scale.LogDirState][]string{"1": online, "2": online}, nil).AnyTimes()
 			r := &CruiseControlTaskReconciler{
-				Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+				Client: kube, DirectClient: kube, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
 			}
 
 			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
@@ -467,7 +467,7 @@ func TestCruiseControlTaskDeletingCluster(t *testing.T) {
 			})
 			factories := 0
 			r := CruiseControlTaskReconciler{
-				Client: kube, DirectClient: direct, Scheme: kube.Scheme(),
+				Client: kube, DirectClient: direct,
 				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 					factories++
 					return scaler, nil
@@ -548,7 +548,7 @@ func TestReconcileDiskRemovalMatchesExactLogDir(t *testing.T) {
 				"2":      {scale.LogDirStateOnline: {"/kafka-logs1/kafka"}},
 			}, nil)
 			r := &CruiseControlTaskReconciler{
-				Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+				Client: kube, DirectClient: kube, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
 			}
 
 			key := client.ObjectKeyFromObject(cluster)
@@ -610,7 +610,7 @@ func TestReconcileDiskRebalanceWaitsForExactLogDir(t *testing.T) {
 				"1": {scale.LogDirStateOnline: tc.onlineDirs},
 			}, nil)
 			r := &CruiseControlTaskReconciler{
-				Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+				Client: kube, DirectClient: kube, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
 			}
 
 			_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
@@ -709,7 +709,6 @@ func TestCreateRemoveBrokerOperationWithRemovedBrokerConfigGroup(t *testing.T) {
 	r := &CruiseControlTaskReconciler{
 		Client:       kube,
 		DirectClient: kube,
-		Scheme:       scheme,
 		ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
 	}
 
@@ -751,7 +750,7 @@ func TestReconcileRestartsRemovalWhoseOperationIsMissing(t *testing.T) {
 			"0": {scale.LogDirStateOnline: {"/kafka-logs1/kafka"}},
 		}, nil).AnyTimes()
 		r := &CruiseControlTaskReconciler{
-			Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+			Client: kube, DirectClient: kube, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
 		}
 		key := client.ObjectKeyFromObject(cluster)
 		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})

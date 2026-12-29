@@ -236,7 +236,7 @@ func TestGetStatusDoesNotPanicWhenStatusNil(t *testing.T) {
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&v1alpha1.CruiseControlOperation{}).
 		WithObjects(kafkaCluster).Build()
-	r := &CruiseControlOperationReconciler{Client: fakeClient, DirectClient: fakeClient, Scheme: scheme}
+	r := &CruiseControlOperationReconciler{Client: fakeClient, DirectClient: fakeClient}
 	ref := client.ObjectKey{Name: "kafka", Namespace: "default"}
 
 	// With the bug this panics; with the fix it returns a wrapped timestamp parse error.
@@ -270,7 +270,7 @@ func TestOperationWaitsBehindOtherClustersWhenCruiseControlHangs(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, operation).WithStatusSubresource(operation).Build()
 	scaler := mocks.NewMockCruiseControlScaler(gomock.NewController(t))
 	scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{}, context.DeadlineExceeded)
-	r := &CruiseControlOperationReconciler{Client: c, DirectClient: c, Scheme: scheme,
+	r := &CruiseControlOperationReconciler{Client: c, DirectClient: c,
 		ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) { return scaler, nil }}
 
 	result, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(operation)})
@@ -400,7 +400,7 @@ func TestCruiseControlOperationDeletingCluster(t *testing.T) {
 			})
 			factories := 0
 			r := CruiseControlOperationReconciler{
-				Client: cached, DirectClient: direct, Scheme: kube.Scheme(),
+				Client: cached, DirectClient: direct,
 				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 					factories++
 					return scaler, nil
@@ -501,7 +501,7 @@ func TestCruiseControlOperationDeletingRunningOperationByClusterMode(t *testing.
 			factories := 0
 			kube := teardownClient(t, cluster, interceptor.Funcs{}, op)
 			r := CruiseControlOperationReconciler{
-				Client: kube, DirectClient: kube, Scheme: kube.Scheme(),
+				Client: kube, DirectClient: kube,
 				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 					factories++
 					return scaler, nil
@@ -595,7 +595,6 @@ func TestStaleRemoveDisksRetryDoesNotBlockOtherOperations(t *testing.T) {
 		return &CruiseControlOperationReconciler{
 			Client:       c,
 			DirectClient: c,
-			Scheme:       scheme,
 			ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 				return mockScaler, nil
 			},
@@ -770,7 +769,7 @@ func TestCruiseControlOperationOnlyOwnerStopsDeletingOperation(t *testing.T) {
 
 	kube := teardownClient(t, cluster, interceptor.Funcs{}, deletingOp, otherOp)
 	r := CruiseControlOperationReconciler{
-		Client: kube, DirectClient: kube, Scheme: kube.Scheme(),
+		Client: kube, DirectClient: kube,
 		ScaleFactory: mocks.NewMockScaleFactory(scaler),
 	}
 
@@ -799,7 +798,7 @@ func TestCruiseControlOperationCleanupWithoutOriginalCluster(t *testing.T) {
 
 			kube := teardownClient(t, cluster, interceptor.Funcs{}, op)
 			r := CruiseControlOperationReconciler{
-				Client: kube, DirectClient: kube, Scheme: kube.Scheme(),
+				Client: kube, DirectClient: kube,
 				ScaleFactory: func(context.Context, *v1beta1.KafkaCluster) (scale.CruiseControlScaler, error) {
 					t.Error("must not contact Cruise Control without the original live KafkaCluster")
 					return nil, assert.AnError
@@ -833,7 +832,7 @@ func TestGetStatusIgnoresRunningAsyncStatusOfOldClusterUID(t *testing.T) {
 	scaler.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{Status: wantStatus}, nil)
 
 	kube := teardownClient(t, cluster, interceptor.Funcs{}, staleStatusOp)
-	r := &CruiseControlOperationReconciler{Client: kube, DirectClient: kube, Scheme: kube.Scheme()}
+	r := &CruiseControlOperationReconciler{Client: kube, DirectClient: kube}
 	got, err := r.getStatus(ctx, logr.Discard(), scaler, cluster, client.ObjectKeyFromObject(cluster),
 		v1alpha1.CruiseControlOperationList{Items: []v1alpha1.CruiseControlOperation{*staleStatusOp}})
 	require.NoError(t, err)

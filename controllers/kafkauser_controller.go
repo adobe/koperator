@@ -18,14 +18,10 @@ package controllers
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"emperror.dev/errors"
-
-	apiutil "github.com/banzaicloud/koperator/api/util"
 
 	"github.com/banzaicloud/k8s-objectmatcher/patch"
 
@@ -33,11 +29,11 @@ import (
 	"github.com/go-logr/logr"
 	certsigningreqv1 "k8s.io/api/certificates/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlBuilder "sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -151,7 +147,6 @@ type KafkaUserReconciler struct {
 	// This client, initialized using mgr.Client() above, is a split client
 	// that reads objects from the cache and writes to the apiserver
 	Client client.Client
-	Scheme *runtime.Scheme
 }
 
 // +kubebuilder:rbac:groups=kafka.banzaicloud.io,resources=kafkausers,verbs=get;list;watch;create;update;patch;delete
@@ -216,22 +211,18 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 
 		pkiManager := pki.GetPKIManager(r.Client, cluster, backend)
 
-		user, err := pkiManager.ReconcileUserCertificate(ctx, instance, r.Scheme, cluster.Spec.GetKubernetesClusterDomain())
+		user, err := pkiManager.ReconcileUserCertificate(ctx, instance, cluster.Spec.GetKubernetesClusterDomain())
 		if err != nil {
 			switch {
 			case errors.As(err, &errorfactory.ResourceNotReady{}):
 				reqLogger.Info("generated secret not found, may not be ready")
-				return ctrl.Result{
-					RequeueAfter: time.Duration(5) * time.Second,
-				}, nil
+				return requeueAfter(5)
 			case errors.As(err, &errorfactory.FatalReconcileError{}):
 				// TODO: (tinyzimmer) - Sleep for longer for now to give user time to see the error
 				// But really we should catch these kinds of issues in a pre-admission hook in a future PR
 				// The user can fix while this is looping and it will pick it up next reconcile attempt
 				reqLogger.Error(err, "Fatal error attempting to reconcile the user certificate.")
-				return ctrl.Result{
-					RequeueAfter: time.Duration(15) * time.Second,
-				}, nil
+				return requeueAfter(15)
 			default:
 				if k8sutil.IsMarkedForDeletion(instance.ObjectMeta) {
 					reqLogger.Info("Kafka user marked for deletion before creating certificates")
@@ -265,7 +256,7 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 	}
 
 	// ensure a kafkaCluster label
-	if instance, err = r.ensureClusterLabel(ctx, cluster, instance); err != nil {
+	if err = ensureClusterLabel(ctx, r.Client, cluster, instance); err != nil {
 		return requeueWithError(reqLogger, "failed to ensure kafkacluster label on user", err)
 	}
 
@@ -283,9 +274,9 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 	}
 
 	// ensure a finalizer before the first ACL, so that a deletion always cleans up
-	if !apiutil.StringSliceContains(instance.GetFinalizers(), userFinalizer) {
-		r.addFinalizer(reqLogger, instance)
-		if instance, err = r.updateAndFetchLatest(ctx, instance); err != nil {
+	if controllerutil.AddFinalizer(instance, userFinalizer) {
+		reqLogger.Info("Adding Finalizer for the KafkaUser")
+		if err = r.Client.Update(ctx, instance); err != nil {
 			return requeueWithError(reqLogger, "failed to update kafkauser with finalizer", err)
 		}
 	}
@@ -325,30 +316,11 @@ func (r *KafkaUserReconciler) Reconcile(ctx context.Context, request reconcile.R
 	return reconciled()
 }
 
-func (r *KafkaUserReconciler) ensureClusterLabel(ctx context.Context, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser) (*v1alpha1.KafkaUser, error) {
-	labels := applyClusterRefLabel(cluster, user.GetLabels())
-	if !reflect.DeepEqual(labels, user.GetLabels()) {
-		user.SetLabels(labels)
-		return r.updateAndFetchLatest(ctx, user)
-	}
-	return user, nil
-}
-
-func (r *KafkaUserReconciler) updateAndFetchLatest(ctx context.Context, user *v1alpha1.KafkaUser) (*v1alpha1.KafkaUser, error) {
-	typeMeta := user.TypeMeta
-	err := r.Client.Update(ctx, user)
-	if err != nil {
-		return nil, err
-	}
-	user.TypeMeta = typeMeta
-	return user, nil
-}
-
 func (r *KafkaUserReconciler) checkFinalizers(ctx context.Context, cluster *v1beta1.KafkaCluster, instance *v1alpha1.KafkaUser, acls []string) (reconcile.Result, error) {
 	reqLogger := logr.FromContextOrDiscard(ctx)
 	// run finalizers
 	var err error
-	if apiutil.StringSliceContains(instance.GetFinalizers(), userFinalizer) {
+	if controllerutil.ContainsFinalizer(instance, userFinalizer) {
 		if len(acls) > 0 {
 			if err = r.finalizeKafkaUserACLs(ctx, reqLogger, cluster, instance, acls); err != nil {
 				return requeueWithError(reqLogger, "failed to finalize kafkauser", err)
@@ -363,9 +335,8 @@ func (r *KafkaUserReconciler) checkFinalizers(ctx context.Context, cluster *v1be
 }
 
 func (r *KafkaUserReconciler) removeFinalizer(ctx context.Context, user *v1alpha1.KafkaUser) error {
-	user.SetFinalizers(util.StringSliceRemove(user.GetFinalizers(), userFinalizer))
-	_, err := r.updateAndFetchLatest(ctx, user)
-	return err
+	controllerutil.RemoveFinalizer(user, userFinalizer)
+	return r.Client.Update(ctx, user)
 }
 
 func (r *KafkaUserReconciler) finalizeKafkaUserACLs(ctx context.Context, reqLogger logr.Logger, cluster *v1beta1.KafkaCluster, user *v1alpha1.KafkaUser, acls []string) error {
@@ -404,9 +375,4 @@ func (r *KafkaUserReconciler) deleteACLs(ctx context.Context, broker kafkaclient
 // withoutACLs returns the ACLs that are not in remove.
 func withoutACLs(acls, remove []string) []string {
 	return slices.DeleteFunc(slices.Clone(acls), func(acl string) bool { return slices.Contains(remove, acl) })
-}
-
-func (r *KafkaUserReconciler) addFinalizer(reqLogger logr.Logger, user *v1alpha1.KafkaUser) {
-	reqLogger.Info("Adding Finalizer for the KafkaUser")
-	user.SetFinalizers(append(user.GetFinalizers(), userFinalizer))
 }
