@@ -129,8 +129,7 @@ jobs:
       - name: Update Chart.yaml version, values.yaml image tag, and README.md
         run: ./scripts/bump-release-version.sh "${{ needs.prepare.outputs.tag }}"
       - name: Push Helm Chart to GHCR
-        uses: appany/helm-oci-chart-releaser@v0.5.0
-        with:
+        env:
           name: kafka-operator
           repository: ${{ github.repository_owner }}/helm-charts
           tag: ${{ needs.prepare.outputs.tag }}
@@ -139,6 +138,25 @@ jobs:
           registry_username: ${{ github.actor }}
           registry_password: ${{ secrets.GITHUB_TOKEN }}
           update_dependencies: 'true'
+        run: |
+          if [ "$update_dependencies" = true ]; then
+            helm dependency update "$path"
+          fi
+          helm package "$path" --version "$tag" --destination "$RUNNER_TEMP"
+          # GHCR often needs a moment until it finds a chart that it has just stored, and the push fails with "not found".
+          # Pushing the same file again then finds the stored chart, so package it only once.
+          attempt=1
+          until helm registry login "$registry" --username "$registry_username" --password-stdin <<< "$registry_password" &&
+            helm push "$RUNNER_TEMP/$name-$tag.tgz" "oci://$registry/$repository"; do
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::The push of the chart failed after ${attempt} attempts"
+              exit 1
+            fi
+            delay=$((5 << (attempt - 1)))
+            echo "::warning::The push of the chart failed (attempt ${attempt}/5); retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
 
   compare-generated:
     # A job of its own: it runs code of two releases, so it gets no write permission and no secret.
