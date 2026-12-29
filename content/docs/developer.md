@@ -19,9 +19,7 @@ When you are opening a PR to Koperator the first time we will require you to sig
 
 Koperator is built on the [kubebuilder](https://github.com/kubernetes-sigs/kubebuilder) project.
 
-To build the operator and run tests:
-
-1. Run `make`
+To build the operator and run the tests, run `make`. For the other test commands, see [Testing Koperator](https://github.com/adobe/koperator/blob/main/docs/test.md).
 
 If you make changes and would like to try your own version, create your own image:
 
@@ -31,26 +29,18 @@ If you make changes and would like to try your own version, create your own imag
 
 Watch the operator's logs with:
 
-`kubectl logs -f -n kafka kafka-operator-controller-manager-0 -c manager`
+`kubectl logs -f -n kafka -l control-plane=controller-manager -c manager`
 
 Alternatively, run the operator on your machine:
 
-1. `export $KUBECONFIG`
+1. Set `KUBECONFIG` to the file of your test cluster, for example `export KUBECONFIG=~/.kube/config`.
 2. `make install`
-3. `make run`
+3. `make run-dev`. It runs the operator without webhooks, and needs `jq`.
 
-Create CR and let the operator set up Kafka in your cluster (you can change the `spec` of `Kafka` for your needs in the yaml file):
+Create a `KafkaCluster` resource, and let the operator set up Kafka in your cluster. The KRaft sample needs no ZooKeeper:
 
-> Remember you need an Apache ZooKeeper server to run Kafka
+`kubectl create -n kafka -f config/samples/kraft/simplekafkacluster_kraft.yaml`
 
-`kubectl create -n kafka -f config/samples/simplekafkacluster.yaml`
+## Limitations on minikube {#limitations-on-minikube}
 
-## Limitations on minikube
-
-Minikube does not have a load balancer implementation, thus our envoy service will not get an external IP and the operator will get stuck at this point.
-
-A possible solution to overcome this problem is to use https://github.com/elsonrodriguez/minikube-lb-patch. The operator will be able to proceed if you run the following command:
-
-```go
-kubectl run minikube-lb-patch --replicas=1 --image=elsonrodriguez/minikube-lb-patch:0.1 --namespace=kube-system
-```
+By default, a `Service` of the type `LoadBalancer` gets no external IP address on minikube, so the operator waits for it when your cluster has an external listener. To give it an address, run [`minikube tunnel`](https://minikube.sigs.k8s.io/docs/handbook/accessing/#loadbalancer-access) in another terminal.

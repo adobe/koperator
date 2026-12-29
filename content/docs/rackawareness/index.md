@@ -20,11 +20,11 @@ When the `broker.rack` configuration option is enabled on the Kafka brokers, Kaf
 
 ## Enable rack awareness
 
-The operator reads the labels of the nodes that run the brokers. By default, the Helm chart does not give it permission to read `Nodes`. Install or upgrade the chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin. Without it, the operator logs an error that it needs the `get` permission on `nodes`. Releases after 0.34.0 also record a `NodeAccessForbidden` event on the `KafkaCluster`, and try again every 30 seconds, so the cluster recovers without an operator restart after you grant the permission.
+The operator reads the labels of the nodes that run the brokers. By default, the Helm chart does not give it permission to read `Nodes`. Install or upgrade the chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin. Without it, the operator logs an error that it needs the `get` permission on `nodes`. It also records a `NodeAccessForbidden` event on the `KafkaCluster`, and tries again every 30 seconds, so the cluster recovers without an operator restart after you grant the permission.
 
 Enabling rack awareness on a production cluster in a cloud environment is essential, since regions, nodes, and network partitions may vary.
 
-To configure rack awareness, add the following to the **spec** section of your KafkaCluster CRD.
+To configure rack awareness, add the following to the **spec** section of your `KafkaCluster` resource.
 
 ```yaml
   rackAwareness:
@@ -37,15 +37,15 @@ To configure rack awareness, add the following to the **spec** section of your K
 - If `oneBrokerPerNode` is set to `true`, each broker starts on a new node (that is, literally, one broker per node). If there are not enough nodes for each broker, the broker pod remains in `pending` state.
 - If `oneBrokerPerNode` is set to `false`, the operator tries to schedule the brokers to unique nodes, but if the number of nodes is less than the number of brokers, brokers are scheduled to nodes on which a broker is already running.
 
-Most cloud provider-managed Kubernetes clusters have `well-known` labels. One well-known label is [topology.kubernetes.io/zone](https://kubernetes.io/docs/reference/labels-annotations-taints/#topologykubernetesiozone). Kubernetes adds this label to the nodes of the cluster and populates the label with zone information from the cloud provider. (If the node is in an on-prem cluster, the operator can also set this label, but it’s not strictly mandatory.)
+Most cloud provider-managed Kubernetes clusters have `well-known` labels. One well-known label is [topology.kubernetes.io/zone](https://kubernetes.io/docs/reference/labels-annotations-taints/#topologykubernetesiozone). Kubernetes adds this label to the nodes of the cluster and populates the label with zone information from the cloud provider. If your nodes do not have it, for example in an on-premises cluster, add it to them yourself.
 
-On clusters which do not have well-known labels, you can set your own labels in the CR to achieve rack awareness.
+You can also use your own node labels: write their names into `rackAwareness.labels`.
 
 > Note: Do not use the old `failure-domain.beta.kubernetes.io/region` and `failure-domain.beta.kubernetes.io/zone` labels. Current nodes do not have them, so the rack of the brokers stays empty.
 
 To let Cruise Control keep the replicas spread over the racks, include `com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal` in the goals of `cruiseControlConfig.config`. If you add it to a running cluster, replicas move between zones. If you set `self.healing.goals`, add the goal there too, or Cruise Control does not start.
 
-Note that depending on your use case, you might need additional configuration on your Kafka brokers and clients. For example, to use follower-fetching, you must also set **replica.selector.class: org.apache.kafka.common.replica.RackAwareReplicaSelector** in your KafkaCluster CRD, and set the **client.rack** option in your client configuration to match the region of your brokers.
+Note that depending on your use case, you might need additional configuration on your Kafka brokers and clients. For example, to use follower-fetching, you must also set `replica.selector.class=org.apache.kafka.common.replica.RackAwareReplicaSelector` in the `readOnlyConfig` of your `KafkaCluster`, and set the `client.rack` option of your client to the rack of the brokers in the same zone. The rack contains the values of all labels in `rackAwareness.labels`, for example `eu-west-1,eu-west-1a`.
 
 ## Under the hood
 
@@ -54,9 +54,7 @@ Getting label values from nodes and using them to generate a ConfigMap is relati
 
 ![Rack Awareness](kafkarack.gif)
 
-This status field holds the rack, for example `broker.rack=eu-west-1,eu-west-1a`. Koperator 0.34.0 and older also write `broker.rack` into `spec.brokers[].readOnlyConfig`, so applying the original manifest again removes the rack from the brokers. Later releases do not change your `spec`, and lines that an earlier release wrote there keep working.
-
-In releases after 0.34.0:
+This status field holds the rack, for example `broker.rack=eu-west-1,eu-west-1a`. The operator does not change your `spec`. Koperator 0.34.0 and older also wrote `broker.rack` into `spec.brokers[].readOnlyConfig`, and these lines keep working.
 
 - The rack of a broker is the `broker.rack` of its own `readOnlyConfig`, else the recorded one, else the one in the cluster-wide `readOnlyConfig`.
 - The first recorded rack is kept, also when the broker moves to a node in another zone.
@@ -64,6 +62,6 @@ In releases after 0.34.0:
 
 ## When a broker fails
 
-What happens if a broker fails? Will Kubernetes schedule it to a different zone? When a pod fails, the operator fetches all the available information from the node(s) - including zone and region - and tries to place it back into the zone it was previously in. If it can’t, the pod remains `pending`.
+When a broker pod fails, the operator creates it again, and Kubernetes chooses the node. If the volume of the broker belongs to one zone, the pod can only start in that zone. If no node in this zone has room for it, the pod stays `Pending`.
 
-To manually override this and schedule the broker into a different zone or region, set the `broker.rack` config to the location of the broker node.
+The recorded rack does not change when a broker moves. If you move a broker to another zone, set `broker.rack` in the `readOnlyConfig` of this broker to its new rack.

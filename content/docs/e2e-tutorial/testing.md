@@ -22,12 +22,18 @@ We'll perform the following tests:
 
 ### List Existing Topics
 
-First, verify that you can connect to the Kafka cluster:
+The commands on this page run in the `kafka` namespace. Make it the default namespace of the tutorial cluster:
+
+```bash
+kubectl config set-context kind-kafka --namespace=kafka
+```
+
+Then make sure that you can connect to the Kafka cluster:
 
 ```bash
 # List topics using kubectl run
 kubectl run kafka-topics --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -37,8 +43,8 @@ kubectl run kafka-topics --rm -i --tty=true \
 **Expected output:**
 ```
 __CruiseControlMetrics
-__CruiseControlModelTrainingSamples
-__consumer_offsets
+__KafkaCruiseControlModelTrainingSamples
+__KafkaCruiseControlPartitionMetricSamples
 ```
 
 ### Check Cluster Information
@@ -46,7 +52,7 @@ __consumer_offsets
 ```bash
 # Get cluster metadata
 kubectl run kafka-metadata --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-broker-api-versions.sh \
   --bootstrap-server kafka-headless:29092
@@ -61,7 +67,7 @@ Create a topic with multiple partitions and replicas:
 ```bash
 # Create a test topic with 12 partitions distributed across brokers
 kubectl run kafka-topics --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -75,7 +81,7 @@ kubectl run kafka-topics --rm -i --tty=true \
 ```bash
 # Describe the topic to verify configuration
 kubectl run kafka-topics --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -96,10 +102,10 @@ Topic: perf_topic	TopicId: xyz-123-abc	PartitionCount: 12	ReplicationFactor: 3
 ```bash
 # Set custom retention period (12 minutes for testing)
 kubectl run kafka-configs --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-configs.sh \
-  --zookeeper zk-client.zookeeper:2181/kafka \
+  --bootstrap-server kafka-headless:29092 \
   --alter --entity-name perf_topic \
   --entity-type topics \
   --add-config retention.ms=720000
@@ -113,8 +119,8 @@ kubectl run kafka-configs --rm -i --tty=true \
 
 ```bash
 # Start a simple producer (run in one terminal)
-kubectl run kafka-producer \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+kubectl run kafka-producer --rm -i --tty=true \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -132,8 +138,8 @@ Testing multi-AZ deployment
 
 ```bash
 # Start a consumer (run in another terminal)
-kubectl run kafka-consumer \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+kubectl run kafka-consumer --rm -i --tty=true \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -160,7 +166,7 @@ Run a high-throughput producer test:
 ```bash
 # Start producer performance test
 kubectl run kafka-producer-perf \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-producer-perf-test.sh \
   --producer-props bootstrap.servers=kafka-headless:29092 acks=all \
@@ -168,6 +174,9 @@ kubectl run kafka-producer-perf \
   --record-size 1000 \
   --throughput 29000 \
   --num-records 2110000
+
+# Show the results
+kubectl logs -f kafka-producer-perf
 ```
 
 **Expected output:**
@@ -184,16 +193,19 @@ In another terminal, run a consumer performance test:
 ```bash
 # Start consumer performance test
 kubectl run kafka-consumer-perf \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-consumer-perf-test.sh \
-  --broker-list kafka-headless:29092 \
+  --bootstrap-server kafka-headless:29092 \
   --group perf-consume \
   --messages 10000000 \
   --topic perf_topic \
   --show-detailed-stats \
   --from-latest \
   --timeout 100000
+
+# Show the results
+kubectl logs -f kafka-consumer-perf
 ```
 
 **Expected output:**
@@ -263,7 +275,7 @@ kubectl get nodes \
 ```bash
 # Check if rack awareness is working by examining topic partition distribution
 kubectl run kafka-topics --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -271,7 +283,7 @@ kubectl run kafka-topics --rm -i --tty=true \
   --describe
 ```
 
-Verify that replicas are distributed across different broker IDs (which correspond to different AZs).
+You assigned the replicas of `perf_topic` by hand, so this topic shows only that brokers of three zones hold its replicas. Kafka uses the racks when it places the replicas itself. To see that, create a topic with `--partitions` and `--replication-factor` instead of `--replica-assignment`, and make sure that the replicas of each partition are on brokers of different zones.
 
 ## 7. Advanced Testing
 
@@ -307,7 +319,7 @@ kubectl get kafkatopic -n kafka
 
 # Verify topic exists in Kafka
 kubectl run kafka-topics --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -320,7 +332,7 @@ kubectl run kafka-topics --rm -i --tty=true \
 # Create multiple consumers in the same group
 for i in {1..3}; do
   kubectl run kafka-consumer-group-$i \
-    --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+    --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
     --restart=Never \
     -- /opt/kafka/bin/kafka-console-consumer.sh \
     --bootstrap-server kafka-headless:29092 \
@@ -330,7 +342,7 @@ done
 
 # Check consumer group status
 kubectl run kafka-consumer-groups --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
   -- /opt/kafka/bin/kafka-consumer-groups.sh \
   --bootstrap-server kafka-headless:29092 \
@@ -338,25 +350,7 @@ kubectl run kafka-consumer-groups --rm -i --tty=true \
   --describe
 ```
 
-## 8. Performance Metrics Summary
-
-After running the performance tests, you should see metrics similar to:
-
-### Producer Performance
-- **Throughput**: 25,000-30,000 records/sec
-- **Latency**: 1-3 ms average
-- **Record Size**: 1KB
-
-### Consumer Performance
-- **Throughput**: 10,000+ records/sec
-- **Lag**: Minimal (< 100 records)
-
-### Resource Utilization
-- **CPU**: 20-40% per broker
-- **Memory**: 2-3GB per broker
-- **Disk I/O**: Moderate
-
-## 9. Cleanup Test Resources
+## 8. Cleanup Test Resources
 
 ```bash
 # Clean up performance test pods
@@ -377,14 +371,12 @@ kubectl delete kafkatopic test-topic-crd -n kafka
 ### Producer/Consumer Connection Issues
 
 ```bash
-# Check broker connectivity
+# A list of brokers means that the cluster is reachable
 kubectl run kafka-test --rm -i --tty=true \
-  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12 \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
-  -- /bin/bash
-
-# Inside the pod, test connectivity
-telnet kafka-headless 29092
+  -- /opt/kafka/bin/kafka-broker-api-versions.sh \
+  --bootstrap-server kafka-headless:29092
 ```
 
 ### Performance Issues
@@ -394,10 +386,10 @@ telnet kafka-headless 29092
 kubectl top pods -n kafka
 
 # Check broker logs
-kubectl logs -n kafka kafka-101-xyz123
+kubectl logs -n kafka -l app=kafka,brokerId=101
 
 # Check JVM metrics
-kubectl exec -n kafka kafka-101-xyz123 -- jps -v
+kubectl exec -n kafka $(kubectl get pods -n kafka -l app=kafka,brokerId=101 -o name) -- jps -v
 ```
 
 ### Monitoring Issues

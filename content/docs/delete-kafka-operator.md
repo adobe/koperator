@@ -43,7 +43,7 @@ In case you want to delete the Koperator from your cluster, note that because of
     kafkacluster.kafka.banzaicloud.io/kafka deleted
     ```
     
-    > Note: Whether the topics in Kafka are deleted too, the order in which the pods stop, and what can be left over depend on the mode of the cluster and the Koperator version. See [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
+    > Note: Whether the topics in Kafka are deleted too, the order in which the pods stop, and what can be left over depend on the mode of the cluster. See [Delete a cluster]({{< relref "/docs/operations.md#delete-a-cluster" >}}).
 
     Wait for the Kafka resources (Pods, PersistentVolumeClaims, Configmaps, etc) to be removed.
 
@@ -163,7 +163,7 @@ In case you want to delete the Koperator from your cluster, note that because of
 1. If no other cluster resource uses cert-manager CRDs, delete cert-manager's CRDs:
 
     ```
-    kubectl delete -f https://github.com/jetstack/cert-manager/releases/download/v1.11.0/cert-manager.crds.yaml
+    kubectl delete -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.crds.yaml
     ```
 
     Expected output:

@@ -58,7 +58,7 @@ To configure an external listener that uses the LoadBalancer access method, comp
 1. Edit the `KafkaCluster` custom resource.
 1. Add an `externalListeners` section under `listenersConfig`. The following example creates a Load Balancer for the external listener, `external1`. Each broker in the cluster receives a dedicated port number on the Load Balancer which is computed as *broker port number = externalStartingPort + broker id*. This will be registered in each broker's config as `advertised.listeners=EXTERNAL1://<loadbalancer-public-ip>:<broker port number>`.
 
-> There are currently two reserved container ports while using Envoy as the ingress controller: 8081 for health-check port, and 8080 for admin port. The external broker port numbers (externalStartingPort + broker id) cannot collide with the reserved envoy ports.
+    > Note: Envoy uses two more container ports: 8080 for the health check (`envoyConfig.healthCheckPort`) and 8081 for the admin port (`envoyConfig.adminPort`). The external broker port numbers (externalStartingPort + broker id) cannot collide with them.
 
     ```yaml
     listenersConfig:
@@ -84,7 +84,7 @@ To configure an external listener that uses the LoadBalancer access method, comp
 
     Configure the ingress controller you want to use:
 
-    - To use Envoy, set the `ingressController` field in the `KafkaCluster` custom resource to `envoy`. For an example, [see](https://github.com/adobe/koperator/blob/672b19d49e5c0a22f9658181003beddb56f17d33/config/samples/banzaicloud_v1beta1_kafkacluster.yaml#L12).
+    - To use Envoy, set the `ingressController` field in the `KafkaCluster` custom resource to `envoy`. For an example, see the [complete sample](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/banzaicloud_v1beta1_kafkacluster.yaml). To see the connections of Envoy in its logs, see {{% xref "/docs/envoy.md" %}}.
 
       For OpenShift:
 
@@ -118,6 +118,8 @@ To configure an external listener that uses the LoadBalancer access method, comp
               type: plaintext
               accessMethod: ClusterIP
               anyCastPort: 8443
+              containerPort: 29095
+              externalStartingPort: -1
               config:
                 defaultIngressConfig: ""
                 ingressConfig:
@@ -125,12 +127,15 @@ To configure an external listener that uses the LoadBalancer access method, comp
                     hostnameOverride: kafka.cluster.local
                     contourIngressConfig:
                       tlsSecretName: heptio-contour/cluster-ssl
+                      brokerFQDNTemplate: kafka-%id.cluster.local
       ```
+
+      Install the Helm chart with `--set contour.enabled=true`. The `HTTPProxy` CRD of Contour must exist, otherwise the operator does not start.
 
       For a complete example, see the [Contour sample](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/simplekafkacluster_with_contour.yaml).
 
 1. Configure additional parameters for the ingress controller as needed for your environment, for example, number of replicas, resource requirements and resource limits. You can configure such parameters using the *envoyConfig* and *contourIngressConfig* fields, respectively.
-1. (Optional) For external access through a static URL instead of the load balancer's public IP, specify the URL in the `hostnameOverride` field of the external listener that resolves to the public IP of the load balancer. The broker address will be advertised as, `advertised.listeners=EXTERNAL1://kafka-1.dev.my.domain:<broker port number>`.
+1. (Optional) For external access through a hostname instead of the load balancer's public IP, specify the hostname in the `hostnameOverride` field of the external listener that resolves to the public IP of the load balancer. The broker address will be advertised as `advertised.listeners=EXTERNAL1://kafka.dev.example.com:<broker port number>`.
 
     ```yaml
     listenersConfig:
@@ -140,7 +145,7 @@ To configure an external listener that uses the LoadBalancer access method, comp
           externalStartingPort: 19090
           containerPort: 9094
           accessMethod: LoadBalancer
-          hostnameOverride: kafka-1.dev.my.domain
+          hostnameOverride: kafka.dev.example.com
     ```
 
 1. Apply the `KafkaCluster` custom resource to the cluster.
@@ -152,7 +157,7 @@ Using the *NodePort* access method, external listeners make Kafka brokers access
 To configure an external listener that uses the NodePort access method, complete the following steps.
 
 1. Edit the `KafkaCluster` custom resource.
-1. Add an `externalListeners` section under `listenersConfig`. The following example creates a [NodePort](https://kubernetes.io/docs/concepts/services-networking/service/#nodeport) type service separately for each broker. Brokers can be reached from outside the Kubernetes cluster at `<any node public ip>:<broker port number>` where the `<broker port number>` is computed as *externalStartingPort + broker id*. The *externalStartingPort* must fall into the range allocated for nodeports on the Kubernetes cluster, which is specified via *--service-node-port-range* (see [the Kubernetes documentation](https://kubernetes.io/docs/concepts/services-networking/service/#nodeport)).
+1. Add an `externalListeners` section under `listenersConfig`. The following example creates a [NodePort](https://kubernetes.io/docs/concepts/services-networking/service/#nodeport) type service separately for each broker. Brokers can be reached from outside the Kubernetes cluster at `<any node public ip>:<broker port number>` where the `<broker port number>` is computed as *externalStartingPort + broker id*. The *externalStartingPort* must fall into the range allocated for nodeports on the Kubernetes cluster, which is specified via *--service-node-port-range* (see [the Kubernetes documentation](https://kubernetes.io/docs/concepts/services-networking/service/#nodeport)). If *externalStartingPort* is `0`, Kubernetes chooses the port numbers.
 
     ```yaml
     listenersConfig:
@@ -177,14 +182,14 @@ To configure an external listener that uses the NodePort access method, complete
           hostnameOverride: .dev.example.com
     ```
 
-    The `hostnameOverride` behaves differently here than with LoadBalancer access method. In this case, each broker will be advertised as `advertised.listeners=EXTERNAL1://<kafka-cluster-name>-<broker-id>.<external listener name>.<namespace><value-specified-in-hostnameOverride-field>:<broker port number>`. If a three-broker Kafka cluster named *kafka* is running in the *kafka* namespace, the `advertised.listeners` for the brokers will look like this:
+    The `hostnameOverride` behaves differently here than with LoadBalancer access method. In this case, each broker will be advertised as `advertised.listeners=EXTERNAL1://<kafka-cluster-name>-<broker-id>-<external listener name>.<namespace><value-specified-in-hostnameOverride-field>:<broker port number>`. If a three-broker Kafka cluster named *kafka* is running in the *kafka* namespace, the `advertised.listeners` for the brokers will look like this:
 
     - broker 0:
-      - advertised.listeners=EXTERNAL1://kafka-0.external1.kafka.dev.my.domain:32000
+      - advertised.listeners=EXTERNAL1://kafka-0-external1.kafka.dev.example.com:32000
     - broker 1:
-      - advertised.listeners=EXTERNAL1://kafka-1.external1.kafka.dev.my.domain:32001
+      - advertised.listeners=EXTERNAL1://kafka-1-external1.kafka.dev.example.com:32001
     - broker 2:
-      - advertised.listeners=EXTERNAL1://kafka-2.external1.kafka.dev.my.domain:32002
+      - advertised.listeners=EXTERNAL1://kafka-2-external1.kafka.dev.example.com:32002
 
 1. Apply the `KafkaCluster` custom resource to the cluster.
 
@@ -192,9 +197,9 @@ To configure an external listener that uses the NodePort access method, complete
 
 The node IP of the node where the broker pod is scheduled will be used in the advertised.listeners broker configuration when the `nodePortNodeAddressType` is specified.  
 Its value determines which IP or domain name of the Kubernetes node will be used, the possible values are: Hostname, ExternalIP, InternalIP, InternalDNS and ExternalDNS.  
-The hostNameOverride and nodePortExternalIP must not be specified in this case.
+The `hostnameOverride` and `nodePortExternalIP` fields must not be specified in this case.
 
-The operator must be able to read the nodes. Install or upgrade the Helm chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin. The chart does not grant this by default.
+The operator must be able to read the nodes. Install or upgrade the Helm chart with `--set rbac.nodeAccess.enabled=true`, which needs a cluster admin.
 
 ```yaml
 brokers:
@@ -212,11 +217,11 @@ brokers:
 If *hostnameOverride* and *nodePortExternalIP* fields are not set, then broker address is advertised as follows:
 
 - broker 0:
-  - advertised.listeners=EXTERNAL1://16.171.47.211:9094
+  - advertised.listeners=EXTERNAL1://16.171.47.211:32000
 - broker 1:
-  - advertised.listeners=EXTERNAL1://16.16.66.201:9094
+  - advertised.listeners=EXTERNAL1://16.16.66.201:32001
 - broker 2:
-  - advertised.listeners=EXTERNAL1://16.170.214.51:9094
+  - advertised.listeners=EXTERNAL1://16.170.214.51:32002
 
 Kafka brokers can be made accessible on external IPs that are not node IP, but can route into the Kubernetes cluster. These external IPs can be set for each broker in the KafkaCluster custom resource as in the following example:
 
@@ -248,17 +253,17 @@ If *hostnameOverride* field is not set, then broker address is advertised as fol
 If both *hostnameOverride* and *nodePortExternalIP* fields are set:
 
 - broker 0:
-  - advertised.listeners=EXTERNAL1://kafka-0.external1.kafka.dev.my.domain:9094
+  - advertised.listeners=EXTERNAL1://kafka-0-external1.kafka.dev.example.com:9094
 - broker 1:
-  - advertised.listeners=EXTERNAL1://kafka-1.external1.kafka.dev.my.domain:9094
+  - advertised.listeners=EXTERNAL1://kafka-1-external1.kafka.dev.example.com:9094
 - broker 2:
-  - advertised.listeners=EXTERNAL1://kafka-2.external1.kafka.dev.my.domain:9094
+  - advertised.listeners=EXTERNAL1://kafka-2-external1.kafka.dev.example.com:9094
 
-> Note: If *nodePortExternalIP* or *nodePortNodeAddressType* is set, then the *containerPort* from the external listener config is used as a broker port, and is the same for each broker.
+> Note: If *nodePortExternalIP* is set, then the *containerPort* from the external listener config is used as a broker port, and is the same for each broker.
 
 ## SASL authentication on external listeners {#sasl}
 
-To enable sasl_plaintext authentication on the external listener, modify the **externalListeners** section of the KafkaCluster CR according to the following example. This will enable an external listener on port 19090.
+To enable sasl_plaintext authentication on the external listener, modify the **externalListeners** section of the KafkaCluster CR according to the following example. This will enable an external listener on port 19090. You must also configure SASL in the `readOnlyConfig` of the cluster, see the [SASL sample](https://github.com/adobe/koperator/blob/{{< param "latest_version" >}}/config/samples/simplekafkacluster_with_sasl.yaml).
 
 ```yaml
   listenersConfig:
@@ -269,22 +274,27 @@ To enable sasl_plaintext authentication on the external listener, modify the **e
       containerPort: 9094
 ```
 
-To connect to this listener using the Kafka 3.1.0 (and above) console producer, complete the following steps:
+To connect to this listener using the console producer of Kafka, complete the following steps:
 
 1. Set the producer properties like this. Replace the parameters between brackets as needed for your environment:
 
     ```ini
     sasl.mechanism=OAUTHBEARER
-    security.protocol=SASL_SSL
-    sasl.login.callback.handler.class=org.apache.kafka.common.security.oauthbearer.secured.OAuthBearerLoginCallbackHandler
-    sasl.oauthbearer.token.endpoint.url=<https://myidp.example.com/oauth2/default/v1/token>
+    security.protocol=SASL_PLAINTEXT
+    sasl.login.callback.handler.class=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginCallbackHandler
+    sasl.oauthbearer.token.endpoint.url=https://myidp.example.com/oauth2/default/v1/token
     sasl.jaas.config=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required \
       clientId="<oauth-client-id>" \
       clientSecret="<client-secret>" \
       scope="kafka:write";
-    ssl.truststore.location=/ssl/trustore.jks
-    ssl.truststore.password=truststorepass
-    ssl.endpoint.identification.algorithm=
+    ```
+
+    If the type of the listener is `sasl_ssl`, set `security.protocol=SASL_SSL`, and add `ssl.truststore.location` and `ssl.truststore.password`.
+
+1. If your client uses Kafka 4, allow the URL of the token endpoint:
+
+    ```bash
+    export KAFKA_OPTS="-Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://myidp.example.com/oauth2/default/v1/token"
     ```
 
 1. Run the following command:
@@ -293,7 +303,7 @@ To connect to this listener using the Kafka 3.1.0 (and above) console producer, 
     kafka-console-producer.sh --bootstrap-server <your-loadbalancer-ip>:19090 --topic <your-topic-name> --producer.config producer.properties
     ```
 
-To consume messages from this listener using the Kafka 3.1.0 (and above) console consumer, complete the following steps:
+To consume messages from this listener using the console consumer of Kafka, complete the following steps:
 
 1. Set the consumer properties like this. Replace the parameters between brackets as needed for your environment:
 
@@ -302,20 +312,19 @@ To consume messages from this listener using the Kafka 3.1.0 (and above) console
     group.instance.id=consumer-1-instance-1
     client.id=consumer-1-instance-1
     sasl.mechanism=OAUTHBEARER
-    security.protocol=SASL_SASL
-    sasl.login.callback.handler.class=org.apache.kafka.common.security.oauthbearer.secured.OAuthBearerLoginCallbackHandler
-    sasl.oauthbearer.token.endpoint.url=<https://myidp.example.com/oauth2/default/v1/token>
+    security.protocol=SASL_PLAINTEXT
+    sasl.login.callback.handler.class=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginCallbackHandler
+    sasl.oauthbearer.token.endpoint.url=https://myidp.example.com/oauth2/default/v1/token
     sasl.jaas.config=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required \
       clientId="<oauth-client-id>" \
       clientSecret="<client-secret>" \
       scope="kafka:read" ;
-    ssl.endpoint.identification.algorithm=
-    ssl.truststore.location=/ssl/trustore.jks
-    ssl.truststore.password=trustorepass
     ```
+
+    The notes about `sasl_ssl` and Kafka 4 for the producer also apply here.
 
 1. Run the following command:
 
     ```bash
-    kafka-console-consumer.sh --bootstrap-server <your-loadbalancer-ip>:19090 --topic <your-topic-name> --consumer.config /opt/kafka/config/consumer.properties --from-beginning
+    kafka-console-consumer.sh --bootstrap-server <your-loadbalancer-ip>:19090 --topic <your-topic-name> --consumer.config consumer.properties --from-beginning
     ```

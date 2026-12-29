@@ -48,12 +48,6 @@ nodes:
   - role: worker
   - role: worker
   - role: worker
-containerdConfigPatches:
-- |-
-  [plugins."io.containerd.grpc.v1.cri".containerd]
-    snapshotter = "overlayfs"
-  [plugins."io.containerd.grpc.v1.cri".registry.mirrors."localhost:5000"]
-    endpoint = ["http://localhost:5000"]
 EOF
 ```
 
@@ -66,7 +60,7 @@ Now create the kind cluster:
 kind create cluster \
   --name kafka \
   --config ~/.kind/kind-config.yaml \
-  --image kindest/node:v1.35.0
+  --image kindest/node:v1.37.0
 
 # Wait for cluster to be ready
 echo "Waiting for cluster to be ready..."
@@ -76,7 +70,7 @@ kubectl wait --for=condition=Ready nodes --all --timeout=300s
 **Expected output:**
 ```
 Creating cluster "kafka" ...
- ✓ Ensuring node image (kindest/node:v1.35.0) 🖼
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼
  ✓ Preparing nodes 📦 📦 📦 📦 📦 📦 📦
  ✓ Writing configuration 📜
  ✓ Starting control-plane 🕹️
@@ -107,13 +101,13 @@ kubectl get nodes --show-labels
 **Expected output:**
 ```
 NAME                  STATUS   ROLES           AGE   VERSION
-kafka-control-plane   Ready    control-plane   2m    v1.33.4
-kafka-worker          Ready    <none>          2m    v1.33.4
-kafka-worker2         Ready    <none>          2m    v1.33.4
-kafka-worker3         Ready    <none>          2m    v1.33.4
-kafka-worker4         Ready    <none>          2m    v1.33.4
-kafka-worker5         Ready    <none>          2m    v1.33.4
-kafka-worker6         Ready    <none>          2m    v1.33.4
+kafka-control-plane   Ready    control-plane   2m    v1.37.0
+kafka-worker          Ready    <none>          2m    v1.37.0
+kafka-worker2         Ready    <none>          2m    v1.37.0
+kafka-worker3         Ready    <none>          2m    v1.37.0
+kafka-worker4         Ready    <none>          2m    v1.37.0
+kafka-worker5         Ready    <none>          2m    v1.37.0
+kafka-worker6         Ready    <none>          2m    v1.37.0
 ```
 
 ## Configure Multi-AZ Simulation
@@ -170,13 +164,13 @@ kubectl describe nodes | grep -E "Name:|topology.kubernetes.io"
 **Expected output:**
 ```
 NAME                  STATUS   ROLES           AGE   VERSION   REGION    ZONE
-kafka-control-plane   Ready    control-plane   5m    v1.33.4   <none>    <none>
-kafka-worker          Ready    <none>          5m    v1.33.4   region1   az1
-kafka-worker2         Ready    <none>          5m    v1.33.4   region1   az1
-kafka-worker3         Ready    <none>          5m    v1.33.4   region1   az2
-kafka-worker4         Ready    <none>          5m    v1.33.4   region1   az2
-kafka-worker5         Ready    <none>          5m    v1.33.4   region1   az2
-kafka-worker6         Ready    <none>          5m    v1.33.4   region1   az3
+kafka-control-plane   Ready    control-plane   5m    v1.37.0   <none>    <none>
+kafka-worker          Ready    <none>          5m    v1.37.0   region1   az1
+kafka-worker2         Ready    <none>          5m    v1.37.0   region1   az1
+kafka-worker3         Ready    <none>          5m    v1.37.0   region1   az2
+kafka-worker4         Ready    <none>          5m    v1.37.0   region1   az2
+kafka-worker5         Ready    <none>          5m    v1.37.0   region1   az3
+kafka-worker6         Ready    <none>          5m    v1.37.0   region1   az3
 ```
 
 ## Configure kubectl Context
@@ -250,10 +244,9 @@ kind delete cluster --name kafka
 
 # Check Docker resources
 docker system df
-docker system prune -f
 
 # Retry cluster creation
-kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.35.0
+kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.37.0
 ```
 
 ### Node Not Ready

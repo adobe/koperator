@@ -197,7 +197,6 @@ The Koperator provides the following capabilities:
 - Automated broker deployment and scaling
 - Rolling updates and configuration changes
 - Persistent volume management
-- Network policy configuration
 
 ### Security Features
 - TLS/SSL certificate management

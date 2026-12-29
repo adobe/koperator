@@ -17,7 +17,7 @@ The dependencies we'll install are:
 
 ## 1. Install cert-manager
 
-cert-manager is essential for TLS certificate management in Kafka deployments.
+cert-manager creates the certificates if you use TLS. The cluster in this tutorial uses plaintext listeners, so you can skip this step here.
 
 ### Install cert-manager CRDs
 
@@ -25,7 +25,7 @@ First, install the Custom Resource Definitions:
 
 ```bash
 # Install cert-manager CRDs
-kubectl create --validate=false -f https://github.com/cert-manager/cert-manager/releases/download/v1.18.2/cert-manager.crds.yaml
+kubectl create --validate=false -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.crds.yaml
 ```
 
 **Expected output:**
@@ -55,7 +55,7 @@ helm repo update
 # Install cert-manager
 helm install cert-manager cert-manager/cert-manager \
   --namespace cert-manager \
-  --version v1.18.2
+  --version v1.21.3
 
 # Wait for cert-manager to be ready
 kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=300s
@@ -86,40 +86,14 @@ cert-manager-7dd5854bb4-def789              1/1     Running   0          2m
 
 The ZooKeeper operator manages ZooKeeper clusters required by Kafka.
 
-### Create ZooKeeper Namespace
-
-```bash
-# Create namespace for ZooKeeper
-kubectl create namespace zookeeper
-```
-
-### Install ZooKeeper Operator CRDs
-
-```bash
-# Install ZooKeeper CRDs
-kubectl create -f https://raw.githubusercontent.com/adobe/zookeeper-operator/master/config/crd/bases/zookeeper.pravega.io_zookeeperclusters.yaml
-```
-
-### Clone ZooKeeper Operator Repository
-
-```bash
-# Clone the ZooKeeper operator repository
-cd $TUTORIAL_DIR
-rm -rf /tmp/zookeeper-operator
-git clone --single-branch --branch master https://github.com/adobe/zookeeper-operator /tmp/zookeeper-operator
-cd /tmp/zookeeper-operator
-```
-
 ### Install ZooKeeper Operator using Helm
 
 ```bash
-# Install ZooKeeper operator
-helm template zookeeper-operator \
+helm install zookeeper-operator \
+  oci://ghcr.io/adobe/helm-charts/zookeeper-operator \
+  --version 0.2.15-adobe-20261118 \
   --namespace=zookeeper \
-  --set crd.create=false \
-  --set image.repository='adobe/zookeeper-operator' \
-  --set image.tag='0.2.15-adobe-20260423' \
-  ./charts/zookeeper-operator | kubectl create -n zookeeper -f -
+  --create-namespace
 
 # Wait for operator to be ready
 kubectl wait --for=condition=Available deployment --all -n zookeeper --timeout=300s
@@ -139,10 +113,6 @@ metadata:
   namespace: zookeeper
 spec:
   replicas: 3
-  image:
-    repository: adobe/zookeeper
-    tag: 3.8.4-0.2.15-adobe-20260423
-    pullPolicy: IfNotPresent
   config:
     initLimit: 10
     tickTime: 2000
@@ -178,29 +148,11 @@ kubectl get svc -n zookeeper
 kubectl wait --for=condition=Ready pod --all -n zookeeper --timeout=600s
 ```
 
-**Expected output:**
-```
-NAME   REPLICAS   READY REPLICAS   VERSION                           DESIRED VERSION                   INTERNAL ENDPOINT    EXTERNAL ENDPOINT   AGE
-zk     3          3               3.8.4-0.2.15-adobe-20260423      3.8.4-0.2.15-adobe-20260423      zk-client:2181                           5m
-```
+The `READY REPLICAS` column must show `3`.
 
 ## 3. Install Prometheus Operator
 
 The Prometheus operator provides comprehensive monitoring for Kafka and ZooKeeper.
-
-### Install Prometheus Operator CRDs
-
-```bash
-# Install Prometheus Operator CRDs
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_alertmanagers.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_alertmanagerconfigs.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_prometheuses.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_thanosrulers.yaml
-kubectl create -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/master/example/prometheus-operator-crd/monitoring.coreos.com_probes.yaml
-```
 
 ### Install Prometheus Stack using Helm
 
@@ -213,7 +165,7 @@ helm repo update
 helm install monitoring \
   --namespace=default \
   prometheus-community/kube-prometheus-stack \
-  --set prometheusOperator.createCustomResource=false
+  --version 96.10.0
 
 # Wait for monitoring stack to be ready
 kubectl wait --for=condition=Available deployment --all -n default --timeout=600s

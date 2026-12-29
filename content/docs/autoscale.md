@@ -105,7 +105,7 @@ before defining them.
 
 Koperator {{< param "latest_version" >}} accepts direct Prometheus delivery and
 standard Alertmanager webhooks. For direct delivery,
-Merge this fragment into the Prometheus custom resource that selects your
+merge this fragment into the Prometheus custom resource that selects your
 action rules:
 
 ```yaml
@@ -120,6 +120,8 @@ spec:
 This is Koperator's receiver Service, not a separate Alertmanager deployment.
 With the default Helm release name, it listens on port 9001. If you change the
 release name, namespace, or `alertManager.port`, use the resulting Service.
+`alertManager.port` changes only the port of the Service. The operator always
+listens on port 9001.
 Keep the route for your human-notification Alertmanager when adding this route.
 The receiver ignores alerts without a supported `command` annotation.
 
@@ -156,8 +158,8 @@ Without a `brokerId` label, the receiver selects a desired data broker with the
 fewest reported replicas and excludes controller-only nodes in KRaft mode.
 An explicit `brokerId` selects that broker instead; make sure it is a data
 broker that is safe to remove. Broker actions are skipped while a broker has
-a pending or running Cruise Control task. In releases after 0.34.0, `downScale`
-is also skipped while the cluster is
+a pending or running Cruise Control task. `downScale` is also skipped while the
+cluster is
 [`ClusterDegraded`]({{< relref "/docs/operations.md#cluster-health" >}}).
 The other actions still run in that state. These checks do not replace the
 capacity and replication checks in your scaling policy.
