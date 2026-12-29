@@ -141,7 +141,7 @@ cd $TUTORIAL_FILES
 helm install monitoring \
   --namespace=default \
   prometheus-community/kube-prometheus-stack \
-  --version 96.11.1 \
+  --version 96.11.2 \
   -f monitoring-values.yaml
 
 # Wait for monitoring stack to be ready
