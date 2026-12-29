@@ -117,6 +117,90 @@
       ],
       "datasourceTemplate": "{{datasource}}",
       "depNameTemplate": "{{packageName}}"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: every image reference with a version, with or without a digest. No comments there, because readers copy the commands.",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "(?<depName>[a-z0-9][a-z0-9.-]*(?:/[a-z0-9][a-z0-9._-]*)+):(?<currentValue>v?\\d+\\.\\d+[\\w.-]*\\w)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: Kubernetes version in the expected output of kubectl get nodes",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "kafka-(?:control-plane|worker\\d?) +Ready +\\S+ +\\d+m +(?<currentValue>v?\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "kindest/node"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: kind",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "kind/releases/download/(?<currentValue>v?\\d+\\.\\d+\\.\\d+)/",
+        "kind\\.sigs\\.k8s\\.io/dl/(?<currentValue>v?\\d+\\.\\d+\\.\\d+)/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "kubernetes-sigs/kind"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: cert-manager CRDs and chart",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "cert-manager/releases/download/(?<currentValue>v?\\d+\\.\\d+\\.\\d+)/",
+        "helm install cert-manager [^`]*?--version (?<currentValue>v?\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "cert-manager/cert-manager"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: kube-prometheus-stack chart",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "prometheus-community/kube-prometheus-stack [^`]*?--version (?<currentValue>v?\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "helm",
+      "depNameTemplate": "kube-prometheus-stack",
+      "registryUrlTemplate": "https://prometheus-community.github.io/helm-charts"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: charts of Adobe in ghcr.io. kafka-operator is not here, because a release of Koperator updates latest_version.",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "oci://(?<depName>ghcr\\.io/adobe/helm-charts/(?:zookeeper-operator|kminion)) [^`]*?--version (?<currentValue>\\d+\\.\\d+\\.\\d+-(?:adobe|adbe)-\\d+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "e2e tutorial on gh-pages: image of KMinion in the Helm values",
+      "managerFilePatterns": [
+        "/^content/docs/e2e-tutorial/.+\\.(md|ya?ml|sh)$/"
+      ],
+      "matchStrings": [
+        "repository: (?<depName>ghcr\\.io/adobe/kminion)\\n +tag: \"(?<currentValue>\\d+\\.\\d+\\.\\d+-(?:adobe|adbe)-\\d+)\""
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
@@ -269,6 +353,12 @@
       "commitMessageAction": "update",
       "commitMessageTopic": "all non-major dependencies",
       "commitMessageExtra": ""
+    },
+    {
+      "matchBaseBranches": ["gh-pages"],
+      "matchDepNames": ["kubernetes-sigs/kind", "kindest/node"],
+      "prBodyNotes": ["Check that the kind release supports this node image, and that cert-manager supports this Kubernetes version."],
+      "description": "The node images are built for a kind release."
     },
     {
        "matchBaseBranches": ["gh-pages"],
