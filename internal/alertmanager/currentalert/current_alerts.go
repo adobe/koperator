@@ -92,8 +92,15 @@ func (a *currentAlerts) AddAlert(alert AlertState) *currentAlertStruct {
 	return a.alerts[alert.FingerPrint]
 }
 
+// ListAlerts returns copies, so that the caller can read them while another request changes the stored alerts.
 func (a *currentAlerts) ListAlerts() map[model.Fingerprint]*currentAlertStruct {
-	return a.alerts
+	a.lock.Lock()
+	defer a.lock.Unlock()
+	alerts := make(map[model.Fingerprint]*currentAlertStruct, len(a.alerts))
+	for fingerprint, alert := range a.alerts {
+		alerts[fingerprint] = new(*alert)
+	}
+	return alerts
 }
 
 func (a *currentAlerts) IgnoreCCStatusCheck(c bool) {
@@ -145,6 +152,8 @@ func (a *currentAlerts) HandleAlert(ctx context.Context, alertFp model.Fingerpri
 }
 
 func (a *currentAlerts) GetRollingUpgradeAlertCount() int {
+	a.lock.Lock()
+	defer a.lock.Unlock()
 	alertCount := 0
 	for _, alert := range a.alerts {
 		for key := range alert.Labels {

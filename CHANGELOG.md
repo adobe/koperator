@@ -15,6 +15,7 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 - A Contour listener without `anyCastPort` uses the default port 29092. Before, it crashed each reconcile (#463).
 - The sample with all settings, `banzaicloud_v1beta1_kafkacluster.yaml`, can be applied again. Before, the API server
   rejected it (#461).
+- (alerts) Two requests to the alert endpoint at the same time no longer crash the operator (#457).
 
 ## [0.35.0] - 2026-12-29
 

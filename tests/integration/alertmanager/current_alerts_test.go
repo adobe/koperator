@@ -197,6 +197,7 @@ func TestGetCurrentAlerts(t *testing.T) {
 	}
 	t.Log(currAlert)
 
+	list1 = alerts1.ListAlerts()
 	if list1 == nil || list1[testAlert1.FingerPrint].Status != firingAlertStatus || list1[testAlert1.FingerPrint].Processed != true {
 		t.Error("Process alert failed a1")
 	}
