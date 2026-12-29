@@ -30,6 +30,40 @@ These things are different on Kafka 4:
 - **Minimum in-sync replicas:** If eligible leader replicas (ELR) are on, Kafka sets a cluster-wide `min.insync.replicas` itself and refuses to remove it. If your `clusterWideConfig` does not contain `min.insync.replicas`, the operator keeps the value that Kafka set. To use another value, add it to `clusterWideConfig`.
 - **Authorizer:** ZooKeeper and KRaft use different authorizer classes. See [Using Kafka ACLs with SSL]({{< relref "/docs/ssl.md#using-kafka-acls-with-ssl" >}}).
 
+### Upgrade from Kafka 3.9 to 4.x {#upgrade-to-kafka-4}
+
+These steps are for a cluster that already runs in KRaft mode. Use Koperator 0.35.0 or later. With an older version, the cluster can stay in `ClusterReconciling` after the last step.
+
+1. Set `clusterImage` to the Kafka 4 image. If a broker or broker group sets its own `image`, change it too. The operator [restarts all pods]({{< relref "/docs/operations.md#rolling-upgrades" >}}). Wait until all of them run the new image and the cluster is `ClusterRunning`.
+
+1. If you set `min.insync.replicas` in the `config` or `readOnlyConfig` of single brokers or broker groups, move it to `clusterWideConfig`, and wait until the cluster is `ClusterRunning` again.
+
+    {{< warning >}}**Hazard of data loss** After the last step, Kafka ignores a `min.insync.replicas` that is set only on brokers, and the value can drop to 1. A write with `acks=all` then no longer needs a second replica.{{< /warning >}}
+
+1. Open a shell in a broker pod and print the feature levels of the new release, here 4.2:
+
+    ```bash
+    env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-features.sh --bootstrap-server localhost:29092 \
+      version-mapping --release-version 4.2
+    ```
+
+    Replace 29092 with the port of your internal listener. If that listener uses TLS or SASL, add `--command-config <client properties file>` before `version-mapping`, and before `upgrade` in the next step.
+
+1. Raise all levels from that list, except `kraft.version`. The operator does not do this step, and Kafka cannot go back to 3.9 after it. For 4.2, run:
+
+    ```bash
+    env KAFKA_JVM_PERFORMANCE_OPTS= /opt/kafka/bin/kafka-features.sh --bootstrap-server localhost:29092 upgrade \
+      --feature metadata.version=29 --feature transaction.version=2 --feature group.version=1 \
+      --feature eligible.leader.replicas.version=1 --feature share.version=1 --feature streams.version=1
+    ```
+
+Do not use `upgrade --release-version`, which the Kafka documentation shows, because it also raises `kraft.version`:
+
+- **Static controller quorum (default):** Leave `kraft.version` at 0, as in a new cluster on Kafka 4.2. At version 1, a controller that loses its disk no longer rejoins by itself, and Kafka cannot lower the version again.
+- **[Dynamic controller quorum](#dynamic-controller-quorum):** `kraft.version` is already 1 and stays there. The commands are the same.
+
+The last step turns on ELR. If `clusterWideConfig` has no `min.insync.replicas`, Kafka now uses the value of the controllers for the whole cluster, by default 1.
+
 ## KRaft Architecture in Koperator
 
 In KRaft mode, Koperator deploys Kafka brokers with different process roles:
