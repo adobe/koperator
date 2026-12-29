@@ -26,10 +26,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	apiutil "github.com/banzaicloud/koperator/api/util"
 	banzaiv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/scale"
+	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
 )
 
 // kafkaCheckBudget limits the time that one reconcile spends on asking Kafka about removed brokers. It is shared,
@@ -251,9 +251,7 @@ func (d *dataCheck) isBrokerAlive(brokerID string, pod *corev1.Pod) bool {
 // isDiskAlive reports whether the broker can still read the disk, so that it can still be drained.
 func (d *dataCheck) isDiskAlive(ctx context.Context, brokerID, mountPath string) (bool, error) {
 	pods := &corev1.PodList{}
-	if err := d.reader.List(ctx, pods, client.InNamespace(d.cluster.Namespace), client.MatchingLabels(
-		apiutil.MergeLabels(apiutil.LabelsForKafka(d.cluster.Name), map[string]string{banzaiv1beta1.BrokerIdLabelKey: brokerID}),
-	)); err != nil {
+	if err := d.reader.List(ctx, pods, client.InNamespace(d.cluster.Namespace), client.MatchingLabels(kafkautils.LabelsForBrokerID(d.cluster.Name, brokerID))); err != nil {
 		return false, errors.WrapIfWithDetails(err, "could not list pods of broker", "id", brokerID)
 	}
 	running := slices.ContainsFunc(filterManagedBrokerPods(pods.Items, d.cluster), func(pod corev1.Pod) bool {

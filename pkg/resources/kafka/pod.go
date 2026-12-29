@@ -524,7 +524,7 @@ func generateDataVolumeAndVolumeMount(pvcs []corev1.PersistentVolumeClaim, stora
 		})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{
 			Name:      fmt.Sprintf(kafkaDataVolumeMount+"-"+"%d", i),
-			MountPath: pvc.Annotations[kafkautils.MountPathAnnotationKey],
+			MountPath: mountPathOf(&pvc),
 		})
 	}
 

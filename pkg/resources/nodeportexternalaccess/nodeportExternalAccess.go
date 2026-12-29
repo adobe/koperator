@@ -61,7 +61,7 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 					return err
 				}
 
-				service := r.service(log, broker.Id, brokerConfig, eListener)
+				service := r.service(broker.Id, brokerConfig, eListener)
 
 				if eListener.GetAccessMethod() == corev1.ServiceTypeNodePort {
 					err = k8sutil.Reconcile(log, r.Client, service, r.KafkaCluster)

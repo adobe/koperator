@@ -171,7 +171,7 @@ func TestService(t *testing.T) {
 			mockClient.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			r := test.r
 
-			actualService := r.service(1, nil)
+			actualService := r.service(1)
 
 			require.Equal(t, test.expectedService, actualService)
 		})

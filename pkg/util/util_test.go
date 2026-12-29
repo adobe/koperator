@@ -890,7 +890,7 @@ func TestGenerateEnvoyResourceName(t *testing.T) {
 		},
 	}
 	for _, test := range testCases {
-		hash := GenerateEnvoyResourceName(test.resourceNameFormat, test.resourceNameWithScopeFormat, test.extListener, test.ingressConfig,
+		hash := GenerateEnvoyResourceName(test.resourceNameFormat, test.resourceNameWithScopeFormat, test.extListener,
 			test.ingressConfigName, test.clusterName)
 		if hash != test.expected {
 			t.Errorf("Expected: %s  Got: %s", test.expected, hash)

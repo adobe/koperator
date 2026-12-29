@@ -1326,7 +1326,7 @@ func TestLeavingBrokerWithStoppedHelperStaysReachable(t *testing.T) {
 			setClusterControllerOwnerRef(stoppedHelperPod1, cluster)
 			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(stoppedHelperPod1))
 
-			oldService := (&Reconciler{Reconciler: resources.Reconciler{KafkaCluster: cluster}}).service(1, nil)
+			oldService := (&Reconciler{Reconciler: resources.Reconciler{KafkaCluster: cluster}}).service(1)
 			oldService.Spec.PublishNotReadyAddresses = false
 			setClusterControllerOwnerRef(oldService, cluster)
 

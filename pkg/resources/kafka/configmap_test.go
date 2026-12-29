@@ -861,8 +861,9 @@ zookeeper.connect=example.zk:2181/`,
 				superUsers = []string{"CN=kafka-headless.kafka.svc.cluster.local"}
 			}
 
-			generatedConfig, err := r.generateBrokerConfig(r.KafkaCluster.Spec.Brokers[0], r.KafkaCluster.Spec.Brokers[0].BrokerConfig, nil, nil, map[string]v1beta1.ListenerStatusList{},
-				map[string]v1beta1.ListenerStatusList{}, controllerListenerStatus, serverPasses, clientPass, superUsers, logr.Discard())
+			generatedConfig, err := r.generateBrokerConfig(r.KafkaCluster.Spec.Brokers[0], r.KafkaCluster.Spec.Brokers[0].BrokerConfig, brokerInputs{
+				controllerIntListenerStatuses: controllerListenerStatus, serverPasses: serverPasses, clientPass: clientPass, superUsers: superUsers,
+			}, logr.Discard())
 			require.NoError(t, err)
 
 			generated, err := properties.NewFromString(generatedConfig)
@@ -1566,8 +1567,10 @@ process.roles=controller
 					t.Error(err)
 				}
 
-				generatedConfig, err := r.generateBrokerConfig(b, b.BrokerConfig, quorumVoters, quorumBootstrapServers, map[string]v1beta1.ListenerStatusList{},
-					test.internalListenerStatuses, test.controllerListenerStatus, nil, "", nil, logr.Discard())
+				generatedConfig, err := r.generateBrokerConfig(b, b.BrokerConfig, brokerInputs{
+					quorumVoters: quorumVoters, quorumBootstrapServers: quorumBootstrapServers,
+					intListenerStatuses: test.internalListenerStatuses, controllerIntListenerStatuses: test.controllerListenerStatus,
+				}, logr.Discard())
 				require.NoError(t, err)
 
 				require.Equal(t, test.expectedBrokerConfigs[i], generatedConfig)
@@ -1630,7 +1633,7 @@ func TestGenerateBrokerConfigKRaftMigrationFlags(t *testing.T) {
 						},
 					}
 
-					generated, err := r.generateBrokerConfig(broker, broker.BrokerConfig, nil, nil, nil, nil, nil, nil, "", nil, logr.Discard())
+					generated, err := r.generateBrokerConfig(broker, broker.BrokerConfig, brokerInputs{}, logr.Discard())
 					require.NoError(t, err)
 					config, err := properties.NewFromString(generated)
 					require.NoError(t, err)
@@ -1970,8 +1973,10 @@ process.roles=controller
 				if err != nil {
 					t.Error(err)
 				}
-				generatedConfig, err := r.generateBrokerConfig(b, b.BrokerConfig, quorumVoters, quorumBootstrapServers, map[string]v1beta1.ListenerStatusList{},
-					test.internalListenerStatuses, test.controllerListenerStatus, nil, "", nil, logr.Discard())
+				generatedConfig, err := r.generateBrokerConfig(b, b.BrokerConfig, brokerInputs{
+					quorumVoters: quorumVoters, quorumBootstrapServers: quorumBootstrapServers,
+					intListenerStatuses: test.internalListenerStatuses, controllerIntListenerStatuses: test.controllerListenerStatus,
+				}, logr.Discard())
 				require.NoError(t, err)
 
 				require.Equal(t, test.expectedBrokerConfigs[i], generatedConfig)
@@ -2103,10 +2108,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 		).Build()
 
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		got, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		got, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.NoError(t, err)
 		props, err := properties.NewFromString(got)
 		require.NoError(t, err)
@@ -2137,10 +2139,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 		).Build()
 
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		got, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		got, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.NoError(t, err)
 		props, err := properties.NewFromString(got)
 		require.NoError(t, err)
@@ -2175,10 +2174,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 		}).Build()
 
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		got, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		got, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.NoError(t, err)
 		require.False(t, listCalled, "must not list PVCs when no removed disk is retained")
 		props, err := properties.NewFromString(got)
@@ -2213,10 +2209,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 			}).Build()
 
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		_, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		_, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.ErrorIs(t, err, apiErr)
 	})
 
@@ -2244,10 +2237,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, drainPVC, newPVC, oldPVC).Build()
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		got, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		got, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.NoError(t, err)
 		props, err := properties.NewFromString(got)
 		require.NoError(t, err)
@@ -2285,10 +2275,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 			cluster, sameTsCustom, drainPVC, newerLowIdx, olderHighIdx,
 		).Build()
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		got, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		got, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.NoError(t, err)
 		props, err := properties.NewFromString(got)
 		require.NoError(t, err)
@@ -2322,10 +2309,7 @@ func TestGenerateBrokerConfigRebuildsLogDirsFromPVCsWhenConfigMapMissing(t *test
 			}).Build()
 
 		r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-		_, err := r.generateBrokerConfig(
-			cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-			nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-		)
+		_, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 		require.ErrorIs(t, err, listErr)
 	})
 }
@@ -2362,10 +2346,7 @@ func TestGenerateBrokerConfigRepairsStaleLogDirsMissingRetainedRemovedVolume(t *
 	).Build()
 
 	r := Reconciler{Reconciler: resources.Reconciler{Client: c, KafkaCluster: cluster}}
-	got, err := r.generateBrokerConfig(
-		cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig,
-		nil, nil, nil, nil, nil, nil, "", nil, logr.Discard(),
-	)
+	got, err := r.generateBrokerConfig(cluster.Spec.Brokers[0], cluster.Spec.Brokers[0].BrokerConfig, brokerInputs{}, logr.Discard())
 	require.NoError(t, err)
 	props, err := properties.NewFromString(got)
 	require.NoError(t, err)

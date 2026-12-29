@@ -17,20 +17,19 @@ package nodeportexternalaccess
 
 import (
 	"fmt"
+	"strconv"
 
-	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/resources/templates"
 	"github.com/banzaicloud/koperator/pkg/util/kafka"
 )
 
 // TODO handle deletion gracefully from status
-func (r *Reconciler) service(_ logr.Logger, id int32,
+func (r *Reconciler) service(id int32,
 	brokerConfig *v1beta1.BrokerConfig, extListener v1beta1.ExternalListenerConfig) runtime.Object {
 	nodePort := int32(0)
 	if extListener.ExternalStartingPort > 0 {
@@ -39,12 +38,11 @@ func (r *Reconciler) service(_ logr.Logger, id int32,
 	service := &corev1.Service{
 		ObjectMeta: templates.ObjectMetaWithAnnotations(
 			fmt.Sprintf(kafka.NodePortServiceTemplate, r.KafkaCluster.GetName(), id, extListener.Name),
-			apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name), map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", id)}),
+			kafka.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(id))),
 			extListener.GetServiceAnnotations(), r.KafkaCluster),
 		Spec: corev1.ServiceSpec{
-			Selector: apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name),
-				map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", id)}),
-			Type: corev1.ServiceTypeNodePort,
+			Selector: kafka.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(id))),
+			Type:     corev1.ServiceTypeNodePort,
 			Ports: []corev1.ServicePort{{
 				Name:       fmt.Sprintf("broker-%d", id),
 				Port:       extListener.ContainerPort,

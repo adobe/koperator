@@ -35,7 +35,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/resources/templates"
@@ -44,18 +43,11 @@ import (
 	properties "github.com/banzaicloud/koperator/properties/pkg"
 )
 
-func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v1beta1.Broker, quorumVoters, quorumBootstrapServers []string,
-	extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList,
-	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) (*properties.Properties, error) {
+func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v1beta1.Broker, in brokerInputs, log logr.Logger) (*properties.Properties, error) {
 	config := properties.NewProperties()
 
-	// bootstrapServers, err := kafkautils.GetBootstrapServersService(r.KafkaCluster)
-	// if err != nil {
-	// 	log.Error(err, "getting Kafka bootstrap servers for Cruise Control failed")
-	// }
-
 	// Add listener configuration
-	generalConfig, brokerConfigs, _ := generateListenerSpecificConfig(&r.KafkaCluster.Spec, serverPasses, log)
+	generalConfig, brokerConfigs, listenerConfig := generateListenerSpecificConfig(&r.KafkaCluster.Spec, in.serverPasses, log)
 
 	brokerConfig, exists := brokerConfigs[broker.Id]
 	if !exists {
@@ -67,15 +59,15 @@ func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v
 	config.Merge(generalConfig)
 
 	// Cruise Control metrics reporter configuration
-	r.configCCMetricsReporter(broker, bConfig, config, clientPass, log)
+	r.configCCMetricsReporter(broker, bConfig, config, in.clientPass, log)
 
 	brokerReadOnlyConfig := getBrokerReadOnlyConfig(broker, r.KafkaCluster, log)
 
 	// Kafka Broker configurations
 	if r.KafkaCluster.Spec.KRaftMode {
-		configureBrokerKRaftMode(bConfig, broker.Id, r.KafkaCluster, config, quorumVoters, quorumBootstrapServers, serverPasses, extListenerStatuses, intListenerStatuses, log, brokerReadOnlyConfig)
+		configureBrokerKRaftMode(bConfig, broker.Id, r.KafkaCluster, config, in, listenerConfig, brokerReadOnlyConfig, log)
 	} else {
-		configureBrokerZKMode(broker.Id, r.KafkaCluster, config, extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses, log)
+		configureBrokerZKMode(broker.Id, r.KafkaCluster, config, in.extListenerStatuses, in.intListenerStatuses, in.controllerIntListenerStatuses, log)
 	}
 
 	// This logic prevents the removal of the mountPath from the broker configmap
@@ -110,19 +102,22 @@ func (r *Reconciler) getConfigProperties(bConfig *v1beta1.BrokerConfig, broker v
 	mountPathsMerged := getEffectiveLogDirsMountPaths(mountPathsOld, mountPathsNew, brokerIDStr, r.KafkaCluster)
 
 	if len(mountPathsMerged) != 0 {
-		if err := config.Set(kafkautils.KafkaConfigBrokerLogDirectory, strings.Join(mountPathsMerged, ",")); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigBrokerLogDirectory))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigBrokerLogDirectory, strings.Join(mountPathsMerged, ","))
 	}
 
 	// Add superuser configuration
-	su := strings.Join(generateSuperUsers(superUsers), ";")
+	su := strings.Join(generateSuperUsers(in.superUsers), ";")
 	if su != "" {
-		if err := config.Set(kafkautils.KafkaConfigSuperUsers, su); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigSuperUsers))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigSuperUsers, su)
 	}
 	return config, nil
+}
+
+// setConfig sets a property of the broker configuration. An error is logged and does not stop the reconcile.
+func setConfig(log logr.Logger, config *properties.Properties, key string, value any) {
+	if err := config.Set(key, value); err != nil {
+		log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, key))
+	}
 }
 
 func (r *Reconciler) configCCMetricsReporter(broker v1beta1.Broker, bConfig *v1beta1.BrokerConfig, config *properties.Properties, clientPass string, log logr.Logger) {
@@ -149,9 +144,7 @@ func (r *Reconciler) configCCMetricsReporter(broker v1beta1.Broker, bConfig *v1b
 		}
 
 		for k, v := range sslConfig {
-			if err := config.Set(fmt.Sprintf("cruise.control.metrics.reporter.%s", k), v); err != nil {
-				log.Error(err, fmt.Sprintf("setting cruise.control.metrics.reporter.%s parameter in broker configuration resulted in an error", k))
-			}
+			setConfig(log, config, fmt.Sprintf("cruise.control.metrics.reporter.%s", k), v)
 		}
 	}
 
@@ -159,25 +152,18 @@ func (r *Reconciler) configCCMetricsReporter(broker v1beta1.Broker, bConfig *v1b
 	// When "security.inter.broker.protocol" (e.g. inter broker communication is secure) is configured, the operator disables the reporter.
 	_, isSecurityInterBrokerProtocolConfigured := getBrokerReadOnlyConfig(broker, r.KafkaCluster, log).Get(kafkautils.KafkaConfigSecurityInterBrokerProtocol)
 	if !isSecurityInterBrokerProtocolConfigured {
-		if err := config.Set(kafkautils.CruiseControlConfigMetricsReporters, kafkautils.CruiseControlConfigMetricsReportersVal); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.CruiseControlConfigMetricsReporters))
-		}
+		setConfig(log, config, kafkautils.CruiseControlConfigMetricsReporters, kafkautils.CruiseControlConfigMetricsReportersVal)
 	}
 	bootstrapServers, err := kafkautils.GetBootstrapServersService(r.KafkaCluster)
 	if err != nil {
 		log.Error(err, "getting Kafka bootstrap servers for Cruise Control failed")
 	}
-	if err := config.Set(kafkautils.CruiseControlConfigMetricsReportersBootstrapServers, bootstrapServers); err != nil {
-		log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.CruiseControlConfigMetricsReportersBootstrapServers))
-	}
-	if err := config.Set(kafkautils.CruiseControlConfigMetricsReporterK8sMode, true); err != nil {
-		log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.CruiseControlConfigMetricsReporterK8sMode))
-	}
+	setConfig(log, config, kafkautils.CruiseControlConfigMetricsReportersBootstrapServers, bootstrapServers)
+	setConfig(log, config, kafkautils.CruiseControlConfigMetricsReporterK8sMode, true)
 }
 
 func configureBrokerKRaftMode(bConfig *v1beta1.BrokerConfig, brokerID int32, kafkaCluster *v1beta1.KafkaCluster, config *properties.Properties,
-	quorumVoters, quorumBootstrapServers []string, serverPasses map[string]string, extListenerStatuses, intListenerStatuses map[string]v1beta1.ListenerStatusList, log logr.Logger,
-	brokerReadOnlyConfig *properties.Properties) {
+	in brokerInputs, listenerConfig []string, brokerReadOnlyConfig *properties.Properties, log logr.Logger) {
 	controllerListenerName := generateControlPlaneListener(kafkaCluster.Spec.ListenersConfig.InternalListeners)
 
 	// Migration flags independently control node.id, process.roles, and zookeeper.connect
@@ -185,74 +171,45 @@ func configureBrokerKRaftMode(bConfig *v1beta1.BrokerConfig, brokerID int32, kaf
 	// are enabled by default; disabling node.id restores broker.id.
 	// Keep zookeeper.connect explicitly enabled until migration is finalized.
 	if shouldSetNodeId(brokerReadOnlyConfig) {
-		if err := config.Set(kafkautils.KafkaConfigNodeID, brokerID); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigNodeID))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigNodeID, brokerID)
 	} else {
-		if err := config.Set(kafkautils.KafkaConfigBrokerID, brokerID); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigBrokerID))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigBrokerID, brokerID)
 	}
 
 	if shouldSetProcessRoles(brokerReadOnlyConfig) {
-		if err := config.Set(kafkautils.KafkaConfigProcessRoles, bConfig.Roles); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigProcessRoles))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigProcessRoles, bConfig.Roles)
 	}
 
 	if shouldSetZkConnect(brokerReadOnlyConfig) {
-		if err := config.Set(kafkautils.KafkaConfigZooKeeperConnect, zookeeperutils.PrepareConnectionAddress(
-			kafkaCluster.Spec.ZKAddresses, kafkaCluster.Spec.GetZkPath())); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigZooKeeperConnect))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigZooKeeperConnect, zookeeperutils.PrepareConnectionAddress(
+			kafkaCluster.Spec.ZKAddresses, kafkaCluster.Spec.GetZkPath()))
 	}
 
 	if shouldConfigureControllerQuorumForBroker(brokerReadOnlyConfig) {
 		if shouldUseDynamicKRaftQuorum(brokerReadOnlyConfig) {
-			if err := config.Set(kafkautils.KafkaConfigControllerQuorumBootstrapServers, quorumBootstrapServers); err != nil {
-				log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigControllerQuorumBootstrapServers))
-			}
+			setConfig(log, config, kafkautils.KafkaConfigControllerQuorumBootstrapServers, in.quorumBootstrapServers)
 		} else {
-			if err := config.Set(kafkautils.KafkaConfigControllerQuorumVoters, quorumVoters); err != nil {
-				log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigControllerQuorumVoters))
-			}
+			setConfig(log, config, kafkautils.KafkaConfigControllerQuorumVoters, in.quorumVoters)
 		}
 
 		if controllerListenerName != "" {
-			if err := config.Set(kafkautils.KafkaConfigControllerListenerName, controllerListenerName); err != nil {
-				log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigControllerListenerName))
-			}
+			setConfig(log, config, kafkautils.KafkaConfigControllerListenerName, controllerListenerName)
 		}
 	}
-
-	// Storage configuration!!!
-	storageConf := generateStorageConfig(bConfig.StorageConfigs)
-	if len(storageConf) > 0 {
-		if err := config.Set(kafkautils.KafkaConfigBrokerLogDirectory, storageConf); err != nil {
-			log.Error(err, "setting log.dirs in broker configuration resulted an error")
-		}
-	}
-
-	// // Add listener configuration
-	_, _, listenerConfig := generateListenerSpecificConfig(&kafkaCluster.Spec, serverPasses, log)
 
 	var advertisedListenerConf []string
 	// only expose "advertised.listeners" when the node serves as a regular broker or a combined node
 	if bConfig.IsBrokerNode() {
 		advertisedListenerConf = generateAdvertisedListenerConfig(brokerID, kafkaCluster.Spec.ListenersConfig,
-			extListenerStatuses, intListenerStatuses, nil)
-		if err := config.Set(kafkautils.KafkaConfigAdvertisedListeners, advertisedListenerConf); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigAdvertisedListeners))
-		}
+			in.extListenerStatuses, in.intListenerStatuses, nil)
+		setConfig(log, config, kafkautils.KafkaConfigAdvertisedListeners, advertisedListenerConf)
 	}
 
 	if bConfig.IsControllerOnlyNode() {
 		// "listeners" configuration can only contain controller configuration when the node is a controller-only node
 		for _, listener := range listenerConfig {
 			if isControllerListenerEntry(listener, controllerListenerName) {
-				if err := config.Set(kafkautils.KafkaConfigListeners, listener); err != nil {
-					log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigListeners))
-				}
+				setConfig(log, config, kafkautils.KafkaConfigListeners, listener)
 				break
 			}
 		}
@@ -264,9 +221,7 @@ func configureBrokerKRaftMode(bConfig *v1beta1.BrokerConfig, brokerID int32, kaf
 				nonControllerListener = append(nonControllerListener, listener)
 			}
 		}
-		if err := config.Set(kafkautils.KafkaConfigListeners, nonControllerListener); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigListeners))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigListeners, nonControllerListener)
 	}
 }
 
@@ -302,32 +257,24 @@ func shouldUseDynamicKRaftQuorum(brokerReadOnlyConfig *properties.Properties) bo
 
 func configureBrokerZKMode(brokerID int32, kafkaCluster *v1beta1.KafkaCluster, config *properties.Properties, extListenerStatuses, intListenerStatuses,
 	controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList, log logr.Logger) {
-	if err := config.Set(kafkautils.KafkaConfigBrokerID, brokerID); err != nil {
-		log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigBrokerID))
-	}
+	setConfig(log, config, kafkautils.KafkaConfigBrokerID, brokerID)
 
 	// Add advertised listener configuration
 	advertisedListenerConf := generateAdvertisedListenerConfig(brokerID, kafkaCluster.Spec.ListenersConfig,
 		extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses)
 	if len(advertisedListenerConf) > 0 {
-		if err := config.Set(kafkautils.KafkaConfigAdvertisedListeners, advertisedListenerConf); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigAdvertisedListeners))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigAdvertisedListeners, advertisedListenerConf)
 	}
 
 	// Add control plane listener
 	cclConf := generateControlPlaneListener(kafkaCluster.Spec.ListenersConfig.InternalListeners)
 	if cclConf != "" {
-		if err := config.Set(kafkautils.KafkaConfigControlPlaneListener, cclConf); err != nil {
-			log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigControlPlaneListener))
-		}
+		setConfig(log, config, kafkautils.KafkaConfigControlPlaneListener, cclConf)
 	}
 
 	// Add Zookeeper configuration
-	if err := config.Set(kafkautils.KafkaConfigZooKeeperConnect, zookeeperutils.PrepareConnectionAddress(
-		kafkaCluster.Spec.ZKAddresses, kafkaCluster.Spec.GetZkPath())); err != nil {
-		log.Error(err, fmt.Sprintf(kafkautils.BrokerConfigErrorMsgTemplate, kafkautils.KafkaConfigZooKeeperConnect))
-	}
+	setConfig(log, config, kafkautils.KafkaConfigZooKeeperConnect, zookeeperutils.PrepareConnectionAddress(
+		kafkaCluster.Spec.ZKAddresses, kafkaCluster.Spec.GetZkPath()))
 }
 
 // getEffectiveLogDirsMountPaths merges the previously configured log.dirs mount paths with the
@@ -437,14 +384,8 @@ func pvcStorageIndex(pvcName, clusterName string, brokerID int32) int {
 
 func (r *Reconciler) getLogDirsMountPathsFromBrokerPVCs(ctx context.Context, brokerID int32, storageConfigs []v1beta1.StorageConfig) ([]string, error) {
 	brokerIDStr := strconv.Itoa(int(brokerID))
-	pvcList := &corev1.PersistentVolumeClaimList{}
-	matchingLabels := client.MatchingLabels(
-		apiutil.MergeLabels(
-			apiutil.LabelsForKafka(r.KafkaCluster.Name),
-			map[string]string{v1beta1.BrokerIdLabelKey: brokerIDStr},
-		),
-	)
-	if err := r.List(ctx, pvcList, client.InNamespace(r.KafkaCluster.Namespace), matchingLabels); err != nil {
+	pvcs, err := brokerDataPVCs(ctx, r.Client, r.KafkaCluster, brokerIDStr)
+	if err != nil {
 		return nil, err
 	}
 
@@ -454,8 +395,8 @@ func (r *Reconciler) getLogDirsMountPathsFromBrokerPVCs(ctx context.Context, bro
 		volumeStates = brokerState.GracefulActionState.VolumeStates
 	}
 
-	pvcs := slices.DeleteFunc(kafkautils.FilterClusterDataPVCs(pvcList.Items, r.KafkaCluster), func(pvc corev1.PersistentVolumeClaim) bool {
-		mountPath := pvc.GetAnnotations()[kafkautils.MountPathAnnotationKey]
+	pvcs = slices.DeleteFunc(pvcs, func(pvc corev1.PersistentVolumeClaim) bool {
+		mountPath := mountPathOf(&pvc)
 		_, desired := desiredMountPaths[mountPath]
 		return !desired && !kafkautils.KeepRemovedVolume(volumeStates, mountPath)
 	})
@@ -471,7 +412,7 @@ func (r *Reconciler) getLogDirsMountPathsFromBrokerPVCs(ctx context.Context, bro
 
 	mountPaths := make([]string, 0, len(pvcs))
 	for i := range pvcs {
-		mountPath := util.StorageConfigKafkaMountPath(pvcs[i].GetAnnotations()[kafkautils.MountPathAnnotationKey])
+		mountPath := util.StorageConfigKafkaMountPath(mountPathOf(&pvcs[i]))
 		if !slices.Contains(mountPaths, mountPath) {
 			mountPaths = append(mountPaths, mountPath)
 		}
@@ -487,21 +428,15 @@ func generateSuperUsers(users []string) (suStrings []string) {
 	return
 }
 
-func (r *Reconciler) configMap(broker v1beta1.Broker, brokerConfig *v1beta1.BrokerConfig, quorumVoters, quorumBootstrapServers []string,
-	extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList,
-	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) (*corev1.ConfigMap, error) {
-	brokerConfigData, err := r.generateBrokerConfig(broker, brokerConfig, quorumVoters, quorumBootstrapServers, extListenerStatuses,
-		intListenerStatuses, controllerIntListenerStatuses, serverPasses, clientPass, superUsers, log)
+func (r *Reconciler) configMap(broker v1beta1.Broker, brokerConfig *v1beta1.BrokerConfig, in brokerInputs, log logr.Logger) (*corev1.ConfigMap, error) {
+	brokerConfigData, err := r.generateBrokerConfig(broker, brokerConfig, in, log)
 	if err != nil {
 		return nil, err
 	}
 	brokerConf := &corev1.ConfigMap{
 		ObjectMeta: templates.ObjectMeta(
 			fmt.Sprintf(brokerConfigTemplate+"-"+"%d", r.KafkaCluster.Name, broker.Id), //nolint:goconst
-			apiutil.MergeLabels(
-				apiutil.LabelsForKafka(r.KafkaCluster.Name),
-				map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", broker.Id)},
-			),
+			kafkautils.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(broker.Id))),
 			r.KafkaCluster,
 		),
 		Data: map[string]string{kafkautils.ConfigPropertyName: brokerConfigData},
@@ -658,20 +593,14 @@ func generateListenerSpecificConfig(kcs *v1beta1.KafkaClusterSpec, serverPasses 
 	interBrokerListenerName, securityProtocolMapConfig, listenerConfig, internalListenerSSLConfig, externalListenerSSLConfig := getListenerSpecificConfig(&l, serverPasses, log)
 
 	for k, v := range internalListenerSSLConfig {
-		if err := config.Set(k, v); err != nil {
-			log.Error(err, fmt.Sprintf("setting '%s' parameter in broker configuration resulted an error", k))
-		}
+		setConfig(log, config, k, v)
 	}
 
 	for k, v := range externalListenerSSLConfig {
-		if err := config.Set(k, v); err != nil {
-			log.Error(err, fmt.Sprintf("setting '%s' parameter in broker configuration resulted an error", k))
-		}
+		setConfig(log, config, k, v)
 	}
 
-	if err := config.Set(kafkautils.KafkaConfigListenerSecurityProtocolMap, securityProtocolMapConfig); err != nil {
-		log.Error(err, fmt.Sprintf("setting '%s' parameter in broker configuration resulted an error", kafkautils.KafkaConfigListenerSecurityProtocolMap))
-	}
+	setConfig(log, config, kafkautils.KafkaConfigListenerSecurityProtocolMap, securityProtocolMapConfig)
 
 	for _, broker := range kcs.Brokers {
 		brokerConfig := properties.NewProperties()
@@ -683,18 +612,13 @@ func generateListenerSpecificConfig(kcs *v1beta1.KafkaClusterSpec, serverPasses 
 		trimmedConfig := strings.TrimSpace(b) + strings.TrimSpace(krb)
 
 		if !strings.Contains(trimmedConfig, kafkautils.KafkaConfigSecurityInterBrokerProtocol+"=") {
-			if err := brokerConfig.Set(kafkautils.KafkaConfigInterBrokerListenerName, interBrokerListenerName); err != nil {
-				log.Error(err, fmt.Sprintf("setting '%s' parameter in broker configuration resulted in an error",
-					kafkautils.KafkaConfigInterBrokerListenerName))
-			}
+			setConfig(log, brokerConfig, kafkautils.KafkaConfigInterBrokerListenerName, interBrokerListenerName)
 		}
 
 		brokerConfigs[brokerID] = brokerConfig
 	}
 
-	if err := config.Set(kafkautils.KafkaConfigListeners, listenerConfig); err != nil {
-		log.Error(err, fmt.Sprintf("setting '%s' parameter in broker configuration resulted an error", kafkautils.KafkaConfigListeners))
-	}
+	setConfig(log, config, kafkautils.KafkaConfigListeners, listenerConfig)
 
 	return config, brokerConfigs, listenerConfig
 }
@@ -809,14 +733,11 @@ func mergeSuperUsersPropertyValue(source *properties.Properties, target *propert
 	return ""
 }
 
-func (r Reconciler) generateBrokerConfig(broker v1beta1.Broker, brokerConfig *v1beta1.BrokerConfig, quorumVoters, quorumBootstrapServers []string,
-	extListenerStatuses, intListenerStatuses, controllerIntListenerStatuses map[string]v1beta1.ListenerStatusList,
-	serverPasses map[string]string, clientPass string, superUsers []string, log logr.Logger) (string, error) {
+func (r Reconciler) generateBrokerConfig(broker v1beta1.Broker, brokerConfig *v1beta1.BrokerConfig, in brokerInputs, log logr.Logger) (string, error) {
 	finalBrokerConfig := getBrokerReadOnlyConfig(broker, r.KafkaCluster, log)
 
 	// Get operator generated configuration
-	opGenConf, err := r.getConfigProperties(brokerConfig, broker, quorumVoters, quorumBootstrapServers, extListenerStatuses, intListenerStatuses,
-		controllerIntListenerStatuses, serverPasses, clientPass, superUsers, log)
+	opGenConf, err := r.getConfigProperties(brokerConfig, broker, in, log)
 	if err != nil {
 		return "", err
 	}
