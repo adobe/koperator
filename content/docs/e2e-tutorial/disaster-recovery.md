@@ -176,7 +176,7 @@ kubectl run kafka-test-after-deletion --rm -i --tty=true \
 The smoke test can do the same check for you. It deletes the pod of one broker, and then checks the storage, the replicas, and the records:
 
 ```bash
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 python3 -B tests/smoke_kafka.py --replace-broker
 ```
 
@@ -444,4 +444,4 @@ rm -f /tmp/kafka-pods-initial.yaml /tmp/kafka-pvc-initial.yaml
 
 ## Next Steps
 
-Continue to the [Troubleshooting]({{< relref "troubleshooting.md" >}}) section to learn about common issues and debugging techniques.
+Continue to the optional section [Scale with Alerts]({{< relref "autoscaling.md" >}}), or go to [Troubleshooting]({{< relref "troubleshooting.md" >}}).

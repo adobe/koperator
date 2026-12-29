@@ -238,12 +238,14 @@ Set up some useful environment variables:
 ```bash
 # Export variables for the session
 export TUTORIAL_DIR=~/kafka-k8s-tutorial
+export TUTORIAL_FILES=$TUTORIAL_DIR/koperator-docs/content/docs/e2e-tutorial/files
 export KAFKA_NAMESPACE=kafka
 export ZOOKEEPER_NAMESPACE=zookeeper
 export MONITORING_NAMESPACE=default
 
 # Make them persistent (add to your shell profile)
 echo "export TUTORIAL_DIR=~/kafka-k8s-tutorial" >> ~/.bashrc
+echo "export TUTORIAL_FILES=$TUTORIAL_FILES" >> ~/.bashrc
 echo "export KAFKA_NAMESPACE=kafka" >> ~/.bashrc
 echo "export ZOOKEEPER_NAMESPACE=zookeeper" >> ~/.bashrc
 echo "export MONITORING_NAMESPACE=default" >> ~/.bashrc
@@ -271,12 +273,12 @@ docker system df
 
 ### 4. Download Tutorial Resources
 
-Clone the repository with the manifests and the tests. The next sections use its files:
+The manifests and the tests are in the source of this website. The next sections use them from `$TUTORIAL_FILES`:
 
 ```bash
 cd $TUTORIAL_DIR
-git clone https://github.com/amuraru/k8s-kafka-the-hard-way.git
-cd k8s-kafka-the-hard-way
+git clone --depth 1 --branch gh-pages https://github.com/adobe/koperator.git koperator-docs
+ls $TUTORIAL_FILES
 ```
 
 ## Verification Checklist

@@ -307,13 +307,15 @@ curl -s localhost:9020/metrics | head -10
 **Solutions:**
 ```bash
 # 1. Recreate the ServiceMonitors
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 kubectl apply -n kafka -f kafkacluster-prometheus-monitoring.yaml
 kubectl apply -n zookeeper -f zookeeper-prometheus-monitoring.yaml
 
 # 2. Check Prometheus configuration
 kubectl get prometheus -n default -o yaml | grep -A 10 serviceMonitorSelector
 ```
+
+In kind, the targets of the controller manager, the scheduler, etcd, and kube-proxy are always down, because they listen only on the loopback address. Kafka monitoring does not need them.
 
 ### Issue: Grafana Dashboard Not Loading
 
@@ -335,9 +337,8 @@ kubectl logs -n default -l app.kubernetes.io/name=grafana
 kubectl rollout restart deployment monitoring-grafana -n default
 
 # 2. Recreate dashboard ConfigMap
-kubectl delete configmap prometheus-grafana-kafka -n default
-kubectl apply --server-side -n default \
-  -f $TUTORIAL_DIR/k8s-kafka-the-hard-way/grafana-dashboard.yaml
+kubectl delete configmap kafka-dashboards -n default
+# Then create it again with the commands from "Load the Grafana Dashboards"
 ```
 
 ## 6. Operator Issues
@@ -376,6 +377,19 @@ kubectl exec -n kafka $BROKER_POD -- df -h
 
 # Do not delete files under /kafka-logs1 by hand: Kafka can lose data or stop.
 # Increase the size of the volume or shorten the retention, see "Disk Space Problems".
+```
+
+### Error: "content digest ... not found"
+
+`kind load docker-image` can show this error when Docker tries to export an image for more than one CPU architecture. Pull the image for one architecture only, and load it again:
+
+```bash
+image=ghcr.io/adobe/kminion:2.4.2-adobe-20261212
+platform=linux/arm64  # linux/amd64 for Intel and AMD
+digest=$(docker image inspect --platform "$platform" --format '{{.Descriptor.Digest}}' "$image")
+docker pull --platform "$platform" "${image%:*}@$digest"
+docker tag "${image%:*}@$digest" "$image"
+kind load docker-image --name kafka "$image"
 ```
 
 ### Error: "Connection refused"

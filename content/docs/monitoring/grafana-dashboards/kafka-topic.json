@@ -72,7 +72,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "Replicas that are online",
+      "description": "Number of partitions of the topic",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -135,7 +135,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -215,7 +215,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -294,7 +294,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sum(kafka:cluster:partition:isr{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic=\"$kafka_topic\"} > 0)",
+          "expr": "sum(kafka_cluster_partition_insyncreplicascount{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"})",
           "format": "time_series",
           "instant": true,
           "interval": "",
@@ -382,7 +382,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "kafka:cluster:partition:atminisr{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic=\"$kafka_topic\"}",
+          "expr": "sum(max by (partition) (kafka_cluster_partition_atminisr{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}))",
           "format": "time_series",
           "hide": false,
           "instant": true,
@@ -471,7 +471,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "kafka:cluster:partition:underminisr{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic=\"$kafka_topic\"}",
+          "expr": "sum(max by (partition) (kafka_cluster_partition_underminisr{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}))",
           "format": "time_series",
           "hide": false,
           "instant": true,
@@ -489,7 +489,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "Total number of consumer groups in cluster",
+      "description": "Replication lag of the topic, in messages",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -653,7 +653,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "count by(topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"})",
+          "expr": "count by(topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"})",
           "instant": true,
           "interval": "",
           "legendFormat": "consumer_groups",
@@ -731,7 +731,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -798,7 +798,7 @@
           "calcs": [
             "last"
           ],
-          "fields": "/^message_format_version$/",
+          "fields": "/^compression_type$/",
           "values": false
         },
         "text": {},
@@ -811,7 +811,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -820,7 +820,7 @@
           "refId": "A"
         }
       ],
-      "title": "Message Format Version",
+      "title": "Compression",
       "type": "stat"
     },
     {
@@ -891,7 +891,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -900,7 +900,7 @@
           "refId": "A"
         }
       ],
-      "title": "Message Timestamp Time",
+      "title": "Message Timestamp Type",
       "type": "stat"
     },
     {
@@ -972,7 +972,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1053,7 +1053,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1134,7 +1134,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1215,7 +1215,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1295,7 +1295,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1502,7 +1502,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "Total Outgoind Byte Rate",
+      "description": "Total Outgoing Byte Rate",
       "fieldConfig": {
         "defaults": {
           "decimals": 1,
@@ -1588,7 +1588,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "Total Produce Request Rate",
+      "description": "Total Fetch Request Rate",
       "fieldConfig": {
         "defaults": {
           "decimals": 1,
@@ -1674,7 +1674,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "",
+      "description": "Size of the logs of all replicas",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -1737,7 +1737,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sum(kafka:log:size:topic:broker{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}) by (namespace,kafka_cr,topic)",
+          "expr": "sum(kafka_log_log_size{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"})",
           "format": "time_series",
           "instant": false,
           "interval": "",
@@ -1818,7 +1818,7 @@
             "uid": "$data_source"
           },
           "exemplar": true,
-          "expr": "sum by(topic_name) (kminion_kafka_topic_high_water_mark_sum{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}) - sum by(topic_name) (kminion_kafka_topic_low_water_mark_sum{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"})",
+          "expr": "sum by(topic_name) (kminion_kafka_topic_high_water_mark_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}) - sum by(topic_name) (kminion_kafka_topic_low_water_mark_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"})",
           "format": "time_series",
           "hide": false,
           "instant": false,
@@ -2378,7 +2378,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sum(kafka_server_fetcherlagmetrics_consumerlag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\"$kafka_topic\",topic!=\"\"}) by (brokerId,topic,partition) > 0",
+          "expr": "sum by (brokerId, topic, partition) (kafka_server_fetcherlagmetrics_consumerlag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"})",
           "interval": "",
           "legendFormat": "{{brokerId}}:{{topic}}:{{partition}}",
           "refId": "A"
@@ -2714,7 +2714,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sort_desc(sum(kafka:cluster:broker:topic:urp{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",kafka_cr=\"$cluster_name\", topic=\"$kafka_topic\"}) by (namespace,kafka_cr,brokerId))",
+          "expr": "sum by (brokerId) (kafka_cluster_partition_underreplicated{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"})",
           "format": "time_series",
           "instant": false,
           "interval": "",
@@ -2777,7 +2777,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sort_desc(kafka:log:size:topic:broker{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\"$kafka_topic\"})",
+          "expr": "sort_desc(sum by (brokerId) (kafka_log_log_size{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}))",
           "instant": true,
           "interval": "",
           "legendFormat": "{{brokerId}}",
@@ -2792,7 +2792,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "",
+      "description": "Number of partitions that each broker leads. Only the leader reports in-sync replicas.",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
@@ -2842,7 +2842,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sort_desc(sum(kafka:cluster:partition:leaderscount{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}) by (brokerId))",
+          "expr": "sort_desc(count by (brokerId) (kafka_cluster_partition_insyncreplicascount{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"} > 0))",
           "instant": true,
           "interval": "",
           "legendFormat": "{{brokerId}}",
@@ -2863,7 +2863,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "Top 10 topics wrt to number of segments per broker",
+      "description": "Number of log segments on each broker",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
@@ -2910,7 +2910,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sort_desc(kafka:log:numlogsegments{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\"$kafka_topic\"})",
+          "expr": "sort_desc(sum by (brokerId) (kafka_log_log_numlogsegments{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}))",
           "format": "time_series",
           "instant": true,
           "interval": "",
@@ -2927,7 +2927,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": "",
+      "description": "Number of partitions that each broker follows",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
@@ -2977,7 +2977,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "sort_desc(sum(kafka:cluster:partition:followerscount{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"}) by (brokerId))",
+          "expr": "sort_desc(count by (brokerId) (kafka_cluster_partition_insyncreplicascount{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"} == 0))",
           "instant": true,
           "interval": "",
           "legendFormat": "{{brokerId}}",
@@ -3076,7 +3076,7 @@
         "type": "prometheus",
         "uid": "$data_source"
       },
-      "description": " Requires a custom Kafka authorizer plugin (see kafka_authorizer_* metrics); remove if not applicable.",
+      "description": "Requires a custom Kafka authorizer plugin (see kafka_authorizer_* metrics); remove if not applicable.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3121,7 +3121,8 @@
               }
             ]
           },
-          "unit": "none"
+          "unit": "none",
+          "noValue": "Not configured"
         },
         "overrides": []
       },
@@ -3185,7 +3186,7 @@
           "type": "prometheus",
           "uid": "$data_source"
         },
-        "definition": "",
+        "definition": "label_values(kafka_server_app_info_version, namespace)",
         "hide": 0,
         "includeAll": false,
         "label": "Namespace",
@@ -3193,11 +3194,11 @@
         "name": "kubernetes_namespace",
         "options": [],
         "query": {
-          "query": "query_result(kafka_server_app_info_version)",
+          "query": "label_values(kafka_server_app_info_version, namespace)",
           "refId": "Prometheus-kubernetes_namespace-Variable-Query"
         },
         "refresh": 1,
-        "regex": "/.*namespace=\"([^\"]*).*/",
+        "regex": "",
         "skipUrlSync": false,
         "sort": 0,
         "tagValuesQuery": "",
@@ -3215,7 +3216,7 @@
           "type": "prometheus",
           "uid": "$data_source"
         },
-        "definition": "query_result(kafka_server_app_info_version{namespace=\"$kubernetes_namespace\"})",
+        "definition": "label_values(kafka_server_app_info_version{namespace=\"$kubernetes_namespace\"}, kafka_cr)",
         "hide": 0,
         "includeAll": false,
         "label": "Cluster Name",
@@ -3223,11 +3224,11 @@
         "name": "cluster_name",
         "options": [],
         "query": {
-          "query": "query_result(kafka_server_app_info_version{namespace=\"$kubernetes_namespace\"})",
+          "query": "label_values(kafka_server_app_info_version{namespace=\"$kubernetes_namespace\"}, kafka_cr)",
           "refId": "Prometheus-cluster_name-Variable-Query"
         },
         "refresh": 1,
-        "regex": "/.*kafka_cr=\"([^\"]*).*/",
+        "regex": "",
         "skipUrlSync": false,
         "sort": 0,
         "tagValuesQuery": "",
@@ -3246,7 +3247,7 @@
           "type": "prometheus",
           "uid": "$data_source"
         },
-        "definition": "query_result(sort_desc((sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesin_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] ) )+(sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesout_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] ) ) OR (sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesin_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] )) OR (sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesout_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] ) ) ))",
+        "definition": "label_values(kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"}, topic_name)",
         "hide": 0,
         "includeAll": false,
         "label": "Topic",
@@ -3254,13 +3255,13 @@
         "name": "kafka_topic",
         "options": [],
         "query": {
-          "query": "query_result(sort_desc((sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesin_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] ) )+(sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesout_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] ) ) OR (sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesin_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] )) OR (sum_over_time( sum by(topic) (increase(kafka_server_brokertopicmetrics_bytesout_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=~\".*\",topic!=\"\"}[90s])) [${__range_s}s:90s] ) ) ))",
+          "query": "label_values(kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"}, topic_name)",
           "refId": "Prometheus-kafka_topic-Variable-Query"
         },
         "refresh": 1,
-        "regex": "/.*topic=\"([^\"]*).*/",
+        "regex": "",
         "skipUrlSync": false,
-        "sort": 0,
+        "sort": 1,
         "tagValuesQuery": "",
         "tagsQuery": "",
         "type": "query",
@@ -3316,7 +3317,7 @@
   },
   "timezone": "",
   "title": "Kafka Topic",
-  "uid": null,
+  "uid": "kafka-topic",
   "version": 1,
   "weekStart": "",
   "id": null

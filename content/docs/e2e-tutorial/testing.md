@@ -291,10 +291,10 @@ You assigned the replicas of `perf_topic` by hand, so this topic shows only that
 
 ### Run the Smoke Test
 
-The smoke test of the tutorial repository checks the whole path: Koperator creates a topic, 100 records are written and read again, and KMinion reports the right lag. It needs the ServiceMonitors and [KMinion]({{< relref "kafka-deployment.md#kminion" >}}), and removes its own topic, consumer groups, and pod:
+The smoke test checks the whole path: Koperator creates a topic, 100 records are written and read again, and KMinion reports the right lag. It needs the ServiceMonitors and [KMinion]({{< relref "kafka-deployment.md#kminion" >}}), and removes its own topic, consumer groups, and pod:
 
 ```bash
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 python3 -B tests/smoke_kafka.py
 ```
 

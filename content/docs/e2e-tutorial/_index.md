@@ -4,7 +4,7 @@ shorttitle: E2E Tutorial
 weight: 990
 ---
 
-Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch. The manifests, the dashboard, and the tests are in [k8s-kafka-the-hard-way](https://github.com/amuraru/k8s-kafka-the-hard-way), which you clone in the first section.
+Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch. The manifests and the tests are in [e2e-tutorial/files](https://github.com/adobe/koperator/tree/gh-pages/content/docs/e2e-tutorial/files), which you download in the first section.
 
 ## What You'll Learn
 
@@ -46,13 +46,14 @@ This tutorial is organized into the following sections:
 5. **[Kafka Cluster Deployment]({{< relref "kafka-deployment.md" >}})** - Deploy and configure a Kafka cluster with monitoring
 6. **[Testing and Validation]({{< relref "testing.md" >}})** - Create topics, run producers/consumers, and performance tests
 7. **[Disaster Recovery Scenarios]({{< relref "disaster-recovery.md" >}})** - Test failure scenarios and recovery procedures
-8. **[Troubleshooting]({{< relref "troubleshooting.md" >}})** - Common issues and debugging techniques
+8. **[Scale with Alerts]({{< relref "autoscaling.md" >}})** - Let alerts add and remove brokers (optional)
+9. **[Troubleshooting]({{< relref "troubleshooting.md" >}})** - Common issues and debugging techniques
 
 ## Architecture Overview
 
 By the end of this tutorial, you'll have deployed the following architecture:
 
-![Kafka on kind: client traffic, replication across zones, ZooKeeper metadata, and the metrics and alert paths through Prometheus, Grafana, Alertmanager, and Koperator](https://raw.githubusercontent.com/amuraru/k8s-kafka-the-hard-way/main/docs/architecture.svg)
+![Kafka on kind: client traffic, replication across zones, ZooKeeper metadata, and the metrics and alert paths through Prometheus, Grafana, Alertmanager, and Koperator](architecture.svg)
 
 ## Key Features Demonstrated
 

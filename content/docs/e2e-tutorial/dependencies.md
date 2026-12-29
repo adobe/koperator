@@ -99,10 +99,10 @@ kubectl wait --for=condition=Available deployment --all -n zookeeper --timeout=3
 
 ### Deploy ZooKeeper Cluster
 
-Create a 3-node ZooKeeper cluster with [zookeeper.yaml](https://github.com/amuraru/k8s-kafka-the-hard-way/blob/main/zookeeper.yaml):
+Create a 3-node ZooKeeper cluster with [zookeeper.yaml](https://github.com/adobe/koperator/blob/gh-pages/content/docs/e2e-tutorial/files/zookeeper.yaml):
 
 ```bash
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 kubectl create --namespace zookeeper -f zookeeper.yaml
 ```
 
@@ -137,7 +137,7 @@ helm repo add prometheus-community https://prometheus-community.github.io/helm-c
 helm repo update
 
 # Install kube-prometheus-stack (includes Prometheus, Grafana, and AlertManager)
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 helm install monitoring \
   --namespace=default \
   prometheus-community/kube-prometheus-stack \
@@ -148,7 +148,7 @@ helm install monitoring \
 kubectl wait --for=condition=Available deployment --all -n default --timeout=600s
 ```
 
-The file `monitoring-values.yaml` runs Grafana on `kafka-worker4`, and sends scaling alerts to Koperator. This tutorial creates no scaling alerts. To use them, see [Broker autoscaling]({{< relref "/docs/autoscale.md" >}}).
+The file `monitoring-values.yaml` runs Grafana on `kafka-worker4`, and sends scaling alerts to Koperator. The scaling alerts are optional, see [Scale with Alerts]({{< relref "autoscaling.md" >}}).
 
 ### Verify Prometheus Installation
 

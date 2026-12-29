@@ -28,10 +28,10 @@ colima ssh --profile default -- sudo sysctl -w fs.inotify.max_user_instances=102
 
 ## Create the Kubernetes Cluster
 
-Create the kind cluster. The file [kind-config.yaml](https://github.com/amuraru/k8s-kafka-the-hard-way/blob/main/kind-config.yaml) describes 7 nodes: one control plane and six workers.
+Create the kind cluster. The file [kind-config.yaml](https://github.com/adobe/koperator/blob/gh-pages/content/docs/e2e-tutorial/files/kind-config.yaml) describes 7 nodes: one control plane and six workers.
 
 ```bash
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 
 # Create the cluster (this may take 5-10 minutes)
 kind create cluster \
@@ -172,7 +172,7 @@ By default, kind ignores the size of a PVC, so one broker can fill the whole Doc
 Do this before you create any PVC, because existing volumes do not change:
 
 ```bash
-cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+cd $TUTORIAL_FILES
 
 kubectl --context kind-kafka apply -f storage-size-limits.yaml
 
@@ -185,6 +185,12 @@ kubectl --context kind-kafka -n local-path-storage rollout status \
 
 # Test it: a PVC of 64 MiB must stop at its size
 tests/test_pvc_size_limit.sh kind-kafka
+```
+
+To get the real disk use in Prometheus (`kubelet_volume_stats_*`), also run this command before you create any PVC. Do not use it together with the scaling alerts and volumes of 1 GiB, because the alert for low disk space then fires at once and adds disks.
+
+```bash
+kubectl --context kind-kafka annotate storageclass standard defaultVolumeType=local
 ```
 
 An existing PVC cannot grow in kind. To use larger volumes for Kafka, change `storage` before you create the Kafka cluster.

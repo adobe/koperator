@@ -121,7 +121,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "avg by (topic_name) (kminion_kafka_topic_high_water_mark_sum{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"} - kminion_kafka_topic_low_water_mark_sum{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"})",
+          "expr": "avg by (topic_name) (kminion_kafka_topic_high_water_mark_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"} - kminion_kafka_topic_low_water_mark_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"})",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 1,
@@ -195,7 +195,7 @@
       "targets": [
         {
           "exemplar": true,
-          "expr": "count(kafka:cluster:partition:isr{namespace=\"$kubernetes_namespace\", topic=\"$kafka_topic\"} > 0)",
+          "expr": "count(count by (partition_id) (kminion_kafka_topic_partition_high_water_mark{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic_name=\"$kafka_topic\"}))",
           "hide": false,
           "instant": false,
           "interval": "",
@@ -204,7 +204,7 @@
         },
         {
           "exemplar": true,
-          "expr": "max(kminion_kafka_consumer_group_topic_assigned_partitions{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\", group_id=\"$consumer_group\"})",
+          "expr": "max(kminion_kafka_consumer_group_topic_assigned_partitions{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\", group_id=\"$consumer_group\"})",
           "format": "time_series",
           "hide": false,
           "instant": false,
@@ -284,7 +284,7 @@
       "targets": [
         {
           "exemplar": true,
-          "expr": "max(kminion_kafka_consumer_group_members{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\"})",
+          "expr": "max(kminion_kafka_consumer_group_members{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\"})",
           "format": "time_series",
           "instant": false,
           "interval": "",
@@ -294,7 +294,7 @@
         },
         {
           "exemplar": true,
-          "expr": "max(kminion_kafka_consumer_group_empty_members{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\"})",
+          "expr": "max(kminion_kafka_consumer_group_empty_members{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\"})",
           "hide": false,
           "interval": "",
           "legendFormat": "empty_members",
@@ -302,7 +302,7 @@
         },
         {
           "exemplar": true,
-          "expr": "max(kminion_kafka_consumer_group_topic_members{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
+          "expr": "max(kminion_kafka_consumer_group_topic_members{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
           "hide": false,
           "instant": false,
           "interval": "",
@@ -415,7 +415,7 @@
       "targets": [
         {
           "exemplar": true,
-          "expr": "kminion_kafka_consumer_group_info{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\"}",
+          "expr": "kminion_kafka_consumer_group_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -423,7 +423,7 @@
           "refId": "A"
         },
         {
-          "expr": "avg by (group_id) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
+          "expr": "avg by (group_id) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -432,7 +432,7 @@
         },
         {
           "exemplar": true,
-          "expr": "count by (group_id) (kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\"})",
+          "expr": "count by (group_id) (kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\"})",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -601,7 +601,7 @@
       "targets": [
         {
           "exemplar": false,
-          "expr": "max by(namespace, group_id, state) (kminion_kafka_consumer_group_info{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\"}) + 1",
+          "expr": "max by(namespace, group_id, state) (kminion_kafka_consumer_group_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\"}) + 1",
           "format": "time_series",
           "instant": false,
           "interval": "30s",
@@ -675,7 +675,7 @@
       },
       "targets": [
         {
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -753,7 +753,7 @@
       },
       "targets": [
         {
-          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}",
+          "expr": "kminion_kafka_topic_info{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic_name=\"$kafka_topic\"}",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -846,7 +846,7 @@
       "targets": [
         {
           "exemplar": true,
-          "expr": "avg by (group_id,topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
+          "expr": "avg by (group_id,topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
           "format": "time_series",
           "hide": false,
           "interval": "",
@@ -934,7 +934,7 @@
             "uid": "$data_source"
           },
           "exemplar": false,
-          "expr": "max(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
+          "expr": "max(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
           "format": "time_series",
           "instant": true,
           "interval": "",
@@ -1009,7 +1009,7 @@
       "targets": [
         {
           "exemplar": false,
-          "expr": "avg (sum by (kubernetes_pod_name) (delta(kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"}[90s])/90))",
+          "expr": "max(delta(kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",group_id=\"$consumer_group\",topic_name=\"$kafka_topic\"}[90s]) / 90)",
           "format": "table",
           "instant": false,
           "interval": "",
@@ -1120,7 +1120,7 @@
       "targets": [
         {
           "exemplar": true,
-          "expr": "avg by (group_id, topic_name) (sum by (group_id, topic_name, kubernetes_pod_name) (delta(kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"}[90s])/90))",
+          "expr": "max by (group_id, topic_name) (delta(kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",group_id=\"$consumer_group\",topic_name=\"$kafka_topic\"}[90s]) / 90)",
           "format": "time_series",
           "hide": false,
           "interval": "",
@@ -1130,7 +1130,7 @@
         },
         {
           "exemplar": true,
-          "expr": "sum by(topic_name) (rate(kminion_kafka_topic_high_water_mark_sum{namespace=\"$kubernetes_namespace\",topic_name=\"$kafka_topic\"}[$__rate_interval]))",
+          "expr": "max by (topic_name) (rate(kminion_kafka_topic_high_water_mark_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic_name=\"$kafka_topic\"}[$__rate_interval]))",
           "format": "time_series",
           "hide": false,
           "interval": "",
@@ -1209,7 +1209,7 @@
             "type": "prometheus",
             "uid": "$data_source"
           },
-          "expr": "avg by (group_id,topic_name,partition_id) (kminion_kafka_consumer_group_topic_partition_lag{namespace=\"$kubernetes_namespace\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
+          "expr": "avg by (group_id,topic_name,partition_id) (kminion_kafka_consumer_group_topic_partition_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", group_id=\"$consumer_group\", topic_name=\"$kafka_topic\"})",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 1,
@@ -1270,7 +1270,7 @@
       },
       "targets": [
         {
-          "expr": "avg by (partition) (kafka_log_log_logstartoffset{namespace=\"$kubernetes_namespace\", topic=\"$kafka_topic\"})",
+          "expr": "avg by (partition) (kafka_log_log_logstartoffset{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\", topic=\"$kafka_topic\"})",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1278,7 +1278,7 @@
           "refId": "A"
         },
         {
-          "expr": "avg by (partition) (kafka_log_log_logendoffset{namespace=\"$kubernetes_namespace\",topic=\"$kafka_topic\"})",
+          "expr": "avg by (partition) (kafka_log_log_logendoffset{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic=\"$kafka_topic\"})",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1286,7 +1286,7 @@
           "refId": "B"
         },
         {
-          "expr": "avg by (partition_id) (kminion_kafka_consumer_group_topic_partition_lag{namespace=\"$kubernetes_namespace\",topic_name=\"$kafka_topic\", group_id=\"$consumer_group\"})",
+          "expr": "avg by (partition_id) (kminion_kafka_consumer_group_topic_partition_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic_name=\"$kafka_topic\", group_id=\"$consumer_group\"})",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1459,7 +1459,7 @@
       },
       "targets": [
         {
-          "expr": "count by (topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\"})>0",
+          "expr": "count by (topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"})>0",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1558,7 +1558,7 @@
       },
       "targets": [
         {
-          "expr": "topk(10, max_over_time(sum by (kubernetes_pod_name, topic_name, group_id) (irate(kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\"}[3m]))[5m:]) > 0)",
+          "expr": "topk(10, max_over_time(max by (topic_name, group_id) (irate(kminion_kafka_consumer_group_topic_offset_sum{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"}[3m]))[5m:]) > 0)",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1658,7 +1658,7 @@
       },
       "targets": [
         {
-          "expr": "avg by (topic_name) (kminion_kafka_topic_log_dir_size_total_bytes{namespace=\"$kubernetes_namespace\"})",
+          "expr": "avg by (topic_name) (kminion_kafka_topic_log_dir_size_total_bytes{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"})",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -1757,7 +1757,7 @@
                 "type": "prometheus",
                 "uid": "$data_source"
               },
-              "expr": "rate(kafka_server_fetchsessioncache_incrementalfetchsessionevictions_total{namespace=\"$kubernetes_namespace\"}[1m])",
+              "expr": "sum by (brokerId) (rate(kafka_server_fetchsessioncache_incrementalfetchsessionevictions_total{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"}[1m]))",
               "interval": "",
               "legendFormat": "broker-{{brokerId}}",
               "refId": "A"
@@ -1791,7 +1791,7 @@
           "type": "prometheus",
           "uid": "$data_source"
         },
-        "definition": "kminion_exporter_up",
+        "definition": "label_values(kminion_exporter_up, namespace)",
         "hide": 0,
         "includeAll": false,
         "label": "Namespace",
@@ -1799,11 +1799,41 @@
         "name": "kubernetes_namespace",
         "options": [],
         "query": {
-          "query": "kminion_exporter_up",
+          "query": "label_values(kminion_exporter_up, namespace)",
           "refId": "Prometheus-kubernetes_namespace-Variable-Query"
         },
         "refresh": 1,
-        "regex": "/.*namespace=\"([^\"]*).*/",
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 0,
+        "tagValuesQuery": "",
+        "tagsQuery": "",
+        "type": "query",
+        "useTags": false
+      },
+      {
+        "current": {
+          "selected": false,
+          "text": "kafka",
+          "value": "kafka"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$data_source"
+        },
+        "definition": "label_values(kminion_exporter_up{namespace=\"$kubernetes_namespace\"}, kafka_cr)",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Cluster Name",
+        "multi": false,
+        "name": "cluster_name",
+        "options": [],
+        "query": {
+          "query": "label_values(kminion_exporter_up{namespace=\"$kubernetes_namespace\"}, kafka_cr)",
+          "refId": "Prometheus-cluster_name-Variable-Query"
+        },
+        "refresh": 1,
+        "regex": "",
         "skipUrlSync": false,
         "sort": 0,
         "tagValuesQuery": "",
@@ -1821,7 +1851,7 @@
           "type": "prometheus",
           "uid": "$data_source"
         },
-        "definition": "query_result(sort_desc(count by (topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\"})))",
+        "definition": "label_values(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"}, topic_name)",
         "hide": 0,
         "includeAll": false,
         "label": "Topic",
@@ -1829,13 +1859,13 @@
         "name": "kafka_topic",
         "options": [],
         "query": {
-          "query": "query_result(sort_desc(count by (topic_name) (kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\"})))",
+          "query": "label_values(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\"}, topic_name)",
           "refId": "Prometheus-kafka_topic-Variable-Query"
         },
         "refresh": 1,
-        "regex": "/.*topic_name=\\\"([^\\\"]*).*/",
+        "regex": "",
         "skipUrlSync": false,
-        "sort": 0,
+        "sort": 1,
         "tagValuesQuery": "",
         "tagsQuery": "",
         "type": "query",
@@ -1852,7 +1882,7 @@
           "type": "prometheus",
           "uid": "$data_source"
         },
-        "definition": "label_values(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}, group_id)",
+        "definition": "label_values(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic_name=\"$kafka_topic\"}, group_id)",
         "hide": 0,
         "includeAll": false,
         "label": "Consumer Group",
@@ -1860,7 +1890,7 @@
         "name": "consumer_group",
         "options": [],
         "query": {
-          "query": "label_values(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\", topic_name=\"$kafka_topic\"}, group_id)",
+          "query": "label_values(kminion_kafka_consumer_group_topic_lag{namespace=\"$kubernetes_namespace\",kafka_cr=\"$cluster_name\",topic_name=\"$kafka_topic\"}, group_id)",
           "refId": "Prometheus-consumer_group-Variable-Query"
         },
         "refresh": 1,
@@ -1918,7 +1948,7 @@
   },
   "timezone": "",
   "title": "Kafka Consumers",
-  "uid": null,
+  "uid": "kafka-consumers",
   "version": 1,
   "weekStart": "",
   "id": null
