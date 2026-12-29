@@ -588,7 +588,7 @@ func kafkaClusterUpdateRelevant(log logr.Logger, e event.UpdateEvent) bool {
 	case *v1beta1.KafkaCluster:
 		oldObj := e.ObjectOld.(*v1beta1.KafkaCluster)
 		return !reflect.DeepEqual(oldObj.Spec, newObj.Spec) ||
-			oldObj.GetDeletionTimestamp() != newObj.GetDeletionTimestamp() ||
+			!oldObj.GetDeletionTimestamp().Equal(newObj.GetDeletionTimestamp()) ||
 			oldObj.GetGeneration() != newObj.GetGeneration() ||
 			// The health check found the cluster healthy again. Only a reconcile can set ClusterRunning.
 			(oldObj.Status.State == v1beta1.KafkaClusterDegraded && newObj.Status.State == v1beta1.KafkaClusterReconciling) ||

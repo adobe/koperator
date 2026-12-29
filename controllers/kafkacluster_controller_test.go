@@ -134,7 +134,7 @@ func TestKafkaClusterPodUpdatePredicate(t *testing.T) {
 	}
 }
 
-func TestKafkaClusterConfigMapAndPVCUpdatePredicate(t *testing.T) {
+func TestKafkaClusterUpdatePredicate(t *testing.T) {
 	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "broker-config", ResourceVersion: "1"}}
 	configMapMetadata := configMap.DeepCopy()
 	configMapMetadata.ResourceVersion = "2"
@@ -159,6 +159,13 @@ func TestKafkaClusterConfigMapAndPVCUpdatePredicate(t *testing.T) {
 	pvcSpec := pvc.DeepCopy()
 	pvcSpec.Spec.VolumeName = "broker-volume"
 
+	deleting := createTestKafkaCluster("kafka", "kafka")
+	deleting.DeletionTimestamp = ptrTime(time.Unix(1, 0))
+	deletingMetadata := deleting.DeepCopy()
+	deletingMetadata.ResourceVersion = "2"
+	notDeleting := deleting.DeepCopy()
+	notDeleting.DeletionTimestamp = nil
+
 	for _, tc := range []struct {
 		name      string
 		oldObject client.Object
@@ -171,6 +178,8 @@ func TestKafkaClusterConfigMapAndPVCUpdatePredicate(t *testing.T) {
 		{name: "PVC status phase transition", oldObject: pvc, newObject: pvcStatus, want: true},
 		{name: "PVC status condition removed with last-applied annotation", oldObject: pvc, newObject: pvcConditionRemoved, want: true},
 		{name: "PVC spec", oldObject: pvc, newObject: pvcSpec, want: true},
+		{name: "cluster deleted", oldObject: notDeleting, newObject: deleting, want: true},
+		{name: "deleting cluster metadata only", oldObject: deleting, newObject: deletingMetadata, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			update := event.UpdateEvent{ObjectOld: tc.oldObject, ObjectNew: tc.newObject}

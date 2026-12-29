@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -606,11 +607,7 @@ func (r *CruiseControlTaskReconciler) UpdateStatus(ctx context.Context, instance
 		}
 		return err
 	}
-	if err := util.RetryOnConflict(util.DefaultBackOffForConflict, conflictRetryFunction); err != nil {
-		return err
-	}
-
-	return nil
+	return retry.RetryOnConflict(util.DefaultBackOffForConflict, conflictRetryFunction)
 }
 
 // SetupCruiseControlWithManager registers cruise control controller to the manager
@@ -640,7 +637,7 @@ func SetupCruiseControlWithManager(mgr ctrl.Manager) *ctrl.Builder {
 				oldObj := e.ObjectOld.(*banzaiv1beta1.KafkaCluster)
 				newObj := e.ObjectNew.(*banzaiv1beta1.KafkaCluster)
 				if !reflect.DeepEqual(oldObj.Status.BrokersState, newObj.Status.BrokersState) ||
-					oldObj.GetDeletionTimestamp() != newObj.GetDeletionTimestamp() ||
+					!oldObj.GetDeletionTimestamp().Equal(newObj.GetDeletionTimestamp()) ||
 					oldObj.GetGeneration() != newObj.GetGeneration() {
 					return true
 				}

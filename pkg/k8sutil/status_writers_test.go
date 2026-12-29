@@ -226,3 +226,18 @@ func TestBrokerConfigurationBackupSurvivesAConflict(t *testing.T) {
 	require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(stored), stored))
 	require.NotEmpty(t, stored.Status.BrokersState["0"].ConfigurationBackup)
 }
+
+// A time-out is not a success: the caller would go on as if the backup were stored.
+func TestBrokerConfigurationBackupReportsTimeOut(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+	c := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return context.DeadlineExceeded
+		},
+	}).Build()
+	cluster := &v1beta1.KafkaCluster{Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0}}}}
+
+	require.ErrorIs(t, UpdateBrokerConfigurationBackup(c, cluster), context.DeadlineExceeded)
+}

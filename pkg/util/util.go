@@ -596,31 +596,6 @@ var DefaultBackOffForConflict wait.Backoff = wait.Backoff{
 	Steps:    6,
 }
 
-func RetryOnError(backoff wait.Backoff, fn func() error, isRetryableError func(error) bool) error {
-	var lastErr error
-	err := wait.ExponentialBackoff(backoff, func() (bool, error) {
-		err := fn()
-		switch {
-		case err == nil:
-			return true, nil
-		case isRetryableError(err):
-			lastErr = err
-			return false, nil
-		default:
-			return false, err
-		}
-	})
-
-	if wait.Interrupted(err) {
-		err = lastErr
-	}
-	return err
-}
-
-func RetryOnConflict(backoff wait.Backoff, fn func() error) error {
-	return RetryOnError(backoff, fn, apierrors.IsConflict)
-}
-
 func GetExternalPortForBroker(externalStartingPort, brokerId int32) int32 {
 	return externalStartingPort + brokerId
 }
