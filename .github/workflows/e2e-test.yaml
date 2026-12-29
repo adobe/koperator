@@ -121,15 +121,17 @@ jobs:
             echo "::group::namespace ${ns}"
             kubectl get pods -n "${ns}" -o wide
             echo "----- events (${ns}) -----"
-            kubectl get events -n "${ns}" --sort-by=.lastTimestamp | tail -50
+            kubectl get events -n "${ns}" --sort-by=.lastTimestamp | tail -300
             echo "----- describe pods (${ns}) -----"
             kubectl describe pods -n "${ns}"
             echo "----- container logs (${ns}) -----"
             for pod in $(kubectl get pods -n "${ns}" -o name); do
+              # The operator and Cruise Control write a lot: 150 lines can be only a few seconds.
+              case "${pod}" in *operator*|*cruisecontrol*) lines=5000 ;; *) lines=150 ;; esac
               echo ">>> ${pod} (current) <<<"
-              kubectl logs -n "${ns}" "${pod}" --all-containers --tail=150 --timestamps
+              kubectl logs -n "${ns}" "${pod}" --all-containers --tail="${lines}" --timestamps
               echo ">>> ${pod} (previous, if the container restarted) <<<"
-              kubectl logs -n "${ns}" "${pod}" --all-containers --previous --tail=150 --timestamps
+              kubectl logs -n "${ns}" "${pod}" --all-containers --previous --tail="${lines}" --timestamps
             done
             echo "::endgroup::"
           done
@@ -140,24 +142,26 @@ jobs:
           # Deployment rollout (two revisions racing) or a remove_broker task wedged InExecution.
           # None of that is visible in the per-namespace pod dump above, so capture the koperator
           # CRs and the CC rollout state explicitly.
-          echo "::group::kafka CRs + cruisecontrol rollout"
-          kubectl -n kafka get kafkacluster,cruisecontroloperation -o wide
-          echo "----- kafkacluster status.state -----"
-          kubectl -n kafka get kafkacluster -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.state}{"\n"}{end}'
-          echo "----- cruisecontroloperation (yaml: currentTask.state / errorMessage) -----"
-          kubectl -n kafka get cruisecontroloperation -o yaml
-          echo "----- cruisecontrol deployment + replicasets (exposes stuck/duplicate revisions) -----"
-          kubectl -n kafka get deploy,rs -l app=cruisecontrol -o wide
-          kubectl -n kafka describe deploy -l app=cruisecontrol
-          echo "::endgroup::"
-          # Disk-removal stalls can also leave orphaned PVCs behind: a broker's old volume
-          # gets deleted once Cruise Control confirms removal, but the delete only completes
-          # once the pvc-protection finalizer clears (i.e. nothing still mounts it). `get -o wide`
-          # surfaces a stuck `Terminating` STATUS at a glance; `describe` shows the finalizers/
-          # deletionTimestamp and any FailedAttachVolume/VolumeFailedDelete events explaining why.
-          echo "::group::persistentvolumeclaims (kafka)"
-          kubectl -n kafka get pvc -o wide
-          echo "----- describe pvc (kafka) -----"
-          kubectl -n kafka describe pvc
-          echo "::endgroup::"
+          for ns in kafka koperator-tenant; do
+            echo "::group::kafka CRs + cruisecontrol rollout (${ns})"
+            kubectl -n "${ns}" get kafkacluster,kafkatopic,kafkauser,cruisecontroloperation -o wide
+            echo "----- kafkacluster (yaml: status) -----"
+            kubectl -n "${ns}" get kafkacluster -o yaml
+            echo "----- cruisecontroloperation (yaml: currentTask.state / errorMessage) -----"
+            kubectl -n "${ns}" get cruisecontroloperation -o yaml
+            echo "----- cruisecontrol deployment + replicasets (exposes stuck/duplicate revisions) -----"
+            kubectl -n "${ns}" get deploy,rs -l app=cruisecontrol -o wide
+            kubectl -n "${ns}" describe deploy -l app=cruisecontrol
+            echo "::endgroup::"
+            # Disk-removal stalls can also leave orphaned PVCs behind: a broker's old volume
+            # gets deleted once Cruise Control confirms removal, but the delete only completes
+            # once the pvc-protection finalizer clears (i.e. nothing still mounts it). `get -o wide`
+            # surfaces a stuck `Terminating` STATUS at a glance; `describe` shows the finalizers/
+            # deletionTimestamp and any FailedAttachVolume/VolumeFailedDelete events explaining why.
+            echo "::group::persistentvolumeclaims (${ns})"
+            kubectl -n "${ns}" get pvc -o wide
+            echo "----- describe pvc (${ns}) -----"
+            kubectl -n "${ns}" describe pvc
+            echo "::endgroup::"
+          done
           exit 0

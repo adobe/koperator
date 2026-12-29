@@ -26,6 +26,7 @@ import (
 
 	"github.com/gruntwork-io/terratest/modules/helm"
 	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/logger"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 )
@@ -142,8 +143,11 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 		requireMessagesThroughEnvoy(tenant, 100, 101, 102)
 
 		ginkgo.It("Running the operator without permission errors", func() {
-			logs := kubectl(admin, "logs", "deployment/"+release+"-operator", "--all-containers")
-			gomega.Expect(strings.ToLower(logs)).NotTo(gomega.ContainSubstring("forbidden"))
+			quiet := admin
+			quiet.Logger = logger.Discard // the log has thousands of lines
+			for _, line := range strings.Split(kubectl(quiet, "logs", "deployment/"+release+"-operator", "--all-containers"), "\n") {
+				gomega.Expect(strings.ToLower(line)).NotTo(gomega.ContainSubstring("forbidden"))
+			}
 			restarts := kubectl(admin, "get", podsResource, "-l", "app.kubernetes.io/instance="+release,
 				"-o", "jsonpath={.items[*].status.containerStatuses[*].restartCount}")
 			gomega.Expect(strings.Fields(restarts)).To(gomega.HaveEach("0"))

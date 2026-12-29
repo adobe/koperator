@@ -232,7 +232,7 @@ func podBrokerIDs(kubectlOptions k8s.KubectlOptions, roleSelector string) ([]str
 // Control's capacity estimation (AllowCapacityEstimation) - so a regression that stops writing per-broker
 // capacity is caught rather than masked by estimation.
 func cruiseControlCapacityBrokerIDs(kubectlOptions k8s.KubectlOptions) ([]string, error) {
-	lines, err := getK8sResources(kubectlOptions,
+	lines, err := getK8sResourcesQuiet(kubectlOptions,
 		[]string{configMapsResource},
 		v1beta1.KafkaCRLabelKey+"="+kafkaClusterName+",app=cruisecontrol",
 		"",
@@ -271,7 +271,7 @@ func cruiseControlCapacityBrokerIDs(kubectlOptions k8s.KubectlOptions) ([]string
 func runningCruiseControlPodHasCurrentCapacityHash(kubectlOptions k8s.KubectlOptions) (bool, error) {
 	ccSelector := v1beta1.KafkaCRLabelKey + "=" + kafkaClusterName + ",app=cruisecontrol"
 
-	cmLines, err := getK8sResources(kubectlOptions,
+	cmLines, err := getK8sResourcesQuiet(kubectlOptions,
 		[]string{configMapsResource},
 		ccSelector,
 		"",

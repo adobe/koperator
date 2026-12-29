@@ -38,6 +38,8 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
+
+	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
 const (
@@ -813,60 +815,37 @@ func isKubectlNotFoundError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), kubectlNotFoundErrorMsg)
 }
 
-// waitForKafkaClusterWithPodStatusCheck waits for KafkaCluster to be ready and checks pod status every 10 seconds
+// waitForKafkaClusterWithPodStatusCheck waits until the KafkaCluster runs and its pods are ready. It checks every 10
+// seconds, and prints the pods only when something changed. The events are printed only after a time-out.
 func waitForKafkaClusterWithPodStatusCheck(kubectlOptions k8s.KubectlOptions, clusterName string, timeout time.Duration) error {
-	// Only log if verbose logging is enabled
-	if os.Getenv("E2E_VERBOSE_LOGGING") == verboseLoggingEnabled {
-		ginkgo.By(fmt.Sprintf("Waiting for KafkaCluster %s to be ready with pod status checks", clusterName))
-	}
-
-	startTime := time.Now()
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		// Check if timeout has been reached
-		if time.Since(startTime) > timeout {
-			return fmt.Errorf("timeout waiting for KafkaCluster %s to be ready after %v", clusterName, timeout)
-		}
-
-		// Check KafkaCluster status
-		args := []string{
-			getAction, kafkaKind, clusterName,
-			"-o", "jsonpath={.status.state}",
-			"-n", kubectlOptions.Namespace,
-		}
-
-		output, err := k8s.RunKubectlAndGetOutputContextE(
-			ginkgo.GinkgoT(),
-			context.Background(),
-			&kubectlOptions,
-			args...,
-		)
-
+	kubectlOptions.Logger = logger.Discard
+	get := func(args ...string) string {
+		output, err := k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), context.Background(), &kubectlOptions, append([]string{getAction}, args...)...)
 		if err != nil {
-			// If we can't get the status, continue waiting
-			<-ticker.C
-			continue
+			return err.Error()
 		}
-
-		// Check if the cluster is running
-		if strings.TrimSpace(output) == "ClusterRunning" {
-			// Cluster is running, now check all Kafka pods in the namespace
-			if err := checkAllKafkaPodsInNamespace(kubectlOptions, kubectlOptions.Namespace, kafkaCRLabelKey, clusterName); err == nil {
-				// All Kafka pods are ready
-				return nil
-			}
-			// If pods aren't ready yet, continue waiting
-		} else {
-			// Cluster is not running, check and print Kafka pod status for debugging
-			checkAndPrintKafkaPodStatus(kubectlOptions, kubectlOptions.Namespace, kafkaCRLabelKey, clusterName)
-		}
-
-		// Wait for next check
-		<-ticker.C
-		continue
+		return strings.TrimSpace(output)
 	}
+	podSelector := fmt.Sprintf("%s=%s,app=kafka", kafkaCRLabelKey, clusterName)
+
+	lastStatus := ""
+	for startTime := time.Now(); time.Since(startTime) <= timeout; time.Sleep(10 * time.Second) {
+		state := get(kafkaKind, clusterName, "-o", "jsonpath={.status.state}")
+		if state == string(v1beta1.KafkaClusterRunning) &&
+			checkAllKafkaPodsInNamespace(kubectlOptions, kubectlOptions.Namespace, kafkaCRLabelKey, clusterName) == nil {
+			return nil
+		}
+		// Without the age of the pods, which changes each time.
+		pods := get(podsResource, "-l", podSelector, "-o",
+			"custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[*].restartCount")
+		if status := state + "\n" + pods; status != lastStatus {
+			ginkgo.By(fmt.Sprintf("Waiting for KafkaCluster %s: %s", clusterName, status))
+			lastStatus = status
+		}
+	}
+
+	ginkgo.By("Events:\n" + get("events", "--sort-by", ".lastTimestamp"))
+	return fmt.Errorf("timeout waiting for KafkaCluster %s to be ready after %v", clusterName, timeout)
 }
 
 // checkAllKafkaPodsInNamespace checks that all Kafka pods in the namespace are ready
@@ -903,81 +882,4 @@ func checkAllKafkaPodsInNamespace(kubectlOptions k8s.KubectlOptions, namespace s
 	}
 
 	return nil
-}
-
-// checkAndPrintKafkaPodStatus checks and prints the status of Kafka pods for debugging
-func checkAndPrintKafkaPodStatus(kubectlOptions k8s.KubectlOptions, namespace string, labelKey string, clusterName string) {
-	// Get Kafka pod status with the same label selector as the original verification
-	args := []string{
-		getAction, podsResource,
-		"-n", namespace,
-		"-l", fmt.Sprintf("%s=%s,app=kafka", labelKey, clusterName),
-		"-o", "wide",
-	}
-
-	output, err := k8s.RunKubectlAndGetOutputContextE(
-		ginkgo.GinkgoT(),
-		context.Background(),
-		&kubectlOptions,
-		args...,
-	)
-
-	if err != nil {
-		ginkgo.By(fmt.Sprintf("Failed to get Kafka pod status: %v", err))
-		return
-	}
-	ginkgo.By(fmt.Sprintf("Kafka pod status in namespace %s:\n%s", namespace, output))
-
-	// Get pod names to describe them individually
-	podNamesArgs := []string{
-		getAction, podsResource,
-		"-n", namespace,
-		"-l", fmt.Sprintf("%s=%s,app=kafka", labelKey, clusterName),
-		"-o", "jsonpath={.items[*].metadata.name}",
-	}
-
-	podNamesOutput, err := k8s.RunKubectlAndGetOutputContextE(
-		ginkgo.GinkgoT(),
-		context.Background(),
-		&kubectlOptions,
-		podNamesArgs...,
-	)
-
-	if err != nil {
-		ginkgo.By(fmt.Sprintf("Failed to get Kafka pod names: %v", err))
-		return
-	}
-
-	podNames := strings.Fields(podNamesOutput)
-	for _, podName := range podNames {
-		if podName == "" {
-			continue
-		}
-
-		// Get only the Events section for focused debugging
-		eventsArgs := []string{
-			getAction, "events",
-			"-n", namespace,
-			"--field-selector", fmt.Sprintf("involvedObject.name=%s", podName),
-			"--sort-by", ".lastTimestamp",
-		}
-
-		eventsOutput, err := k8s.RunKubectlAndGetOutputContextE(
-			ginkgo.GinkgoT(),
-			context.Background(),
-			&kubectlOptions,
-			eventsArgs...,
-		)
-
-		if err != nil {
-			ginkgo.By(fmt.Sprintf("Failed to get events for pod %s: %v", podName, err))
-			continue
-		}
-
-		if strings.TrimSpace(eventsOutput) != "" {
-			ginkgo.By(fmt.Sprintf("Events for Kafka pod %s:\n%s", podName, eventsOutput))
-		} else {
-			ginkgo.By(fmt.Sprintf("No events found for Kafka pod %s", podName))
-		}
-	}
 }

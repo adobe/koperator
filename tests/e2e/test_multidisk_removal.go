@@ -46,12 +46,13 @@ var (
 )
 
 // testMultiDiskRemoval patches the KafkaCluster's default broker config group to drop two disks,
-// waits for Cruise Control and PVC cleanup, then asserts broker ConfigMaps' log.dirs no longer
-// contain the removed paths and brokers stay healthy.
+// waits for Cruise Control, then asserts that broker ConfigMaps' log.dirs no longer contain the removed
+// paths, brokers stay healthy, and only the PVCs of the removed disks are deleted.
 func testMultiDiskRemoval() bool {
 	return ginkgo.When("Multi-disk removal: remove multiple disks and assert log.dirs is updated", func() {
 		var kubectlOptions k8s.KubectlOptions
 		var err error
+		var keptPVCs []string
 
 		ginkgo.It("Acquiring K8s config and context", func() {
 			kubectlOptions, err = kubectlOptionsForCurrentContext()
@@ -88,6 +89,7 @@ func testMultiDiskRemoval() bool {
 		})
 
 		ginkgo.It("Patching the KafkaCluster to trigger disk removal", func() {
+			keptPVCs = pvcsOfOtherDisks(kubectlOptions, removedMountPaths...)
 			ginkgo.By("Patching spec.brokerConfigGroups.default.storageConfigs to drop two disks")
 			// Patch only storageConfigs instead of re-applying a full manifest: a whole-manifest
 			// apply can silently carry unrelated drift, whereas this changes exactly the field under test.
@@ -95,7 +97,7 @@ func testMultiDiskRemoval() bool {
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		})
 
-		ginkgo.It("Waiting for disk removal and PVC cleanup", func() {
+		ginkgo.It("Waiting until the brokers no longer use the removed disks", func() {
 			ginkgo.By("Waiting until broker ConfigMaps' log.dirs no longer contain the removed path")
 			gomega.Eventually(context.Background(), func() (bool, error) {
 				return brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, removedLogDirPath)
@@ -128,6 +130,10 @@ func testMultiDiskRemoval() bool {
 			// legitimately take longer than kafkaClusterResourceReadinessTimeout under CI load.
 			err := waitForKafkaClusterWithPodStatusCheck(kubectlOptions, kafkaClusterName, multidiskRemovalTimeout)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		})
+
+		ginkgo.It("Asserting only the PVCs of the removed disks are deleted", func() {
+			requireOnlyPVCs(kubectlOptions, keptPVCs)
 		})
 	})
 }
@@ -173,6 +179,34 @@ func brokerConfigMapsLogDirsExcludePath(kubectlOptions k8s.KubectlOptions, clust
 		}
 	}
 	return true, nil
+}
+
+// brokerPVCs returns the name and the mount path of each PVC of the brokers.
+func brokerPVCs(kubectlOptions k8s.KubectlOptions) ([]string, error) {
+	output, err := runKubectlSilent(kubectlOptions, getAction, "pvc", "-l", kafkaCRLabelKey+"="+kafkaClusterName+",app=kafka",
+		"-o", `jsonpath={range .items[*]}{.metadata.name}{" "}{.metadata.annotations.`+kafkautils.MountPathAnnotationKey+`}{"\n"}{end}`)
+	return strings.FieldsFunc(output, func(r rune) bool { return r == '\n' }), err
+}
+
+// pvcsOfOtherDisks returns the PVCs that must stay when the disks with these mount paths are removed from all brokers.
+func pvcsOfOtherDisks(kubectlOptions k8s.KubectlOptions, removedMountPaths ...string) []string {
+	pvcs, err := brokerPVCs(kubectlOptions)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	kept := slices.DeleteFunc(slices.Clone(pvcs), func(pvc string) bool {
+		return slices.Contains(removedMountPaths, pvc[strings.Index(pvc, " ")+1:])
+	})
+	gomega.Expect(len(pvcs)-len(kept)).To(gomega.Equal(3*len(removedMountPaths)), "each of the 3 brokers has a PVC for each removed disk: %v", pvcs)
+	return kept
+}
+
+// requireOnlyPVCs waits until the brokers have exactly these PVCs. A PVC is gone only when no pod uses it any more.
+func requireOnlyPVCs(kubectlOptions k8s.KubectlOptions, want []string) {
+	gomega.Eventually(context.Background(), func() ([]string, error) {
+		return brokerPVCs(kubectlOptions)
+	}, multidiskRemovalTimeout, multidiskRemovalPollInterval).Should(gomega.ConsistOf(want), func() string {
+		logRetainedData(kubectlOptions, kafkaClusterName)
+		return "only the PVCs of the removed disks must be deleted"
+	})
 }
 
 // logRetainedData prints why the operator keeps the data of removed brokers and disks, if it keeps any.

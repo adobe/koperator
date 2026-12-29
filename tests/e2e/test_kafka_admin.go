@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/logger"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 
@@ -161,6 +162,7 @@ type kafkaAdminBroker struct {
 func (b kafkaAdminBroker) run(ctx context.Context, command string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	b.options.Logger = logger.Discard // the tools print hundreds of lines
 	// The tools inherit the broker's JVM options, including its bound JMX ports.
 	return k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), ctx, &b.options, append([]string{
 		"exec", b.pod, "-c", "kafka", "--", "env", "KAFKA_JVM_PERFORMANCE_OPTS=",
