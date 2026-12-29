@@ -15,6 +15,12 @@
 
 package contour
 
+import (
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/banzaicloud/koperator/api/v1beta1"
+)
+
 const (
 
 	// EnvoyServiceName name for loadbalancer service
@@ -24,3 +30,9 @@ const (
 	// IngressControllerName name for contour ingress service
 	IngressControllerName = "contour"
 )
+
+// ServesListener returns true if Contour serves the external listener. The broker services of the listener then belong to
+// Contour, although they have the same names as the NodePort services.
+func ServesListener(cluster *v1beta1.KafkaCluster, listener v1beta1.ExternalListenerConfig) bool {
+	return cluster.Spec.GetIngressController() == IngressControllerName && listener.GetAccessMethod() == corev1.ServiceTypeClusterIP
+}

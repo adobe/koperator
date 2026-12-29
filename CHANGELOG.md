@@ -16,6 +16,18 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 - The sample with all settings, `banzaicloud_v1beta1_kafkacluster.yaml`, can be applied again. Before, the API server
   rejected it (#461).
 - (alerts) Two requests to the alert endpoint at the same time no longer crash the operator (#457).
+- (ingress) With `removeUnusedIngressResources: true`, the operator keeps the Contour services of the brokers, which it
+  deleted and created again at each reconcile, and the Envoy or Contour objects of a listener whose name contains the
+  name of another listener, for example `ext` and `ext2` (#457).
+- (ingress) `removeUnusedIngressResources: true` works in a cluster with an external listener that Contour does not
+  serve. Before, every reconcile of such a cluster failed. The operator now also deletes unused `HTTPProxies`, and does
+  not need the Contour CRDs (#457).
+- (ingress) A `NodePort` listener with several ingress configs, of which only some have a `hostnameOverride`, advertises
+  the right address for each broker. Before, a broker could get the `hostnameOverride` of another ingress config, and
+  its address could change at each reconcile. A KRaft broker uses the right address after its next restart (#457).
+- (ingress) A broker whose `brokerIngressMapping` changes advertises the address of its new ingress config. Before, the
+  operator chose the new or the previous address at random at each reconcile. A KRaft broker could keep the previous
+  one after its restart, when the operator no longer uses it (#457).
 
 ## [0.35.0] - 2026-12-29
 

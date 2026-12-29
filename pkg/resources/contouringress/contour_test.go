@@ -15,17 +15,93 @@
 package contouringress
 
 import (
+	"context"
 	"testing"
 
 	"github.com/go-logr/logr"
+	contour "github.com/projectcontour/contour/apis/projectcontour/v1"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1beta1"
+	"github.com/banzaicloud/koperator/pkg/resources/nodeportexternalaccess"
+	contourutils "github.com/banzaicloud/koperator/pkg/util/contour"
 )
+
+func contourScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, contour.AddToScheme(scheme))
+	return scheme
+}
+
+func clusterWithListener(ingressController string, accessMethod corev1.ServiceType) *v1beta1.KafkaCluster {
+	return &v1beta1.KafkaCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+		Spec: v1beta1.KafkaClusterSpec{
+			IngressController:            ingressController,
+			RemoveUnusedIngressResources: true,
+			Brokers:                      []v1beta1.Broker{{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{}}},
+			ContourIngressConfig:         v1beta1.ContourIngressConfig{TLSSecretName: "tls", BrokerFQDNTemplate: "broker-%id.kafka.example"},
+			ListenersConfig: v1beta1.ListenersConfig{ExternalListeners: []v1beta1.ExternalListenerConfig{{
+				CommonListenerSpec:     v1beta1.CommonListenerSpec{Name: "external", ContainerPort: 9094},
+				AccessMethod:           accessMethod,
+				IngressServiceSettings: v1beta1.IngressServiceSettings{HostnameOverride: "kafka.example"},
+			}}},
+		},
+	}
+}
+
+// The broker services of Contour and of NodePort have the same names.
+func TestContourKeepsItsBrokerServices(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(contourScheme(t)).Build()
+	cluster := clusterWithListener(contourutils.IngressControllerName, corev1.ServiceTypeClusterIP)
+	require.NoError(t, New(c, cluster).Reconcile(logr.Discard()))
+
+	var service corev1.Service
+	key := client.ObjectKey{Namespace: "kafka", Name: "kafka-0-external"}
+	require.NoError(t, c.Get(t.Context(), key, &service))
+
+	require.NoError(t, nodeportexternalaccess.New(c, cluster).Reconcile(logr.Discard()))
+	require.NoError(t, c.Get(t.Context(), key, &service))
+}
+
+func TestReconcileDeletesUnusedIngress(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(contourScheme(t)).Build()
+	require.NoError(t, New(c, clusterWithListener(contourutils.IngressControllerName, corev1.ServiceTypeClusterIP)).Reconcile(logr.Discard()))
+	var proxies contour.HTTPProxyList
+	require.NoError(t, c.List(t.Context(), &proxies))
+	require.Len(t, proxies.Items, 2)
+
+	require.NoError(t, New(c, clusterWithListener("envoy", corev1.ServiceTypeLoadBalancer)).Reconcile(logr.Discard()))
+	require.NoError(t, c.List(t.Context(), &proxies))
+	require.Empty(t, proxies.Items)
+	var services corev1.ServiceList
+	require.NoError(t, c.List(t.Context(), &services))
+	require.Empty(t, services.Items)
+}
+
+// Most clusters do not use Contour, so its CRD is not there.
+func TestReconcileWithoutContourCRD(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(contourScheme(t)).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if kind := list.GetObjectKind().GroupVersionKind(); kind.Kind == "HTTPProxy" {
+				return &meta.NoKindMatchError{GroupKind: kind.GroupKind(), SearchedVersions: []string{kind.Version}}
+			}
+			return c.List(ctx, list, opts...)
+		},
+	}).Build()
+	require.NoError(t, New(c, clusterWithListener("envoy", corev1.ServiceTypeLoadBalancer)).Reconcile(logr.Discard()))
+}
 
 func TestClusterServiceSelectsOnlyBrokers(t *testing.T) {
 	listener := v1beta1.ExternalListenerConfig{

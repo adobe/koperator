@@ -2155,89 +2155,78 @@ func (r *Reconciler) getBrokerHost(log logr.Logger, defaultHost string, broker b
 func (r *Reconciler) createExternalListenerStatuses(log logr.Logger) (map[string]banzaiv1beta1.ListenerStatusList, error) {
 	extListenerStatuses := make(map[string]banzaiv1beta1.ListenerStatusList, len(r.KafkaCluster.Spec.ListenersConfig.ExternalListeners))
 	for _, eListener := range r.KafkaCluster.Spec.ListenersConfig.ExternalListeners {
-		var host string
-		var foundLBService *corev1.Service
-		var err error
-		ingressConfigs, defaultControllerName, err := util.GetIngressConfigs(r.KafkaCluster.Spec, eListener)
+		ingressConfigs, defaultIngressConfigName, err := util.GetIngressConfigs(r.KafkaCluster.Spec, eListener)
 		if err != nil {
 			return nil, err
 		}
-		listenerStatusList := make(banzaiv1beta1.ListenerStatusList, 0, len(r.KafkaCluster.Spec.Brokers)+1)
-		for iConfigName, iConfig := range ingressConfigs {
-			if !util.IsIngressConfigInUse(iConfigName, defaultControllerName, r.KafkaCluster, log) {
+		var listenerStatusList, previousStatusList banzaiv1beta1.ListenerStatusList
+		for _, iConfigName := range slices.Sorted(maps.Keys(ingressConfigs)) {
+			if !util.IsIngressConfigInUse(iConfigName, defaultIngressConfigName, r.KafkaCluster, log) {
 				continue
 			}
-			if iConfig.HostnameOverride != "" {
-				host = iConfig.HostnameOverride
-			} else if eListener.GetAccessMethod() == corev1.ServiceTypeLoadBalancer {
-				foundLBService, err = getServiceFromExternalListener(r.Client, r.KafkaCluster, eListener.Name, iConfigName)
-				if err != nil {
-					return nil, errors.WrapIfWithDetails(err, "could not get service corresponding to the external listener", "externalListenerName", eListener.Name)
-				}
-				lbIP, err := getLoadBalancerIP(foundLBService)
-				if err != nil {
-					return nil, errors.WrapIfWithDetails(err, "could not extract IP from LoadBalancer service", "externalListenerName", eListener.Name)
-				}
-				host = lbIP
+			statuses, previous, err := r.ingressListenerStatuses(log, eListener, iConfigName, defaultIngressConfigName, ingressConfigs[iConfigName])
+			if err != nil {
+				return nil, err
 			}
-
-			// optionally add all brokers service to the top of the list
-			if eListener.GetAccessMethod() != corev1.ServiceTypeNodePort {
-				if foundLBService == nil {
-					foundLBService, err = getServiceFromExternalListener(r.Client, r.KafkaCluster, eListener.Name, iConfigName)
-					if err != nil {
-						return nil, errors.WrapIfWithDetails(err, "could not get service corresponding to the external listener", "externalListenerName", eListener.Name)
-					}
-				}
-				var allBrokerPort int32 = 0
-				for _, port := range foundLBService.Spec.Ports {
-					if port.Name == "tcp-all-broker" {
-						allBrokerPort = port.Port
-						break
-					}
-				}
-				if allBrokerPort == 0 {
-					return nil, errors.NewWithDetails("could not find port with name tcp-all-broker", "externalListenerName", eListener.Name)
-				}
-				var anyBrokerStatusName string
-				if iConfigName == util.IngressConfigGlobalName {
-					anyBrokerStatusName = "any-broker"
-				} else {
-					anyBrokerStatusName = fmt.Sprintf("any-broker-%s", iConfigName)
-				}
-				listenerStatus := banzaiv1beta1.ListenerStatus{
-					Name:    anyBrokerStatusName,
-					Address: fmt.Sprintf("%s:%d", host, allBrokerPort),
-				}
-				listenerStatusList = append(listenerStatusList, listenerStatus)
-			}
-
-			for _, broker := range r.KafkaCluster.Spec.Brokers {
-				brokerHostPort, err := r.getBrokerHost(log, host, broker, eListener, iConfig)
-				if err != nil {
-					return nil, errors.WrapIfWithDetails(err, "could not get brokerHost for external listener status", "brokerID", broker.Id)
-				}
-
-				brokerConfig, err := broker.GetBrokerConfig(r.KafkaCluster.Spec)
-				if err != nil {
-					return nil, err
-				}
-				if util.ShouldIncludeBroker(brokerConfig, r.KafkaCluster.Status, int(broker.Id), defaultControllerName, iConfigName) {
-					listenerStatus := banzaiv1beta1.ListenerStatus{
-						Name:    fmt.Sprintf("broker-%d", broker.Id),
-						Address: brokerHostPort,
-					}
-					listenerStatusList = append(listenerStatusList, listenerStatus)
-				}
-			}
+			listenerStatusList = append(listenerStatusList, statuses...)
+			previousStatusList = append(previousStatusList, previous...)
 		}
-		// We have to sort the listener status list since the ingress config is a
-		// map and we are using that for the generation
-		sort.Sort(listenerStatusList)
+		// A broker advertises its first address, so a broker that moves must get the one of its new ingress config: the
+		// operator stops to use the previous one after the next restart of the broker.
+		listenerStatusList = append(listenerStatusList, previousStatusList...)
+		sort.Stable(listenerStatusList)
 
 		extListenerStatuses[eListener.Name] = listenerStatusList
 	}
 	return extListenerStatuses, nil
+}
+
+// ingressListenerStatuses returns the addresses of the external listener through one of its ingress configs: the one for
+// all brokers, which a NodePort listener does not have, and the one of each broker that uses this ingress config. The
+// addresses of the brokers that move from this ingress config to another one are in the second list.
+func (r *Reconciler) ingressListenerStatuses(log logr.Logger, eListener banzaiv1beta1.ExternalListenerConfig,
+	iConfigName, defaultIngressConfigName string, iConfig banzaiv1beta1.IngressConfig) (statuses, previous banzaiv1beta1.ListenerStatusList, err error) {
+	host := iConfig.HostnameOverride
+
+	if accessMethod := eListener.GetAccessMethod(); accessMethod != corev1.ServiceTypeNodePort {
+		service, err := getServiceFromExternalListener(r.Client, r.KafkaCluster, eListener.Name, iConfigName)
+		if err != nil {
+			return nil, nil, errors.WrapIfWithDetails(err, "could not get service corresponding to the external listener", "externalListenerName", eListener.Name)
+		}
+		if host == "" && accessMethod == corev1.ServiceTypeLoadBalancer {
+			host, err = getLoadBalancerIP(service)
+			if err != nil {
+				return nil, nil, errors.WrapIfWithDetails(err, "could not extract IP from LoadBalancer service", "externalListenerName", eListener.Name)
+			}
+		}
+		port := slices.IndexFunc(service.Spec.Ports, func(port corev1.ServicePort) bool { return port.Name == "tcp-all-broker" })
+		if port < 0 {
+			return nil, nil, errors.NewWithDetails("could not find port with name tcp-all-broker", "externalListenerName", eListener.Name)
+		}
+		name := "any-broker"
+		if iConfigName != util.IngressConfigGlobalName {
+			name += "-" + iConfigName
+		}
+		statuses = append(statuses, banzaiv1beta1.ListenerStatus{Name: name, Address: fmt.Sprintf("%s:%d", host, service.Spec.Ports[port].Port)})
+	}
+
+	for _, broker := range r.KafkaCluster.Spec.Brokers {
+		address, err := r.getBrokerHost(log, host, broker, eListener, iConfig)
+		if err != nil {
+			return nil, nil, errors.WrapIfWithDetails(err, "could not get brokerHost for external listener status", "brokerID", broker.Id)
+		}
+		brokerConfig, err := broker.GetBrokerConfig(r.KafkaCluster.Spec)
+		if err != nil {
+			return nil, nil, err
+		}
+		status := banzaiv1beta1.ListenerStatus{Name: fmt.Sprintf("broker-%d", broker.Id), Address: address}
+		if util.ShouldIncludeBroker(brokerConfig, banzaiv1beta1.KafkaClusterStatus{}, int(broker.Id), defaultIngressConfigName, iConfigName) {
+			statuses = append(statuses, status)
+		} else if util.ShouldIncludeBroker(brokerConfig, r.KafkaCluster.Status, int(broker.Id), defaultIngressConfigName, iConfigName) {
+			previous = append(previous, status)
+		}
+	}
+	return statuses, previous, nil
 }
 
 func (r *Reconciler) getK8sAssignedNodeport(log logr.Logger, eListenerName string, brokerId int32) (int32, error) {
@@ -2290,8 +2279,7 @@ func (r *Reconciler) getK8sAssignedNodeAddress(brokerId int32, nodeAddressType s
 
 func (r *Reconciler) getK8sNodeIP(nodeName string, nodeAddressType string) (string, error) {
 	node := &corev1.Node{}
-	clientNamespacedName := types.NamespacedName{Name: nodeName, Namespace: r.KafkaCluster.Namespace}
-	if err := r.Get(context.TODO(), clientNamespacedName, node); err != nil {
+	if err := r.Get(context.TODO(), types.NamespacedName{Name: nodeName}, node); err != nil {
 		return "", k8sutil.ExplainNodeAccessError(err)
 	}
 
