@@ -87,7 +87,7 @@ type teardownKafkaClient struct {
 	createTopic          func(*kafkaclient.CreateTopicOptions) error
 	ensurePartitionCount func(string, int32) (bool, error)
 	ensureTopicConfig    func(string, map[string]*string) error
-	deleteTopic          func(string, bool) error
+	deleteTopic          func(string) error
 }
 
 func (c *teardownKafkaClient) GetTopic(_ context.Context, name string) (*kafkaclient.TopicDetail, error) {
@@ -106,8 +106,8 @@ func (c *teardownKafkaClient) EnsureTopicConfig(name string, config map[string]*
 	return c.ensureTopicConfig(name, config)
 }
 
-func (c *teardownKafkaClient) DeleteTopic(name string, wait bool) error {
-	return c.deleteTopic(name, wait)
+func (c *teardownKafkaClient) DeleteTopic(name string) error {
+	return c.deleteTopic(name)
 }
 
 func teardownCacheWithLiveCluster(kube client.WithWatch) client.WithWatch {

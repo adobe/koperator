@@ -22,7 +22,6 @@ import (
 	"io"
 	"net"
 	"slices"
-	"strconv"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -50,29 +49,20 @@ const (
 	kafkaTopicWriteTimeout = 3 * time.Second
 )
 
-type Broker struct {
-	ID   int32
-	Addr string
-}
-
 // KafkaClient is the interface for Kafka administration.
 type KafkaClient interface {
 	NumBrokers() int
-	ListTopics() (map[string]TopicDetail, error)
 	CreateTopic(*CreateTopicOptions) error
 	EnsurePartitionCount(string, int32) (bool, error)
 	EnsureTopicConfig(string, map[string]*string) error
-	DeleteTopic(string, bool) error
+	DeleteTopic(string) error
 	GetTopic(context.Context, string) (*TopicDetail, error)
-	DescribeTopic(string) (*TopicMetadata, error)
 	CreateUserACLs(v1alpha1.KafkaAccessType, v1alpha1.KafkaPatternType, string, string) error
 	ListUserACLs() ([]ACL, error)
 	DeleteUserACLs([]string) error
 
-	Brokers() map[int32]string
-	DescribeCluster() ([]Broker, int32, error)
-	// ActiveController returns the ID of the active controller. The controller of DescribeCluster is any broker in a KRaft
-	// cluster, which forwards requests.
+	// ActiveController returns the ID of the active controller. In a KRaft cluster, the controller in the metadata is any
+	// broker, which forwards requests.
 	ActiveController(kRaft bool) (int32, error)
 	// UnregisterBroker makes a KRaft cluster forget a broker. Kafka does not check that the broker is gone.
 	UnregisterBroker(brokerID int32) error
@@ -103,7 +93,7 @@ type kafkaClient struct {
 	admin        *kadm.Client
 	client       *kgo.Client
 	timeout      time.Duration
-	brokers      []Broker
+	brokers      []int32
 	controllerID atomic.Int32
 }
 
@@ -144,7 +134,7 @@ func (k *kafkaClient) open(ctx context.Context, extraOpts ...kgo.Opt) error {
 	replyBudget := min(time.Second, k.timeout/2)
 	admin.SetTimeoutMillis(int32(min(kafkaTopicWriteTimeout, k.timeout-replyBudget).Milliseconds()))
 	_ = k.Close()
-	k.client, k.admin, k.brokers = conn, admin, clusterBrokers(metadata)
+	k.client, k.admin, k.brokers = conn, admin, brokerIDs(metadata)
 	k.controllerID.Store(metadata.ControllerID)
 	return nil
 }
@@ -237,26 +227,8 @@ func NewFromCluster(ctx context.Context, k8sclient client.Client, cluster *v1bet
 	return client, close, err
 }
 
-func (k *kafkaClient) Brokers() map[int32]string {
-	out := make(map[int32]string, len(k.brokers))
-	for _, broker := range k.brokers {
-		out[broker.ID] = broker.Addr
-	}
-	return out
-}
-
 func (k *kafkaClient) NumBrokers() int {
 	return len(k.brokers)
-}
-
-func (k *kafkaClient) DescribeCluster() ([]Broker, int32, error) {
-	ctx, cancel := k.requestContext()
-	defer cancel()
-	meta, err := brokerMetadataRequest().RequestWith(ctx, k.client)
-	if err != nil {
-		return nil, -1, err
-	}
-	return clusterBrokers(meta), meta.ControllerID, nil
 }
 
 func (k *kafkaClient) ActiveController(kRaft bool) (int32, error) {
@@ -347,12 +319,12 @@ func metadataController(meta *kmsg.MetadataResponse) (int32, error) {
 	return id, nil
 }
 
-func clusterBrokers(meta *kmsg.MetadataResponse) []Broker {
-	brokers := make([]Broker, 0, len(meta.Brokers))
+func brokerIDs(meta *kmsg.MetadataResponse) []int32 {
+	ids := make([]int32, 0, len(meta.Brokers))
 	for _, broker := range meta.Brokers {
-		brokers = append(brokers, Broker{ID: broker.NodeID, Addr: net.JoinHostPort(broker.Host, strconv.Itoa(int(broker.Port)))})
+		ids = append(ids, broker.NodeID)
 	}
-	return brokers
+	return ids
 }
 
 func (k *kafkaClient) requestContext() (context.Context, context.CancelFunc) {

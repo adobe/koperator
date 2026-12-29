@@ -200,12 +200,12 @@ func BrokerSelectorLabels(cluster *v1beta1.KafkaCluster) map[string]string {
 	return apiutil.LabelsForKafka(cluster.Name)
 }
 
-func GetBootstrapServers(cluster *v1beta1.KafkaCluster) (string, error) {
-	return getBootstrapServers(cluster, false)
-}
-
 func GetBootstrapServersService(cluster *v1beta1.KafkaCluster) (string, error) {
-	return getBootstrapServers(cluster, true)
+	containerPort, err := GetBrokerContainerPort(cluster)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s:%d", GetClusterServiceFqdn(cluster), containerPort), nil
 }
 
 // GetBrokerContainerPort return broker container port
@@ -241,26 +241,6 @@ func GetBrokerContainerPort(cluster *v1beta1.KafkaCluster) (int32, error) {
 		return -1, errors.New("no suitable listener found for using as Kafka bootstrap server configuration")
 	}
 	return containerPort, nil
-}
-
-func getBootstrapServers(cluster *v1beta1.KafkaCluster, useService bool) (string, error) {
-	containerPort, err := GetBrokerContainerPort(cluster)
-	if err != nil {
-		return "", err
-	}
-	var bootstrapServersList []string
-	if useService {
-		bootstrapServersList = append(bootstrapServersList,
-			fmt.Sprintf("%s:%d", GetClusterServiceFqdn(cluster), containerPort))
-	} else {
-		for _, broker := range cluster.Spec.Brokers {
-			broker := broker
-			fqdn := GetBrokerServiceFqdn(cluster, &broker)
-			bootstrapServersList = append(bootstrapServersList,
-				fmt.Sprintf("%s:%d", fqdn, containerPort))
-		}
-	}
-	return strings.Join(bootstrapServersList, ","), nil
 }
 
 // GatherBrokerConfigIfAvailable return the brokerConfig for a specific ID if available

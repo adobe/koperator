@@ -431,7 +431,6 @@ func generateCruiseControlOperation(name, namespace, kafkaRef string) v1alpha1.C
 func getScaleMock2() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
 		TaskID:    "12345",
@@ -455,7 +454,6 @@ func getScaleMock2() *mocks.MockCruiseControlScaler {
 func getScaleMock1() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
 		TaskID:    "12345",
@@ -480,7 +478,6 @@ func getScaleMock1() *mocks.MockCruiseControlScaler {
 func getScaleMock3() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
 		TaskID:    "12345",
@@ -515,7 +512,6 @@ func getScaleMock3() *mocks.MockCruiseControlScaler {
 func getScaleMock4() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
 		TaskID:    "1",
@@ -544,7 +540,6 @@ func getScaleMock4() *mocks.MockCruiseControlScaler {
 func getScaleMock5() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
 		TaskID:    "12345",
@@ -575,7 +570,6 @@ func getScaleMock5() *mocks.MockCruiseControlScaler {
 func getScaleMock6() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
 		TaskID:    "12345",
@@ -607,7 +601,6 @@ func getScaleMock6() *mocks.MockCruiseControlScaler {
 func getScaleMock7() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
-	scaleMock.EXPECT().IsUp(gomock.Any()).Return(true).AnyTimes()
 
 	startTime := metav1.Now().Format(time.RFC1123)
 	scaleMock.EXPECT().Status(gomock.Any()).Return(scale.StatusTaskResult{

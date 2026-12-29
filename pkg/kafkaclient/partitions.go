@@ -31,9 +31,7 @@ func (k *kafkaClient) PartitionHealth() (leaderless int, brokers []int32, err er
 	if err != nil {
 		return 0, nil, fmt.Errorf("could not fetch metadata: %w", err)
 	}
-	for _, broker := range metadata.Brokers {
-		brokers = append(brokers, broker.NodeID)
-	}
+	brokers = brokerIDs(metadata)
 	for _, topic := range metadata.Topics {
 		for _, partition := range topic.Partitions {
 			if partition.Leader < 0 {
@@ -49,7 +47,7 @@ func (k *kafkaClient) PartitionHealth() (leaderless int, brokers []int32, err er
 func (k *kafkaClient) metadataWithBrokers(ctx context.Context) (*kmsg.MetadataResponse, error) {
 	metadata, err := topicMetadataRequest().RequestWith(ctx, k.client)
 	for i := 0; (err != nil || len(metadata.Brokers) == 0) && i < len(k.brokers); i++ {
-		metadata, err = k.metadataOfBroker(ctx, k.brokers[i].ID, topicMetadataRequest())
+		metadata, err = k.metadataOfBroker(ctx, k.brokers[i], topicMetadataRequest())
 	}
 	if err == nil && len(metadata.Brokers) == 0 {
 		err = errors.New("no broker lists any broker")

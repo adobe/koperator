@@ -39,8 +39,6 @@ func TestTopicAdministration(t *testing.T) {
 	detail, err := client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.Nil(t, detail)
-	_, err = client.DescribeTopic(topic)
-	require.ErrorIs(t, err, kerr.UnknownTopicOrPartition)
 	var notFound errorfactory.TopicNotFound
 	_, err = client.EnsurePartitionCount(topic, 2)
 	require.ErrorAs(t, err, &notFound)
@@ -79,7 +77,7 @@ func TestTopicAdministration(t *testing.T) {
 	require.NotNil(t, detail)
 	require.Empty(t, detail.ConfigEntries)
 
-	require.NoError(t, client.DeleteTopic(topic, true))
+	require.NoError(t, client.DeleteTopic(topic))
 	detail, err = client.GetTopic(t.Context(), topic)
 	require.NoError(t, err)
 	require.Nil(t, detail)
@@ -143,10 +141,10 @@ func TestTopicMetadataRejection(t *testing.T) {
 		}
 		return nil, nil, false
 	})
-	t.Run("describe returns rejection", func(t *testing.T) {
-		metadata, err := client.DescribeTopic(topic)
+	t.Run("read returns rejection", func(t *testing.T) {
+		detail, err := client.GetTopic(t.Context(), topic)
 		require.ErrorIs(t, err, kerr.TopicAuthorizationFailed)
-		require.Nil(t, metadata)
+		require.Nil(t, detail)
 	})
 	t.Run("partition update stops before writing", func(t *testing.T) {
 		var writes atomic.Int32
@@ -200,30 +198,7 @@ func TestDeleteTopicReturnsBrokerRejectionBeforePolling(t *testing.T) {
 		}
 		return nil, nil, false
 	})
-	require.ErrorIs(t, client.DeleteTopic(topic, true), kerr.TopicDeletionDisabled)
-	require.Zero(t, polls.Load())
-}
-
-func TestDeleteTopicWithoutWaiting(t *testing.T) {
-	const topic = "test-topic"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
-	var deletes, polls atomic.Int32
-	cluster.ControlKey(int16(kmsg.DeleteTopics), func(kmsg.Request) (kmsg.Response, error, bool) {
-		deletes.Add(1)
-		return nil, nil, false
-	})
-	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
-		for _, requested := range req.(*kmsg.MetadataRequest).Topics {
-			if requested.Topic != nil && *requested.Topic == topic {
-				polls.Add(1)
-			}
-		}
-		return nil, nil, false
-	})
-	require.NoError(t, client.DeleteTopic(topic, false))
-	require.Equal(t, int32(1), deletes.Load())
+	require.ErrorIs(t, client.DeleteTopic(topic), kerr.TopicDeletionDisabled)
 	require.Zero(t, polls.Load())
 }
 
@@ -240,7 +215,7 @@ func TestDeleteTopicThatIsCreatedAgain(t *testing.T) {
 				time.Sleep(100 * time.Millisecond)
 			}
 		}()
-		require.NoError(t, client.DeleteTopic(topic, true))
+		require.NoError(t, client.DeleteTopic(topic))
 		<-created
 	})
 }
@@ -258,7 +233,7 @@ func TestDeleteTopicStopsWaiting(t *testing.T) {
 			return resp, nil, true
 		})
 		start := time.Now()
-		require.ErrorContains(t, client.DeleteTopic(topic, true), "is still there")
+		require.ErrorContains(t, client.DeleteTopic(topic), "is still there")
 		require.LessOrEqual(t, time.Since(start), time.Minute)
 	})
 }

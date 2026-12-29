@@ -287,7 +287,7 @@ func (r *KafkaTopicReconciler) finalizeKafkaTopic(ctx context.Context, broker ka
 	if exists != nil {
 		// DeleteTopic with wait to make sure it goes down fully in case of cluster
 		// deletion.
-		if err = broker.DeleteTopic(topic.Spec.Name, true); err != nil {
+		if err = broker.DeleteTopic(topic.Spec.Name); err != nil {
 			return err
 		}
 		logr.FromContextOrDiscard(ctx).Info("Deleted topic")

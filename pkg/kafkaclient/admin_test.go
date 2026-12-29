@@ -164,7 +164,7 @@ func TestDescribePerBrokerConfigReturnsBrokerRejection(t *testing.T) {
 	require.Nil(t, entries)
 }
 
-func TestListTopicsKeepsMetadataWhenConfigIsUnauthorized(t *testing.T) {
+func TestGetTopicKeepsMetadataWhenConfigIsUnauthorized(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "visible"))
 	t.Cleanup(cluster.Close)
 	client := openTestClient(t, cluster)
@@ -175,11 +175,11 @@ func TestListTopicsKeepsMetadataWhenConfigIsUnauthorized(t *testing.T) {
 		}}
 		return resp, nil, true
 	})
-	topics, err := client.ListTopics()
+	topic, err := client.GetTopic(t.Context(), "visible")
 	require.NoError(t, err)
-	require.Contains(t, topics, "visible")
-	require.Equal(t, int32(1), topics["visible"].NumPartitions)
-	require.Empty(t, topics["visible"].ConfigEntries)
+	require.NotNil(t, topic)
+	require.Equal(t, int32(1), topic.NumPartitions)
+	require.Empty(t, topic.ConfigEntries)
 }
 
 func TestGetTopicReturnsConfigMetadataError(t *testing.T) {
@@ -196,28 +196,6 @@ func TestGetTopicReturnsConfigMetadataError(t *testing.T) {
 	detail, err := client.GetTopic(t.Context(), "visible")
 	require.ErrorIs(t, err, kerr.UnknownTopicOrPartition)
 	require.Nil(t, detail)
-}
-
-func TestGetTopicIgnoresUnrelatedTopicDeletion(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "visible", "disappearing"))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
-	cluster.ControlKey(int16(kmsg.DescribeConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
-		resp := req.ResponseKind().(*kmsg.DescribeConfigsResponse)
-		for _, resource := range req.(*kmsg.DescribeConfigsRequest).Resources {
-			result := kmsg.NewDescribeConfigsResponseResource()
-			result.ResourceType, result.ResourceName = resource.ResourceType, resource.ResourceName
-			if result.ResourceName == "disappearing" {
-				result.ErrorCode = kerr.UnknownTopicOrPartition.Code
-			}
-			resp.Resources = append(resp.Resources, result)
-		}
-		return resp, nil, true
-	})
-	detail, err := client.GetTopic(t.Context(), "visible")
-	require.NoError(t, err)
-	require.NotNil(t, detail)
-	require.Equal(t, int32(1), detail.NumPartitions)
 }
 
 func TestGetTopicRefreshesMetadataAfterLostConfigReply(t *testing.T) {
@@ -428,7 +406,7 @@ func TestDeleteTopicWaitUsesOnlyMetadata(t *testing.T) {
 		}}
 		return resp, nil, true
 	})
-	require.NoError(t, client.DeleteTopic(topic, true))
+	require.NoError(t, client.DeleteTopic(topic))
 	require.Equal(t, int32(2), metadataPolls.Load())
 	require.Zero(t, configRequests.Load())
 }

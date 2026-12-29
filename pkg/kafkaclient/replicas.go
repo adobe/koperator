@@ -89,10 +89,7 @@ func (k *kafkaClient) ReplicaAssignments(ctx context.Context, from int32) (Repli
 	if len(metadata.Topics) == 0 {
 		return ReplicaAssignments{}, fmt.Errorf("metadata of broker %d has no topics", from)
 	}
-	result := ReplicaAssignments{Assigned: map[int32]bool{}}
-	for _, broker := range metadata.Brokers {
-		result.Live = append(result.Live, broker.NodeID)
-	}
+	result := ReplicaAssignments{Live: brokerIDs(metadata), Assigned: map[int32]bool{}}
 	for _, topic := range metadata.Topics {
 		for _, partition := range topic.Partitions {
 			for _, brokerID := range partition.Replicas {

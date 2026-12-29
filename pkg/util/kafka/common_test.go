@@ -353,40 +353,6 @@ func TestGetBootstrapServersService(t *testing.T) {
 	})
 }
 
-func TestGetBootstrapServers(t *testing.T) {
-	t.Run("Without cluster domain override", func(t *testing.T) {
-		cluster := MinimalKafkaCluster.DeepCopy()
-		cluster.Spec.KubernetesClusterDomain = ""
-		expected := "kafka-cluster-0.kafka-ns.svc.cluster.local:29092,kafka-cluster-1.kafka-ns.svc.cluster.local:29092,kafka-cluster-2.kafka-ns.svc.cluster.local:29092"
-
-		bootstrapServers, err := GetBootstrapServers(cluster)
-
-		if err != nil {
-			t.Errorf("Should not return error. Got %v", err)
-		}
-
-		if bootstrapServers != expected {
-			t.Errorf("Mismatch in broker service bootstrap servers string. Expected: %v, got %v", expected, bootstrapServers)
-		}
-	})
-
-	t.Run("With cluster domain override", func(t *testing.T) {
-		cluster := MinimalKafkaCluster.DeepCopy()
-		cluster.Spec.KubernetesClusterDomain = kubernetesClusterDomain
-		expected := "kafka-cluster-0.kafka-ns.svc.foo.bar:29092,kafka-cluster-1.kafka-ns.svc.foo.bar:29092,kafka-cluster-2.kafka-ns.svc.foo.bar:29092"
-
-		bootstrapServers, err := GetBootstrapServers(cluster)
-
-		if err != nil {
-			t.Errorf("Should not return error. Got %v", err)
-		}
-
-		if bootstrapServers != expected {
-			t.Errorf("Mismatch in cluster service bootstrap servers string. Expected: %v, got %v", expected, bootstrapServers)
-		}
-	})
-}
-
 func TestIsManagedByCluster(t *testing.T) {
 	isController := true
 	notController := false

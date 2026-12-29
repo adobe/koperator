@@ -33,22 +33,7 @@ import (
 type TopicDetail struct {
 	NumPartitions     int32
 	ReplicationFactor int16
-	ReplicaAssignment map[int32][]int32
 	ConfigEntries     map[string]*string
-}
-
-type TopicMetadata struct {
-	Name       string
-	IsInternal bool
-	Partitions []PartitionMetadata
-}
-
-type PartitionMetadata struct {
-	ID              int32
-	Leader          int32
-	Replicas        []int32
-	InSyncReplicas  []int32
-	OfflineReplicas []int32
 }
 
 // CreateTopicOptions holds info about topic configuration
@@ -67,145 +52,91 @@ func topicMetadataRequest(names ...string) *kmsg.MetadataRequest {
 	return req
 }
 
-// ListTopics returns the details for all visible topics.
-func (k *kafkaClient) ListTopics() (map[string]TopicDetail, error) {
-	return k.readTopicDetails(context.Background(), "")
-}
-
-// readTopicDetails reads all topics when topicName is empty.
-func (k *kafkaClient) readTopicDetails(parent context.Context, topicName string) (map[string]TopicDetail, error) {
-	metadataRequest := topicMetadataRequest()
-	if topicName != "" {
-		metadataRequest = topicMetadataRequest(topicName)
+// GetTopic reads the metadata and the configuration of a topic. It returns nil if the topic does not exist.
+func (k *kafkaClient) GetTopic(parent context.Context, topicName string) (*TopicDetail, error) {
+	if topicName == "" {
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(parent, k.timeout)
 	// Read fresh topic metadata and describe configs on the same broker.
-	metadata, broker, err := k.fetchMetadataWithBroker(ctx, metadataRequest)
+	metadata, broker, err := k.fetchMetadataWithBroker(ctx, topicMetadataRequest(topicName))
 	cancel()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel = context.WithTimeout(parent, k.timeout)
 	defer cancel()
-	topics, err := readTopicConfigs(ctx, topicName, metadata, broker)
+	detail, err := readTopic(ctx, topicName, metadata, broker)
 	if !isBrokerConnectionError(err) {
-		return topics, err
+		return detail, err
 	}
 
 	// Repeat both reads under the original configuration deadline. Another
 	// broker's older metadata must not turn a known topic into a missing one.
-	metadata, broker, retryErr := k.fetchMetadataWithBroker(ctx, metadataRequest)
+	metadata, broker, retryErr := k.fetchMetadataWithBroker(ctx, topicMetadataRequest(topicName))
 	if retryErr != nil {
 		return nil, retryErr
 	}
-	refreshed, retryErr := readTopicConfigs(ctx, topicName, metadata, broker)
-	if retryErr == nil && topicName != "" && len(refreshed) == 0 {
+	detail, retryErr = readTopic(ctx, topicName, metadata, broker)
+	if retryErr == nil && detail == nil {
 		return nil, fmt.Errorf("could not confirm config for previously observed topic %q: %w", topicName, err)
 	}
-	return refreshed, retryErr
+	return detail, retryErr
 }
 
-func readTopicConfigs(ctx context.Context, topicName string, metadata *kmsg.MetadataResponse, broker *kgo.Broker) (map[string]TopicDetail, error) {
-	topics := make(map[string]TopicDetail, len(metadata.Topics))
+// readTopic returns nil if the metadata does not have the topic.
+func readTopic(ctx context.Context, name string, metadata *kmsg.MetadataResponse, broker *kgo.Broker) (*TopicDetail, error) {
+	meta, err := findTopic(metadata, name)
+	if errors.Is(err, kerr.UnknownTopicOrPartition) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	partitions, replicas := len(meta.Partitions), 0
+	if partitions > 0 {
+		replicas = len(meta.Partitions[0].Replicas)
+	}
+	if partitions > math.MaxInt32 || replicas > math.MaxInt16 {
+		return nil, fmt.Errorf("topic %q has an invalid partition or replica count", name)
+	}
+
 	req := kmsg.NewPtrDescribeConfigsRequest()
-	for _, meta := range metadata.Topics {
-		if meta.Topic == nil {
-			continue
-		}
-		name := *meta.Topic
-		if topicName != "" {
-			if name != topicName || meta.ErrorCode == kerr.UnknownTopicOrPartition.Code {
-				continue
-			}
-			if err := kerr.ErrorForCode(meta.ErrorCode); err != nil {
-				return nil, err
-			}
-		}
-		partitions, replicas := len(meta.Partitions), 0
-		if partitions > 0 {
-			replicas = len(meta.Partitions[0].Replicas)
-		}
-		if partitions > math.MaxInt32 || replicas > math.MaxInt16 {
-			return nil, fmt.Errorf("topic %q has an invalid partition or replica count", name)
-		}
-		detail := TopicDetail{
-			NumPartitions:     int32(partitions),
-			ReplicationFactor: int16(replicas),
-		}
-		if partitions > 0 {
-			detail.ReplicaAssignment = make(map[int32][]int32, partitions)
-			for _, partition := range meta.Partitions {
-				detail.ReplicaAssignment[partition.Partition] = partition.Replicas
-			}
-		}
-		topics[name] = detail
-		req.Resources = append(req.Resources, kmsg.DescribeConfigsRequestResource{
-			ResourceType: kmsg.ConfigResourceTypeTopic, ResourceName: name,
-		})
-	}
-	if len(req.Resources) == 0 {
-		return topics, nil
-	}
+	req.Resources = []kmsg.DescribeConfigsRequestResource{{ResourceType: kmsg.ConfigResourceTypeTopic, ResourceName: name}}
 	configs, err := req.RequestWith(ctx, broker)
 	if err != nil {
 		return nil, err
 	}
 	for _, resource := range configs.Resources {
-		detail, exists := topics[resource.ResourceName]
-		if !exists {
+		if resource.ResourceName != name {
 			continue
 		}
 		// Keep visible topics when config authorization differs from metadata authorization.
 		if err := brokerResponseError(resource.ErrorCode, resource.ErrorMessage); err != nil && resource.ErrorCode != kerr.TopicAuthorizationFailed.Code {
-			return nil, fmt.Errorf("could not describe config for topic %q: %w", resource.ResourceName, err)
+			return nil, fmt.Errorf("could not describe config for topic %q: %w", name, err)
 		}
-		detail.ConfigEntries = make(map[string]*string)
+		detail := &TopicDetail{NumPartitions: int32(partitions), ReplicationFactor: int16(replicas), ConfigEntries: map[string]*string{}}
 		for _, config := range resource.Configs {
 			if !config.IsDefault && config.Source != kmsg.ConfigSourceDefaultConfig && !config.IsSensitive {
 				detail.ConfigEntries[config.Name] = config.Value
 			}
 		}
-		topics[resource.ResourceName] = detail
+		return detail, nil
 	}
-	for name, detail := range topics {
-		if detail.ConfigEntries == nil {
-			return nil, fmt.Errorf("missing describe config response for topic %q", name)
+	return nil, fmt.Errorf("missing describe config response for topic %q", name)
+}
+
+// findTopic returns the error of the topic, which is kerr.UnknownTopicOrPartition if it is not in the metadata.
+func findTopic(metadata *kmsg.MetadataResponse, name string) (*kmsg.MetadataResponseTopic, error) {
+	for i := range metadata.Topics {
+		if topic := &metadata.Topics[i]; topic.Topic != nil && *topic.Topic == name {
+			return topic, kerr.ErrorForCode(topic.ErrorCode)
 		}
 	}
-	return topics, nil
+	return nil, kerr.UnknownTopicOrPartition
 }
 
-// GetTopic reads topic metadata and configuration within the caller's context.
-func (k *kafkaClient) GetTopic(ctx context.Context, topicName string) (*TopicDetail, error) {
-	if topicName == "" {
-		return nil, nil
-	}
-	topics, err := k.readTopicDetails(ctx, topicName)
-	if err != nil {
-		return nil, err
-	}
-	if found, exists := topics[topicName]; exists {
-		return &found, nil
-	}
-	return nil, nil
-}
-
-// DescribeTopic is used during status syncs to retrieve topic metadata
-func (k *kafkaClient) DescribeTopic(topic string) (*TopicMetadata, error) {
-	meta, err := k.topicMetadata(topic)
-	if err != nil {
-		return nil, err
-	}
-	result := TopicMetadata{Name: topic, IsInternal: meta.IsInternal}
-	for _, p := range meta.Partitions {
-		result.Partitions = append(result.Partitions, PartitionMetadata{
-			ID: p.Partition, Leader: p.Leader, Replicas: p.Replicas, InSyncReplicas: p.ISR, OfflineReplicas: p.OfflineReplicas,
-		})
-	}
-	return &result, nil
-}
-
-// topicMetadata returns what Kafka knows about the topic, or kerr.UnknownTopicOrPartition if there is no such topic.
+// topicMetadata asks Kafka for the topic, and returns kerr.UnknownTopicOrPartition if there is no such topic.
 func (k *kafkaClient) topicMetadata(topic string) (*kmsg.MetadataResponseTopic, error) {
 	ctx, cancel := k.requestContext()
 	defer cancel()
@@ -213,12 +144,7 @@ func (k *kafkaClient) topicMetadata(topic string) (*kmsg.MetadataResponseTopic, 
 	if err != nil {
 		return nil, err
 	}
-	for i := range metadata.Topics {
-		if meta := &metadata.Topics[i]; meta.Topic != nil && *meta.Topic == topic {
-			return meta, kerr.ErrorForCode(meta.ErrorCode)
-		}
-	}
-	return nil, kerr.UnknownTopicOrPartition
+	return findTopic(metadata, topic)
 }
 
 // CreateTopic creates a topic with the given options
@@ -238,18 +164,17 @@ func (k *kafkaClient) CreateTopic(opts *CreateTopicOptions) error {
 // topicDeletionWait limits how long DeleteTopic waits, so that a topic that does not go away blocks no worker.
 const topicDeletionWait = 30 * time.Second
 
-// DeleteTopic deletes a topic - when wait is specified, the method will not
-// return until the topic doesn't appear in the cluster topic list.
-func (k *kafkaClient) DeleteTopic(topicName string, wait bool) error {
+// DeleteTopic deletes a topic, and waits until the topic doesn't appear in the metadata of the cluster.
+func (k *kafkaClient) DeleteTopic(topicName string) error {
 	ctx, cancel := k.requestContext()
 	deleted, err := k.admin.DeleteTopic(ctx, topicName)
 	cancel()
-	if err != nil || !wait {
+	if err != nil {
 		return err
 	}
 	for range int(topicDeletionWait / time.Second) {
 		time.Sleep(time.Second)
-		meta, err := k.topicMetadata(topicName)
+		topic, err := k.topicMetadata(topicName)
 		if errors.Is(err, kerr.UnknownTopicOrPartition) {
 			return nil
 		}
@@ -257,7 +182,7 @@ func (k *kafkaClient) DeleteTopic(topicName string, wait bool) error {
 			return err
 		}
 		// A client can create a topic with the same name at once. Kafka before 2.8 has no topic IDs.
-		if unknown := (kadm.TopicID{}); deleted.ID != unknown && meta.TopicID != unknown && deleted.ID != meta.TopicID {
+		if unknown := (kadm.TopicID{}); deleted.ID != unknown && topic.TopicID != unknown && deleted.ID != topic.TopicID {
 			return nil
 		}
 		log.Info(fmt.Sprintf("Topic %s still going down for deletion", topicName))
@@ -268,14 +193,14 @@ func (k *kafkaClient) DeleteTopic(topicName string, wait bool) error {
 // EnsurePartitionCount will check if a partition increase is requested and apply
 // the changed.
 func (k *kafkaClient) EnsurePartitionCount(topic string, desired int32) (bool, error) {
-	meta, err := k.DescribeTopic(topic)
+	current, err := k.topicMetadata(topic)
 	if err != nil {
 		if errors.Is(err, kerr.UnknownTopicOrPartition) {
 			return false, errorfactory.New(errorfactory.TopicNotFound{}, err, fmt.Sprintf("could not find topic %s", topic))
 		}
 		return false, errorfactory.New(errorfactory.BrokersRequestError{}, err, "error describing topics")
 	}
-	if int(desired) == len(meta.Partitions) {
+	if int(desired) == len(current.Partitions) {
 		return false, nil
 	}
 

@@ -38,30 +38,6 @@ func IsAdmissionCantConnect(err error) bool {
 	return apierrors.IsInternalError(err) && strings.Contains(err.Error(), cantConnectErrorMsg)
 }
 
-func IsAdmissionCantConnectAPIServer(err error) bool {
-	return apierrors.IsInternalError(err) && strings.Contains(err.Error(), cantConnectAPIServerMsg)
-}
-
 func IsAdmissionInvalidReplicationFactor(err error) bool {
 	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), invalidReplicationFactorErrMsg)
-}
-
-func IsAdmissionOutOfRangeReplicationFactor(err error) bool {
-	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), outOfRangeReplicationFactorErrMsg)
-}
-
-func IsAdmissionOutOfRangePartitions(err error) bool {
-	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), outOfRangePartitionsErrMsg)
-}
-
-func IsAdmissionInvalidRemovingStorage(err error) bool {
-	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), unsupportedRemovingStorageMsg)
-}
-
-func IsAdmissionInvalidExternalListenerPort(err error) bool {
-	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), invalidExternalListenerStartingPortErrMsg)
-}
-
-func IsAdmissionErrorDuringValidation(err error) bool {
-	return apierrors.IsInternalError(err) && strings.Contains(err.Error(), errorDuringValidationMsg)
 }
