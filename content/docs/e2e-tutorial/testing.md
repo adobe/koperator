@@ -317,7 +317,7 @@ spec:
     name: kafka
   name: test-topic-crd
   partitions: 6
-  replicationFactor: 2
+  replicationFactor: 3
   config:
     "retention.ms": "604800000"
     "cleanup.policy": "delete"

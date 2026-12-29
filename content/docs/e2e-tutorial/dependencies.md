@@ -99,37 +99,11 @@ kubectl wait --for=condition=Available deployment --all -n zookeeper --timeout=3
 
 ### Deploy ZooKeeper Cluster
 
-Create a 3-node ZooKeeper cluster:
+Create a 3-node ZooKeeper cluster with [zookeeper.yaml](https://github.com/amuraru/k8s-kafka-the-hard-way/blob/main/zookeeper.yaml):
 
 ```bash
-# Create ZooKeeper cluster
-kubectl create --namespace zookeeper -f - <<EOF
-apiVersion: zookeeper.pravega.io/v1beta1
-kind: ZookeeperCluster
-metadata:
-  name: zk
-  namespace: zookeeper
-spec:
-  replicas: 3
-  image:
-    repository: ghcr.io/adobe/zookeeper-operator/zookeeper
-    tag: 3.9.7-0.2.15-adobe-20261228
-  config:
-    initLimit: 10
-    tickTime: 2000
-    syncLimit: 5
-  probes:
-    livenessProbe:
-      initialDelaySeconds: 41
-  persistence:
-    reclaimPolicy: Delete
-    spec:
-      accessModes:
-      - ReadWriteOnce
-      resources:
-        requests:
-          storage: 1Gi
-EOF
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+kubectl create --namespace zookeeper -f zookeeper.yaml
 ```
 
 ### Verify ZooKeeper Installation

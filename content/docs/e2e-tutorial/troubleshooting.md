@@ -215,12 +215,15 @@ kubectl exec -n kafka $BROKER_POD -c kafka -- bash -c 'jstat -gc $(pidof java)'
 
 **Performance Tuning:**
 ```bash
+# The brokers have three groups: rack1, rack2, and rack3. These examples change
+# rack1, so change the other groups in the same way.
+
 # 1. Increase broker resources
 kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
-      "default": {
+      "rack1": {
         "resourceRequirements": {
           "requests": {
             "cpu": "2",
@@ -241,7 +244,7 @@ kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
-      "default": {
+      "rack1": {
         "kafkaHeapOpts": "-Xmx4G -Xms4G"
       }
     }
@@ -256,7 +259,7 @@ kubectl patch kafkacluster kafka --type='merge' -p='
 # Check disk usage in broker pods
 for pod in $(kubectl get pods -l app=kafka -o jsonpath='{.items[*].metadata.name}'); do
   echo "=== $pod ==="
-  kubectl exec $pod -- df -h /kafka-logs
+  kubectl exec $pod -- df -h /kafka-logs1
 done
 
 # Check PVC usage
@@ -270,12 +273,12 @@ kubectl get pvc | grep kafka
 #    The storage of kind does not support this.
 kubectl edit kafkacluster kafka
 
-# 2. Keep the data for a shorter time, for example one day
+# 2. Keep the data for a shorter time, for example one day. Change rack2 and rack3 too.
 kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
-      "default": {
+      "rack1": {
         "config": "log.retention.ms=86400000\nlog.segment.bytes=536870912\n"
       }
     }
@@ -371,7 +374,7 @@ kubectl get crd kafkaclusters.kafka.banzaicloud.io -o yaml | grep version
 # Check disk usage
 kubectl exec -n kafka $BROKER_POD -- df -h
 
-# Do not delete files under /kafka-logs by hand: Kafka can lose data or stop.
+# Do not delete files under /kafka-logs1 by hand: Kafka can lose data or stop.
 # Increase the size of the volume or shorten the retention, see "Disk Space Problems".
 ```
 

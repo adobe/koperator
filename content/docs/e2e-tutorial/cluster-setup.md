@@ -26,42 +26,17 @@ If you use Colima, raise this limit in its VM first. All seven nodes share it, a
 colima ssh --profile default -- sudo sysctl -w fs.inotify.max_user_instances=1024
 ```
 
-## Create Cluster Configuration
-
-First, create the kind cluster configuration file:
-
-```bash
-cd $TUTORIAL_DIR
-
-# Create kind configuration directory
-mkdir -p ~/.kind
-
-# Create the cluster configuration
-cat > ~/.kind/kind-config.yaml <<EOF
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-nodes:
-  - role: control-plane
-    labels:
-      ingress-ready: "true"
-  - role: worker
-  - role: worker
-  - role: worker
-  - role: worker
-  - role: worker
-  - role: worker
-EOF
-```
-
 ## Create the Kubernetes Cluster
 
-Now create the kind cluster:
+Create the kind cluster. The file [kind-config.yaml](https://github.com/amuraru/k8s-kafka-the-hard-way/blob/main/kind-config.yaml) describes 7 nodes: one control plane and six workers.
 
 ```bash
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+
 # Create the cluster (this may take 5-10 minutes)
 kind create cluster \
   --name kafka \
-  --config ~/.kind/kind-config.yaml \
+  --config kind-config.yaml \
   --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
 # Wait for cluster to be ready
@@ -272,7 +247,7 @@ kind delete cluster --name kafka
 docker system df
 
 # Retry cluster creation
-kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+kind create cluster --name kafka --config kind-config.yaml --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 ```
 
 ### Node Not Ready
@@ -315,9 +290,6 @@ kind delete cluster --name kafka
 
 # Verify deletion
 kind get clusters
-
-# Remove configuration
-rm ~/.kind/kind-config.yaml
 ```
 
 ## Next Steps

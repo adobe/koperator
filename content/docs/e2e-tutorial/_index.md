@@ -4,7 +4,7 @@ shorttitle: E2E Tutorial
 weight: 990
 ---
 
-Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch. The manifests and the tests come from [k8s-kafka-the-hard-way](https://github.com/amuraru/k8s-kafka-the-hard-way), which you clone in the first section.
+Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch. The manifests, the dashboard, and the tests are in [k8s-kafka-the-hard-way](https://github.com/amuraru/k8s-kafka-the-hard-way), which you clone in the first section.
 
 ## What You'll Learn
 
@@ -52,7 +52,7 @@ This tutorial is organized into the following sections:
 
 By the end of this tutorial, you'll have deployed the following architecture:
 
-![Kafka on kind: client traffic, replication across zones, ZooKeeper metadata, and the metrics and alert paths through Prometheus, Grafana, Alertmanager, and Koperator](architecture.svg)
+![Kafka on kind: client traffic, replication across zones, ZooKeeper metadata, and the metrics and alert paths through Prometheus, Grafana, Alertmanager, and Koperator](https://raw.githubusercontent.com/amuraru/k8s-kafka-the-hard-way/main/docs/architecture.svg)
 
 ## Key Features Demonstrated
 
