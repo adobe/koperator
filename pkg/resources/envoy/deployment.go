@@ -175,7 +175,7 @@ func getExposedContainerPorts(extListener v1beta1.ExternalListenerConfig, broker
 	}
 	exposedPorts = append(exposedPorts, corev1.ContainerPort{
 		Name:          getAllBrokerContainerPortName(),
-		ContainerPort: extListener.GetIngressControllerTargetPort(),
+		ContainerPort: extListener.GetAnyCastPort(),
 		Protocol:      corev1.ProtocolTCP,
 	})
 

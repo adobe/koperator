@@ -619,6 +619,8 @@ func (c ExternalListenerConfig) GetAnyCastPort() int32 {
 
 // GetIngressControllerTargetPort returns the IngressControllerTargetPort if it is defined,
 // otherwise it returns the DefaultIngressControllerTargetPort value
+//
+// Deprecated: the operator ignores this port. Use GetAnyCastPort.
 func (c ExternalListenerConfig) GetIngressControllerTargetPort() int32 {
 	if c.IngressControllerTargetPort == nil {
 		return defaultIngressControllerTargetPort
@@ -730,8 +732,9 @@ type ExternalListenerConfig struct {
 	// +kubebuilder:validation:Minimum=1024
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
-	// IngressControllerTargetPort defines the container port that the ingress controller uses for handling external traffic.
-	// If not defined, 29092 will be used as the default IngressControllerTargetPort value.
+	// IngressControllerTargetPort is ignored: Envoy listens on the anyCastPort.
+	//
+	// Deprecated: remove it from your manifests. A later release removes this field.
 	IngressControllerTargetPort *int32 `json:"ingressControllerTargetPort,omitempty"`
 	// +kubebuilder:validation:Enum=LoadBalancer;NodePort;ClusterIP
 	// accessMethod defines the method which the external listener is exposed through.

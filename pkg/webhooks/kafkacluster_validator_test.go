@@ -244,12 +244,12 @@ func TestCheckExternalListenerStartingPort(t *testing.T) {
 				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("externalStartingPort"), int32(8080),
 					invalidExternalListenerStartingPortErrMsg+": "+fmt.Sprintf("ExternalListener '%s' would generate external access port numbers ("+
 						"externalStartingPort + Broker ID) that collide with either the envoy admin port ('%d'), the envoy health-check port ('%d'), "+
-						"or the ingressControllerTargetPort ('%d') for brokers %v",
+						"or the anyCastPort ('%d') for brokers %v",
 						"test-external1", int32(8081), int32(8080), int32(29092), []int32{0})),
 				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("externalStartingPort"), int32(8070),
 					invalidExternalListenerStartingPortErrMsg+": "+fmt.Sprintf("ExternalListener '%s' would generate external access port numbers ("+
 						"externalStartingPort + Broker ID) that collide with either the envoy admin port ('%d'), the envoy health-check port ('%d'), "+
-						"or the ingressControllerTargetPort ('%d') for brokers %v",
+						"or the anyCastPort ('%d') for brokers %v",
 						"test-external2", int32(8081), int32(8080), int32(29092), []int32{11})),
 			),
 		},
@@ -278,6 +278,38 @@ func TestCheckExternalListenerStartingPort(t *testing.T) {
 				},
 			},
 			expected: nil,
+		},
+		{
+			testName: "only the anyCastPort of a listener that Envoy serves can collide with the port of a broker",
+			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
+				Brokers: []v1beta1.Broker{{Id: 0}, {Id: 1}},
+				ListenersConfig: v1beta1.ListenersConfig{
+					ExternalListeners: []v1beta1.ExternalListenerConfig{
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "collides"},
+							ExternalStartingPort: 9097,
+							AnyCastPort:          util.Int32Pointer(9098),
+						},
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "node-port"},
+							AccessMethod:         corev1.ServiceTypeNodePort,
+							ExternalStartingPort: 30000,
+							AnyCastPort:          util.Int32Pointer(30001),
+						},
+						{
+							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "ignored-setting"},
+							ExternalStartingPort:        19090,
+							IngressControllerTargetPort: util.Int32Pointer(19091),
+						},
+					},
+				},
+			},
+			expected: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("externalStartingPort"), int32(9097),
+					invalidExternalListenerStartingPortErrMsg+": ExternalListener 'collides' would generate external access port numbers ("+
+						"externalStartingPort + Broker ID) that collide with either the envoy admin port ('8081'), the envoy health-check port ('8080'), "+
+						"or the anyCastPort ('9098') for brokers [1]"),
+			},
 		},
 		{
 			testName: "invalid config: 0 without NodePort, and -1 with NodePort",
@@ -323,7 +355,7 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 		expected         field.ErrorList
 	}{
 		{
-			testName: "valid config: envoy admin port, envoy health-check port, and ingress controller target port are not defined",
+			testName: "valid config: envoy admin port, envoy health-check port, and anyCastPort are not defined",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				ListenersConfig: v1beta1.ListenersConfig{
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
@@ -344,9 +376,10 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 				ListenersConfig: v1beta1.ListenersConfig{
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
 						{
-							AccessMethod:                corev1.ServiceTypeNodePort,
-							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "test-external1"},
-							IngressControllerTargetPort: util.Int32Pointer(29000),
+							AccessMethod:       corev1.ServiceTypeNodePort,
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external1"},
+							// The admin port of Envoy: a collision with LoadBalancer, but Envoy does not serve NodePort.
+							AnyCastPort: util.Int32Pointer(8081),
 						},
 						{
 							AccessMethod:       corev1.ServiceTypeNodePort,
@@ -356,6 +389,34 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 				},
 			},
 			expected: nil,
+		},
+		{
+			testName: "the ports of the Envoy of the listener count, not the global ones that it overrides",
+			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
+				ListenersConfig: v1beta1.ListenersConfig{
+					ExternalListeners: []v1beta1.ExternalListenerConfig{
+						{
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "valid"},
+							AnyCastPort:        util.Int32Pointer(8080),
+							Config: &v1beta1.Config{IngressConfig: map[string]v1beta1.IngressConfig{
+								"az1": {EnvoyConfig: &v1beta1.EnvoyConfig{HealthCheckPort: util.Int32Pointer(8090)}},
+							}},
+						},
+						{
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "collides"},
+							AnyCastPort:        util.Int32Pointer(9097),
+							Config: &v1beta1.Config{IngressConfig: map[string]v1beta1.IngressConfig{
+								"az1": {EnvoyConfig: &v1beta1.EnvoyConfig{}},
+								"az2": {EnvoyConfig: &v1beta1.EnvoyConfig{AdminPort: util.Int32Pointer(9097)}},
+							}},
+						},
+					},
+				},
+			},
+			expected: field.ErrorList{
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("anyCastPort"), int32(9097),
+					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'collides' uses an anyCastPort that collides with the envoy's admin port"),
+			},
 		},
 		{
 			testName: "invalid config: user-specified envoy admin port collides with default envoy health-check port",
@@ -382,7 +443,7 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 			),
 		},
 		{
-			testName: "invalid config: user-specified ingress controller target port collided with user-specified envoy admin port and default health-check port",
+			testName: "invalid config: user-specified anyCastPort collided with user-specified envoy admin port and default health-check port",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				EnvoyConfig: v1beta1.EnvoyConfig{
 					AdminPort: util.Int32Pointer(29000),
@@ -390,26 +451,26 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 				ListenersConfig: v1beta1.ListenersConfig{
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
 						{
-							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "test-external1"},
-							IngressControllerTargetPort: util.Int32Pointer(29000),
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external1"},
+							AnyCastPort:        util.Int32Pointer(29000),
 						},
 						{
-							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "test-external2"},
-							IngressControllerTargetPort: util.Int32Pointer(8080),
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external2"},
+							AnyCastPort:        util.Int32Pointer(8080),
 						},
 					},
 				},
 			},
 			expected: append(field.ErrorList{},
-				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("ingressControllerTargetPort"), int32(29000),
-					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external1' uses an ingress controller target port number that collides with the envoy's admin port"),
-				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("ingressControllerTargetPort"), int32(8080),
-					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external2' uses an ingress controller target port number that collides with the envoy's health-check"+
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("anyCastPort"), int32(29000),
+					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external1' uses an anyCastPort that collides with the envoy's admin port"),
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("anyCastPort"), int32(8080),
+					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external2' uses an anyCastPort that collides with the envoy's health-check"+
 						" port"),
 			),
 		},
 		{
-			testName: "invalid config: user-specified ingress controller target port collided with default envoy admin port and user-specified health-check port",
+			testName: "invalid config: user-specified anyCastPort collided with default envoy admin port and user-specified health-check port",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				EnvoyConfig: v1beta1.EnvoyConfig{
 					HealthCheckPort: util.Int32Pointer(19090),
@@ -417,29 +478,31 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 				ListenersConfig: v1beta1.ListenersConfig{
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
 						{
-							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "test-external1"},
-							IngressControllerTargetPort: util.Int32Pointer(19090),
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external1"},
+							AnyCastPort:        util.Int32Pointer(19090),
 						},
 						{
-							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "test-external2"},
-							IngressControllerTargetPort: util.Int32Pointer(8081),
+							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external2"},
+							AnyCastPort:        util.Int32Pointer(8081),
 						},
 					},
 				},
 			},
 			expected: append(field.ErrorList{},
-				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("ingressControllerTargetPort"), int32(19090),
-					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external1' uses an ingress controller target port number that collides with the envoy's health-check port"),
-				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("ingressControllerTargetPort"), int32(8081),
-					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external2' uses an ingress controller target port number that collides with the envoy's admin port"),
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("anyCastPort"), int32(19090),
+					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external1' uses an anyCastPort that collides with the envoy's health-check port"),
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("anyCastPort"), int32(8081),
+					invalidContainerPortForIngressControllerErrMsg+": ExternalListener 'test-external2' uses an anyCastPort that collides with the envoy's admin port"),
 			),
 		},
 	}
 
 	for _, testCase := range testCases {
 		t.Run(testCase.testName, func(t *testing.T) {
+			before := testCase.kafkaClusterSpec.DeepCopy()
 			got := checkTargetPortsCollisionForEnvoy(&testCase.kafkaClusterSpec)
 			require.Equal(t, testCase.expected, got)
+			require.Equal(t, before, &testCase.kafkaClusterSpec, "the check must not change the cluster")
 		})
 	}
 }
