@@ -12,6 +12,7 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 - With `webhook.enabled=true`, the webhook no longer rejects `externalStartingPort: 0` with `NodePort`, where Kubernetes
   chooses the ports, and `externalStartingPort: -1`, which turns on TLS for Envoy and Contour (#463).
+- A Contour listener without `anyCastPort` uses the default port 29092. Before, it crashed each reconcile (#463).
 
 ## [0.35.0] - 2026-12-29
 
