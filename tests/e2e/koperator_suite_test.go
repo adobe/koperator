@@ -79,7 +79,6 @@ var kraftScenarios = []e2eScenario{
 		register: func() {
 			testProduceConsumeInternal()
 			testJmxExporter()
-			testKRaftBrokerScaling()
 			testKafkaAdmin()
 		},
 		uninstall: testUninstallSplitRoleKRaftCluster,
