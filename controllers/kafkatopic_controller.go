@@ -287,10 +287,6 @@ func (r *KafkaTopicReconciler) finalizeKafkaTopic(ctx context.Context, broker ka
 	if exists != nil {
 		// DeleteTopic with wait to make sure it goes down fully in case of cluster
 		// deletion.
-		// TODO (tinyzimmer): Perhaps this should only wait when it's the cluster
-		// being deleted, and use false when it's just the topic itself. Also,
-		// if delete.topic.enable=false this may hang forever, so should maybe
-		// check if that's the case during a wait.
 		if err = broker.DeleteTopic(topic.Spec.Name, true); err != nil {
 			return err
 		}

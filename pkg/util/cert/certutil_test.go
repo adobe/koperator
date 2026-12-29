@@ -187,6 +187,21 @@ func TestEnsureJKSPassoword(t *testing.T) {
 	}
 }
 
+// The API server returns a Secret without any key with nil Data.
+func TestEnsureJKSPasswordInEmptySecret(t *testing.T) {
+	for name, data := range map[string]map[string][]byte{
+		"no data":        nil,
+		"empty password": {v1alpha1.PasswordKey: nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			injected, err := EnsureSecretPassJKS(&corev1.Secret{Data: data})
+			if err != nil || len(injected.Data[v1alpha1.PasswordKey]) == 0 {
+				t.Errorf("expected a generated password, got %v (error: %v)", injected, err)
+			}
+		})
+	}
+}
+
 func TestParseKeyStoreToTLSCertificate(t *testing.T) {
 	testCases := []struct {
 		testName   string

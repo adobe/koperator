@@ -38,6 +38,15 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
   Cruise Control. Before, the reconcile panicked again and again (#457).
 - (cruisecontrol) After a disk is added, the rebalance waits for that disk also if the path of another disk starts with
   the same name, for example `/kafka-logs1` and `/kafka-logs10` (#457).
+- (kafkatopic) Deleting a `KafkaTopic` no longer waits forever when a client creates the topic in Kafka again at once, or
+  when Kafka does not finish the deletion. The operator waits at most 30 seconds and tries again later. Before, each such
+  topic blocked one of the 10 `KafkaTopic` workers until the operator restarted (#457).
+- (kafkauser) With the cert-manager PKI, `includeJKS` of a `KafkaUser` can be changed later. When it is turned on, the
+  keystore is added to the existing `Secret`. When it is turned off, a keystore that is already there stays. Before, the
+  operator waited forever after any change (#457).
+- (kafkauser) A `KafkaUser` with `includeJKS` recovers when its `Certificate` is deleted, or when the first try to
+  create it fails, for example because the webhook of cert-manager does not answer. Before, each later try failed with
+  "already exists" (#457).
 
 ## [0.35.0] - 2026-12-29
 

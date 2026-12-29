@@ -151,11 +151,14 @@ func GeneratePass(length int) (passw []byte) {
 // EnsureSecretPassJKS ensures a JKS password is present in a certificate secret
 func EnsureSecretPassJKS(secret *corev1.Secret) (injected *corev1.Secret, err error) {
 	// If the JKS Pass is already present - return
-	if _, ok := secret.Data[v1alpha1.PasswordKey]; ok {
+	if len(secret.Data[v1alpha1.PasswordKey]) > 0 {
 		return secret, nil
 	}
 
 	injected = secret.DeepCopy()
+	if injected.Data == nil {
+		injected.Data = make(map[string][]byte, 1)
+	}
 	injected.Data[v1alpha1.PasswordKey] = GeneratePass(16)
 	return
 }

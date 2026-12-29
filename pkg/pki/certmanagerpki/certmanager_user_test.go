@@ -97,9 +97,10 @@ func TestJKSPasswordSecretHasOwnerWhenCertificateCreateFails(t *testing.T) {
 	user := newMockUser()
 	user.UID = "kafka-user-uid"
 	writeError := errors.New("certificate create failed")
+	failing := true
 	manager.client = interceptor.NewClient(manager.client.(client.WithWatch), interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-			if _, ok := obj.(*certv1.Certificate); ok {
+			if _, ok := obj.(*certv1.Certificate); ok && failing {
 				return writeError
 			}
 			return c.Create(ctx, obj, opts...)
@@ -114,6 +115,11 @@ func TestJKSPasswordSecretHasOwnerWhenCertificateCreateFails(t *testing.T) {
 		APIVersion: v1alpha1.GroupVersion.String(), Kind: "KafkaUser", Name: user.Name, UID: user.UID,
 	}}, secret.OwnerReferences)
 	require.Nil(t, metav1.GetControllerOf(secret), "cert-manager can still set its Certificate as the controller")
+
+	failing = false
+	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{}, "the next try uses the Secret of the first one")
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), &certv1.Certificate{}))
 }
 
 func TestJKSPasswordProvisioningKeepsExistingSharedSecret(t *testing.T) {
@@ -141,6 +147,132 @@ func TestJKSPasswordProvisioningKeepsExistingSharedSecret(t *testing.T) {
 	require.Equal(t, shared.UID, current.UID)
 	require.Equal(t, shared.ResourceVersion, current.ResourceVersion, "the shared Secret must not change")
 	require.True(t, apierrors.IsNotFound(manager.client.Get(ctx, client.ObjectKeyFromObject(user), &certv1.Certificate{})))
+}
+
+// cert-manager writes only the keystores that the Certificate asks for, with the password that it finds in the secret.
+func TestIncludeJKSCanBeChangedLater(t *testing.T) {
+	ctx := t.Context()
+	manager, err := newMock(newMockCluster())
+	require.NoError(t, err)
+	user := newMockUser()
+	user.Spec.IncludeJKS = false
+	reconcile := func() error {
+		_, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+		return err
+	}
+	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
+	secret := newMockUserSecret()
+	issued := map[string][]byte{
+		corev1.TLSCertKey: secret.Data[corev1.TLSCertKey], corev1.TLSPrivateKeyKey: secret.Data[corev1.TLSPrivateKeyKey],
+		v1alpha1.CoreCACertKey: secret.Data[v1alpha1.CoreCACertKey],
+	}
+	secret.Data = issued
+	require.NoError(t, manager.client.Create(ctx, secret))
+	require.NoError(t, reconcile())
+
+	user.Spec.IncludeJKS = true
+	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
+	certificate := &certv1.Certificate{}
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), certificate))
+	require.NotNil(t, certificate.Spec.Keystores)
+	require.True(t, certificate.Spec.Keystores.JKS.Create)
+	require.Equal(t, user.Spec.SecretName, certificate.Spec.Keystores.JKS.PasswordSecretRef.Name)
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(secret), secret))
+	password := secret.Data[certificate.Spec.Keystores.JKS.PasswordSecretRef.Key]
+	require.NotEmpty(t, password)
+
+	// cert-manager is done.
+	secret.Data[v1alpha1.TLSJKSKeyStore], secret.Data[v1alpha1.TLSJKSTrustStore] = []byte("keystore"), []byte("truststore")
+	require.NoError(t, manager.client.Update(ctx, secret))
+	require.NoError(t, reconcile())
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(secret), secret))
+	require.Equal(t, password, secret.Data[v1alpha1.PasswordKey], "the password must not change")
+
+	user.Spec.IncludeJKS = false
+	require.NoError(t, reconcile())
+}
+
+func TestIncludeJKSDoesNotChangeAnotherSecret(t *testing.T) {
+	ctx := t.Context()
+	manager, err := newMock(newMockCluster())
+	require.NoError(t, err)
+	user := newMockUser()
+	user.Spec.IncludeJKS = false
+	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{})
+
+	other := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: user.Namespace},
+		Data:       map[string][]byte{"key": []byte("value")},
+	}
+	require.NoError(t, manager.client.Create(ctx, other))
+	user.Spec.IncludeJKS, user.Spec.SecretName = true, other.Name
+	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{})
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(other), other))
+	require.Equal(t, map[string][]byte{"key": []byte("value")}, other.Data)
+}
+
+func TestDeletedCertificateWithJKSIsCreatedAgain(t *testing.T) {
+	ctx := t.Context()
+	manager, err := newMock(newMockCluster())
+	require.NoError(t, err)
+	user := newMockUser()
+	user.UID = "user"
+	user.Spec.IncludeJKS = true
+	reconcile := func() error {
+		_, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+		return err
+	}
+	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
+
+	// cert-manager is done.
+	secret := &corev1.Secret{}
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: user.Spec.SecretName}, secret))
+	password := secret.Data[v1alpha1.PasswordKey]
+	require.NotEmpty(t, password)
+	secret.Data = newMockUserSecret().Data
+	secret.Data[v1alpha1.PasswordKey] = password
+	secret.Data[v1alpha1.TLSJKSKeyStore], secret.Data[v1alpha1.TLSJKSTrustStore] = []byte("keystore"), []byte("truststore")
+	require.NoError(t, manager.client.Update(ctx, secret))
+	require.NoError(t, reconcile())
+
+	certificate := &certv1.Certificate{}
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), certificate))
+	require.NoError(t, manager.client.Delete(ctx, certificate))
+	require.NoError(t, reconcile())
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), certificate))
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(secret), secret))
+	require.Equal(t, password, secret.Data[v1alpha1.PasswordKey], "the password must not change")
+}
+
+// The Secret was made without a password, because includeJKS was off when the Certificate was created.
+func TestDeletedCertificateIsCreatedAgainWithJKS(t *testing.T) {
+	ctx := t.Context()
+	manager, err := newMock(newMockCluster())
+	require.NoError(t, err)
+	user := newMockUser()
+	user.UID = "user"
+	user.Spec.IncludeJKS = false
+	reconcile := func() error {
+		_, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+		return err
+	}
+	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
+	secret := newMockUserSecret()
+	delete(secret.Data, v1alpha1.PasswordKey)
+	require.NoError(t, manager.client.Create(ctx, secret))
+	require.NoError(t, reconcile())
+
+	certificate := &certv1.Certificate{}
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), certificate))
+	require.NoError(t, manager.client.Delete(ctx, certificate))
+	user.Spec.IncludeJKS = true
+	require.NotErrorAs(t, reconcile(), &errorfactory.APIFailure{})
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), certificate))
+	require.NotNil(t, certificate.Spec.Keystores)
+	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(secret), secret))
+	require.NotEmpty(t, secret.Data[v1alpha1.PasswordKey])
 }
 
 func TestReconcileUserCertificate(t *testing.T) {
