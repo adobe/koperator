@@ -168,19 +168,17 @@ func (r *CruiseControlTaskReconciler) reconcileTasks(ctx context.Context, reques
 		return requeueWithError(log, "failed to create Cruise Control Scaler instance", err)
 	}
 
-	operationTTLSecondsAfterFinished := instance.Spec.CruiseControlConfig.CruiseControlOperationSpec.GetTTLSecondsAfterFinished()
-
 	// stop is set when the reconcile ends without writing the task states.
 	var stop *ctrl.Result
 	switch {
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationAddBroker) > 0:
-		stop, err = r.scheduleAddBrokers(ctx, log, instance, scaler, operationTTLSecondsAfterFinished, tasksAndStates)
+		stop, err = r.scheduleAddBrokers(ctx, log, instance, scaler, tasksAndStates)
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker) > 0:
-		stop, err = r.scheduleRemoveBrokers(ctx, log, instance, operationTTLSecondsAfterFinished, tasksAndStates)
+		stop, err = r.scheduleRemoveBrokers(ctx, log, instance, tasksAndStates)
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks) > 0:
-		stop, err = r.scheduleDiskRemoval(ctx, log, instance, scaler, operationTTLSecondsAfterFinished, tasksAndStates)
+		stop, err = r.scheduleDiskRemoval(ctx, log, instance, scaler, tasksAndStates)
 	case tasksAndStates.NumActiveTasksByOp(banzaiv1alpha1.OperationRebalance) > 0:
-		stop, err = r.scheduleRebalance(ctx, log, instance, scaler, operationTTLSecondsAfterFinished, tasksAndStates)
+		stop, err = r.scheduleRebalance(ctx, log, instance, scaler, tasksAndStates)
 	}
 	if stop != nil {
 		return *stop, err
@@ -197,7 +195,7 @@ func (r *CruiseControlTaskReconciler) reconcileTasks(ctx context.Context, reques
 // that the task states are to be written.
 
 func (r *CruiseControlTaskReconciler) scheduleAddBrokers(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
-	scaler scale.CruiseControlScaler, ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	scaler scale.CruiseControlScaler, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
 	var err error
 	brokerIDs := make([]string, 0)
 	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker) {
@@ -232,18 +230,22 @@ func (r *CruiseControlTaskReconciler) scheduleAddBrokers(ctx context.Context, lo
 	}
 
 	if len(brokerIDs) != 0 {
-		cruiseControlOpRef, err := r.addBrokers(ctx, instance, ttl, brokerIDs)
+		operation, err := createCruiseControlOperation(ctx, r.Client, r.DirectClient, instance, banzaiv1alpha1.OperationAddBroker, map[string]string{
+			scale.ParamBrokerID:       scale.JoinTargets(brokerIDs),
+			scale.ParamExcludeDemoted: True,
+			scale.ParamExcludeRemoved: True,
+		})
 		if err != nil {
 			return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for upscale has failed, brokerIDs: %s", brokerIDs), err))
 		}
 
-		setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker), cruiseControlOpRef)
+		setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker), operation)
 	}
 	return nil, nil
 }
 
 func (r *CruiseControlTaskReconciler) scheduleRemoveBrokers(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
-	ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
 	var err error
 	brokerIDs := make([]string, 0)
 	// gather brokers that are marked for removal as a result of downscale operation
@@ -265,20 +267,24 @@ func (r *CruiseControlTaskReconciler) scheduleRemoveBrokers(ctx context.Context,
 	}
 
 	if len(brokerIDs) != 0 {
-		cruiseControlOpRef, err := r.removeBrokers(ctx, instance, ttl, brokerIDs)
+		operation, err := createCruiseControlOperation(ctx, r.Client, r.DirectClient, instance, banzaiv1alpha1.OperationRemoveBroker, map[string]string{
+			scale.ParamBrokerID:       scale.JoinTargets(brokerIDs),
+			scale.ParamExcludeDemoted: True,
+			scale.ParamExcludeRemoved: True,
+		})
 		if err != nil {
 			return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for downscale has failed, brokerIDs: %s", brokerIDs), err))
 		}
 
 		// map the CC broker removal operation with each broker status
-		setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker), cruiseControlOpRef)
+		setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveBroker), operation)
 	}
 	return nil, nil
 }
 
 func (r *CruiseControlTaskReconciler) scheduleDiskRemoval(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
-	scaler scale.CruiseControlScaler, ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
-	brokerLogDirsToRemove := make(map[string][]string)
+	scaler scale.CruiseControlScaler, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	var disks []string
 	logDirsByBroker, err := scaler.LogDirsByBroker(ctx)
 	if err != nil {
 		return stopWith(requeueWithError(log, "failed to get list of brokerIdsToLogDirs per broker from Cruise Control", err))
@@ -291,21 +297,23 @@ func (r *CruiseControlTaskReconciler) scheduleDiskRemoval(ctx context.Context, l
 		if !slices.Contains(logDirsByBroker[brokerID][scale.LogDirStateOnline], logDir) {
 			return stopWith(requeueWithError(log, fmt.Sprintf("volume %s not found for broker %s in CC online log dirs", volume, brokerID), errors.New("log dir not found")))
 		}
-		brokerLogDirsToRemove[brokerID] = append(brokerLogDirsToRemove[brokerID], logDir)
+		disks = append(disks, scale.DiskTarget(brokerID, logDir))
 	}
 
 	// create the cruise control operation
-	cruiseControlOpRef, err := r.removeDisks(ctx, instance, ttl, brokerLogDirsToRemove)
+	operation, err := createCruiseControlOperation(ctx, r.Client, r.DirectClient, instance, banzaiv1alpha1.OperationRemoveDisks, map[string]string{
+		scale.ParamBrokerIDAndLogDirs: scale.JoinTargets(disks),
+	})
 	if err != nil {
-		return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for disk removal has failed, brokerID and brokerIdsToLogDirs: %s", brokerLogDirsToRemove), err))
+		return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for disk removal has failed, brokers and log dirs: %s", disks), err))
 	}
 
-	setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks), cruiseControlOpRef)
+	setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRemoveDisks), operation)
 	return nil, nil
 }
 
 func (r *CruiseControlTaskReconciler) scheduleRebalance(ctx context.Context, log logr.Logger, instance *banzaiv1beta1.KafkaCluster,
-	scaler scale.CruiseControlScaler, ttl *int, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
+	scaler scale.CruiseControlScaler, tasksAndStates *CruiseControlTasksAndStates) (*ctrl.Result, error) {
 	var err error
 	brokerIDs := make([]string, 0)
 	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance) {
@@ -334,12 +342,12 @@ func (r *CruiseControlTaskReconciler) scheduleRebalance(ctx context.Context, log
 	// this selector distinguishes the JBOD brokers from the non-JBOD brokers
 	// we need to search in all brokers to find out if there are any non-JBOD brokers because
 	// CC cannot do disk rebalance when at least one of the brokers has a non-JBOD capacity configuration
-	_, brokersNotJBOD, err := brokersJBODSelector(allBrokerIDs, instance.Spec.CruiseControlConfig.CapacityConfig)
+	brokersNotJBOD, err := brokersWithoutJBOD(allBrokerIDs, instance.Spec.CruiseControlConfig.CapacityConfig)
 	if err != nil {
 		return stopWith(requeueWithError(log, "failed to determine which broker using JBOD or not JBOD capacity configuration at rebalance operation", err))
 	}
 
-	var filteredBrokerIDs []string
+	filteredBrokerIDs := brokerIDs
 	if instance.Spec.KRaftMode {
 		// Before it starts a disk rebalance, Cruise Control checks the nodes against the cluster metadata, which lists
 		// the controller-only nodes too. So it cannot rebalance the disks of controller-only nodes in KRaft mode yet.
@@ -353,17 +361,23 @@ func (r *CruiseControlTaskReconciler) scheduleRebalance(ctx context.Context, log
 		if len(filteredBrokerIDs) == 0 {
 			return stopWith(reconciled())
 		}
-	} else {
-		filteredBrokerIDs = brokerIDs
 	}
 
+	parameters := map[string]string{
+		scale.ParamDestbrokerIDs:  scale.JoinTargets(filteredBrokerIDs),
+		scale.ParamExcludeDemoted: True,
+		scale.ParamExcludeRemoved: True,
+	}
 	// when there is at least one non-JBOD broker in the kafka cluster CC cannot do the disk rebalance
-	cruiseControlOpRef, err := r.rebalanceDisks(ctx, instance, ttl, filteredBrokerIDs, len(brokersNotJBOD) == 0)
+	if len(brokersNotJBOD) == 0 {
+		parameters[scale.ParamRebalanceDisk] = True
+	}
+	operation, err := createCruiseControlOperation(ctx, r.Client, r.DirectClient, instance, banzaiv1alpha1.OperationRebalance, parameters)
 	if err != nil {
 		return stopWith(requeueWithError(log, fmt.Sprintf("creating CruiseControlOperation for re-balancing not JBOD disks has failed, brokerIDs: %s", brokerIDs), err))
 	}
 
-	setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance), cruiseControlOpRef)
+	setScheduled(tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance), operation)
 	return nil, nil
 }
 
@@ -372,9 +386,9 @@ func stopWith(result ctrl.Result, err error) (*ctrl.Result, error) {
 	return &result, err
 }
 
-func setScheduled(tasks []*CruiseControlTask, ref corev1.LocalObjectReference) {
+func setScheduled(tasks []*CruiseControlTask, operation *banzaiv1alpha1.CruiseControlOperation) {
 	for _, task := range tasks {
-		task.SetCruiseControlOperationRef(ref)
+		task.SetCruiseControlOperationRef(corev1.LocalObjectReference{Name: operation.Name})
 		task.SetStateScheduled()
 	}
 }
@@ -418,104 +432,42 @@ func getUnavailableBrokers(ctx context.Context, scaler scale.CruiseControlScaler
 	return unavailableBrokerIDs, nil
 }
 
-func (r *CruiseControlTaskReconciler) addBrokers(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster, ttlSecondsAfterFinished *int, bokerIDs []string) (corev1.LocalObjectReference, error) {
-	return r.createCCOperation(ctx, kafkaCluster, banzaiv1alpha1.ErrorPolicyRetry, ttlSecondsAfterFinished, banzaiv1alpha1.OperationAddBroker, bokerIDs, false, nil)
-}
-
-func (r *CruiseControlTaskReconciler) removeBrokers(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster, ttlSecondsAfterFinished *int, brokerIDs []string) (corev1.LocalObjectReference, error) {
-	return r.createCCOperation(ctx, kafkaCluster, banzaiv1alpha1.ErrorPolicyRetry, ttlSecondsAfterFinished, banzaiv1alpha1.OperationRemoveBroker, brokerIDs, false, nil)
-}
-
-func (r *CruiseControlTaskReconciler) removeDisks(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster, ttlSecondsAfterFinished *int, brokerIdsToRemovedLogDirs map[string][]string) (corev1.LocalObjectReference, error) {
-	return r.createCCOperation(ctx, kafkaCluster, banzaiv1alpha1.ErrorPolicyRetry, ttlSecondsAfterFinished, banzaiv1alpha1.OperationRemoveDisks, nil, false, brokerIdsToRemovedLogDirs)
-}
-
-func (r *CruiseControlTaskReconciler) rebalanceDisks(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster, ttlSecondsAfterFinished *int, bokerIDs []string, isJBOD bool) (corev1.LocalObjectReference, error) {
-	return r.createCCOperation(ctx, kafkaCluster, banzaiv1alpha1.ErrorPolicyRetry, ttlSecondsAfterFinished, banzaiv1alpha1.OperationRebalance, bokerIDs, isJBOD, nil)
-}
-
-//nolint:unparam
-func (r *CruiseControlTaskReconciler) createCCOperation(
-	ctx context.Context,
-	kafkaCluster *banzaiv1beta1.KafkaCluster,
-	errorPolicy banzaiv1alpha1.ErrorPolicyType,
-	ttlSecondsAfterFinished *int,
-	operationType banzaiv1alpha1.CruiseControlTaskOperation,
-	brokerIDs []string,
-	isJBOD bool,
-	logDirsByBrokerID map[string][]string,
-) (corev1.LocalObjectReference, error) {
+// createCruiseControlOperation creates an operation of the cluster with the task that Cruise Control has to do.
+func createCruiseControlOperation(ctx context.Context, c client.Client, direct client.Reader, cluster *banzaiv1beta1.KafkaCluster,
+	taskOperation banzaiv1alpha1.CruiseControlTaskOperation, parameters map[string]string) (*banzaiv1alpha1.CruiseControlOperation, error) {
 	operation := &banzaiv1alpha1.CruiseControlOperation{
 		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: fmt.Sprintf("%s-%s-", kafkaCluster.Name, strings.ReplaceAll(string(operationType), "_", "")),
-			Namespace:    kafkaCluster.Namespace,
-			Labels:       apiutil.LabelsForKafka(kafkaCluster.Name),
+			GenerateName: fmt.Sprintf("%s-%s-", cluster.Name, strings.ReplaceAll(string(taskOperation), "_", "")),
+			Namespace:    cluster.Namespace,
+			Labels:       apiutil.LabelsForKafka(cluster.Name),
 		},
 		Spec: banzaiv1alpha1.CruiseControlOperationSpec{
-			ErrorPolicy: errorPolicy,
+			ErrorPolicy:             banzaiv1alpha1.ErrorPolicyRetry,
+			TTLSecondsAfterFinished: cluster.Spec.CruiseControlConfig.CruiseControlOperationSpec.GetTTLSecondsAfterFinished(),
 		},
 	}
-
-	if ttlSecondsAfterFinished != nil {
-		operation.Spec.TTLSecondsAfterFinished = ttlSecondsAfterFinished
+	if err := controllerutil.SetControllerReference(cluster, operation, c.Scheme()); err != nil {
+		return nil, err
+	}
+	if err := checkCruiseControlClusterActive(ctx, direct, cluster); err != nil {
+		return nil, err
+	}
+	if err := c.Create(ctx, operation); err != nil {
+		return nil, err
 	}
 
-	if err := controllerutil.SetControllerReference(kafkaCluster, operation, r.Scheme); err != nil {
-		return corev1.LocalObjectReference{}, err
+	operation.Status.CurrentTask = &banzaiv1alpha1.CruiseControlTask{Operation: taskOperation, Parameters: parameters}
+	if err := c.Status().Update(ctx, operation); err != nil {
+		return nil, err
 	}
-	if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
-		return corev1.LocalObjectReference{}, err
-	}
-	if err := r.Create(ctx, operation); err != nil {
-		return corev1.LocalObjectReference{}, err
-	}
-
-	operation.Status.CurrentTask = &banzaiv1alpha1.CruiseControlTask{
-		Operation:  operationType,
-		Parameters: make(map[string]string),
-	}
-
-	if operationType != banzaiv1alpha1.OperationRemoveDisks {
-		operation.Status.CurrentTask.Parameters[scale.ParamExcludeDemoted] = True
-		operation.Status.CurrentTask.Parameters[scale.ParamExcludeRemoved] = True
-	}
-
-	//nolint:exhaustive // add_broker and remove_broker take the default
-	switch operationType {
-	case banzaiv1alpha1.OperationRebalance:
-		operation.Status.CurrentTask.Parameters[scale.ParamDestbrokerIDs] = scale.JoinTargets(brokerIDs)
-		if isJBOD {
-			operation.Status.CurrentTask.Parameters[scale.ParamRebalanceDisk] = True
-		}
-	case banzaiv1alpha1.OperationRemoveDisks:
-		pairs := make([]string, 0, len(logDirsByBrokerID))
-		for brokerID, logDirs := range logDirsByBrokerID {
-			for _, logDir := range logDirs {
-				pairs = append(pairs, scale.DiskTarget(brokerID, logDir))
-			}
-		}
-		operation.Status.CurrentTask.Parameters[scale.ParamBrokerIDAndLogDirs] = scale.JoinTargets(pairs)
-	case banzaiv1alpha1.OperationStopExecution:
-		// No additional parameters needed for stop execution
-	case banzaiv1alpha1.OperationStatus:
-		// No additional parameters needed for status operation
-	default:
-		operation.Status.CurrentTask.Parameters[scale.ParamBrokerID] = scale.JoinTargets(brokerIDs)
-	}
-
-	if err := r.Status().Update(ctx, operation); err != nil {
-		return corev1.LocalObjectReference{}, err
-	}
-	return corev1.LocalObjectReference{
-		Name: operation.Name,
-	}, nil
+	return operation, nil
 }
 
-// brokersJBODSelector filters out the JBOD and not JBOD brokers from a broker list based on the capacityConfig
-func brokersJBODSelector(brokerIDs []string, capacityConfigJSON string) (brokersJBOD []string, brokersNotJBOD []string, err error) {
+// brokersWithoutJBOD returns the brokers for which the capacity config describes one disk size and not a disk list (JBOD).
+func brokersWithoutJBOD(brokerIDs []string, capacityConfigJSON string) ([]string, error) {
 	// JBOD is generated by default
 	if capacityConfigJSON == "" {
-		return brokerIDs, nil, nil
+		return nil, nil
 	}
 	brokerIsJBOD := make(map[string]bool)
 	for _, brokerID := range brokerIDs {
@@ -523,9 +475,9 @@ func brokersJBODSelector(brokerIDs []string, capacityConfigJSON string) (brokers
 	}
 
 	var capacityConfig koperatorccconf.JBODInvariantCapacityConfig
-	err = json.Unmarshal([]byte(capacityConfigJSON), &capacityConfig)
+	err := json.Unmarshal([]byte(capacityConfigJSON), &capacityConfig)
 	if err != nil {
-		return nil, nil, errors.Wrap(err, "could not unmarshal the user-provided broker capacity config")
+		return nil, errors.Wrap(err, "could not unmarshal the user-provided broker capacity config")
 	}
 	for _, brokerCapacity := range capacityConfig.Capacities {
 		brokerCapacityMap, ok := brokerCapacity.(map[string]interface{})
@@ -535,7 +487,7 @@ func brokersJBODSelector(brokerIDs []string, capacityConfigJSON string) (brokers
 
 		brokerId, ok, err := unstructured.NestedString(brokerCapacityMap, banzaiv1beta1.BrokerIdLabelKey)
 		if err != nil {
-			return nil, nil, errors.WrapIfWithDetails(err,
+			return nil, errors.WrapIfWithDetails(err,
 				"could not retrieve broker Id from broker capacity configuration",
 				"capacity configuration", brokerCapacityMap)
 		}
@@ -563,15 +515,13 @@ func brokersJBODSelector(brokerIDs []string, capacityConfigJSON string) (brokers
 			brokerIsJBOD[brokerId] = true
 		}
 	}
-	//
+	var withoutJBOD []string
 	for brokerID, isJBOD := range brokerIsJBOD {
-		if isJBOD {
-			brokersJBOD = append(brokersJBOD, brokerID)
-		} else {
-			brokersNotJBOD = append(brokersNotJBOD, brokerID)
+		if !isJBOD {
+			withoutJBOD = append(withoutJBOD, brokerID)
 		}
 	}
-	return brokersJBOD, brokersNotJBOD, nil
+	return withoutJBOD, nil
 }
 
 // UpdateStatus updates the Status of the provided banzaiv1beta1.KafkaCluster instance with the status of the tasks
@@ -749,7 +699,7 @@ func updateActiveTasks(log logr.Logger, tasksAndStates *CruiseControlTasksAndSta
 	}
 
 	for _, task := range tasksAndStates.tasks {
-		if task == nil || task.CruiseControlOperationReference == nil {
+		if task.CruiseControlOperationReference == nil {
 			continue
 		}
 

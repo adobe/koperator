@@ -34,10 +34,6 @@ type CruiseControlTask struct {
 
 // IsRequired returns true if the task needs to be executed.
 func (t *CruiseControlTask) IsRequired() bool {
-	if t == nil {
-		return true
-	}
-
 	// nolint:exhaustive // Note: Not all CC operations have to be checked.
 	switch t.Operation {
 	case koperatorv1alpha1.OperationAddBroker, koperatorv1alpha1.OperationRemoveBroker:
@@ -50,10 +46,6 @@ func (t *CruiseControlTask) IsRequired() bool {
 
 // Apply takes a koperatorv1beta1.KafkaCluster instance and updates its Status field to reflect the state of the task.
 func (t *CruiseControlTask) Apply(instance *koperatorv1beta1.KafkaCluster) {
-	if t == nil || instance == nil {
-		return
-	}
-
 	// nolint:exhaustive // Note: Not all CC operations require updates to the KafkaCluster status.
 	switch t.Operation {
 	case koperatorv1alpha1.OperationAddBroker, koperatorv1alpha1.OperationRemoveBroker:
@@ -74,110 +66,102 @@ func (t *CruiseControlTask) Apply(instance *koperatorv1beta1.KafkaCluster) {
 }
 
 func (t *CruiseControlTask) SetCruiseControlOperationRef(ref corev1.LocalObjectReference) {
-	if t == nil {
-		return
-	}
 	t.CruiseControlOperationReference = &ref
 }
 
 func (t *CruiseControlTask) SetStateScheduled() {
-	// nolint:exhaustive // Note: Not all CC operations require updates to the CruiseControlTask state.
-	switch t.Operation {
-	case koperatorv1alpha1.OperationAddBroker:
-		t.BrokerState = koperatorv1beta1.GracefulUpscaleScheduled
-	case koperatorv1alpha1.OperationRemoveBroker:
-		t.BrokerState = koperatorv1beta1.GracefulDownscaleScheduled
-	case koperatorv1alpha1.OperationRebalance:
-		t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceScheduled
-	case koperatorv1alpha1.OperationRemoveDisks:
-		t.VolumeState = koperatorv1beta1.GracefulDiskRemovalScheduled
+	t.setState(taskScheduled)
+}
+
+// taskOutcome is what a CruiseControlOperation tells about its task.
+type taskOutcome int
+
+const (
+	taskMissing taskOutcome = iota
+	taskScheduled
+	taskRunning
+	taskSucceeded
+	taskPaused
+	taskFailed
+)
+
+// brokerStates and volumeStates give the state to record for each outcome of an operation.
+var (
+	brokerStates = map[koperatorv1alpha1.CruiseControlTaskOperation]map[taskOutcome]koperatorv1beta1.CruiseControlState{
+		koperatorv1alpha1.OperationAddBroker: {
+			taskMissing:   koperatorv1beta1.GracefulUpscaleSucceeded,
+			taskScheduled: koperatorv1beta1.GracefulUpscaleScheduled,
+			taskRunning:   koperatorv1beta1.GracefulUpscaleRunning,
+			taskSucceeded: koperatorv1beta1.GracefulUpscaleSucceeded,
+			taskPaused:    koperatorv1beta1.GracefulUpscalePaused,
+			taskFailed:    koperatorv1beta1.GracefulUpscaleCompletedWithError,
+		},
+		koperatorv1alpha1.OperationRemoveBroker: {
+			// A missing operation does not tell that the broker is empty, so drain it again.
+			taskMissing:   koperatorv1beta1.GracefulDownscaleRequired,
+			taskScheduled: koperatorv1beta1.GracefulDownscaleScheduled,
+			taskRunning:   koperatorv1beta1.GracefulDownscaleRunning,
+			taskSucceeded: koperatorv1beta1.GracefulDownscaleSucceeded,
+			taskPaused:    koperatorv1beta1.GracefulDownscalePaused,
+			taskFailed:    koperatorv1beta1.GracefulDownscaleCompletedWithError,
+		},
+	}
+	volumeStates = map[koperatorv1alpha1.CruiseControlTaskOperation]map[taskOutcome]koperatorv1beta1.CruiseControlVolumeState{
+		koperatorv1alpha1.OperationRemoveDisks: {
+			// A missing operation does not tell that the disk is empty, so remove it again.
+			taskMissing:   koperatorv1beta1.GracefulDiskRemovalRequired,
+			taskScheduled: koperatorv1beta1.GracefulDiskRemovalScheduled,
+			taskRunning:   koperatorv1beta1.GracefulDiskRemovalRunning,
+			taskSucceeded: koperatorv1beta1.GracefulDiskRemovalSucceeded,
+			taskPaused:    koperatorv1beta1.GracefulDiskRemovalPaused,
+			taskFailed:    koperatorv1beta1.GracefulDiskRemovalCompletedWithError,
+		},
+		koperatorv1alpha1.OperationRebalance: {
+			taskMissing:   koperatorv1beta1.GracefulDiskRebalanceSucceeded,
+			taskScheduled: koperatorv1beta1.GracefulDiskRebalanceScheduled,
+			taskRunning:   koperatorv1beta1.GracefulDiskRebalanceRunning,
+			taskSucceeded: koperatorv1beta1.GracefulDiskRebalanceSucceeded,
+			taskPaused:    koperatorv1beta1.GracefulDiskRebalancePaused,
+			taskFailed:    koperatorv1beta1.GracefulDiskRebalanceCompletedWithError,
+		},
+	}
+)
+
+// setState records the outcome. It changes nothing for operations that are not in the status of the KafkaCluster.
+func (t *CruiseControlTask) setState(outcome taskOutcome) {
+	if states, ok := brokerStates[t.Operation]; ok {
+		t.BrokerState = states[outcome]
+	}
+	if states, ok := volumeStates[t.Operation]; ok {
+		t.VolumeState = states[outcome]
 	}
 }
 
-// FromResult takes a scale.Result instance returned by scale.CruiseControlScaler and updates its own state accordingly.
-//
-//nolint:gocyclo
+// FromResult updates the state of the task from the given operation, which is nil if it does not exist anymore.
 func (t *CruiseControlTask) FromResult(operation *koperatorv1alpha1.CruiseControlOperation) {
-	if t == nil {
+	if operation == nil {
+		t.setState(taskMissing)
+		if t.IsRequired() {
+			t.CruiseControlOperationReference = nil
+		}
 		return
 	}
 
-	//nolint:exhaustive // Note: Not all CC operations require updates to kafkaCluster's GracefulActionState
-	switch t.Operation {
-	case koperatorv1alpha1.OperationAddBroker:
+	switch operation.CurrentTaskState() {
+	case "":
+		t.setState(taskScheduled)
+	case koperatorv1beta1.CruiseControlTaskActive, koperatorv1beta1.CruiseControlTaskInExecution:
+		t.setState(taskRunning)
+	case koperatorv1beta1.CruiseControlTaskCompleted:
+		t.setState(taskSucceeded)
+	case koperatorv1beta1.CruiseControlTaskCompletedWithError:
 		switch {
-		// When CruiseControlOperation is missing
-		case operation == nil:
-			t.BrokerState = koperatorv1beta1.GracefulUpscaleSucceeded
-		case operation.IsErrorPolicyIgnore() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.BrokerState = koperatorv1beta1.GracefulUpscaleSucceeded
-		case operation.IsPaused() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.BrokerState = koperatorv1beta1.GracefulUpscalePaused
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskActive, operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskInExecution:
-			t.BrokerState = koperatorv1beta1.GracefulUpscaleRunning
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompleted:
-			t.BrokerState = koperatorv1beta1.GracefulUpscaleSucceeded
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.BrokerState = koperatorv1beta1.GracefulUpscaleCompletedWithError
-		case operation.CurrentTaskState() == "":
-			t.BrokerState = koperatorv1beta1.GracefulUpscaleScheduled
-		}
-	case koperatorv1alpha1.OperationRemoveBroker:
-		switch {
-		// A missing operation does not tell that the broker is empty, so drain it again.
-		case operation == nil:
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleRequired
-			t.CruiseControlOperationReference = nil
-		case operation.IsErrorPolicyIgnore() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleSucceeded
-		case operation.IsPaused() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.BrokerState = koperatorv1beta1.GracefulDownscalePaused
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskActive, operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskInExecution:
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleRunning
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompleted:
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleSucceeded
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleCompletedWithError
-		case operation.CurrentTaskState() == "":
-			t.BrokerState = koperatorv1beta1.GracefulDownscaleScheduled
-		}
-
-	case koperatorv1alpha1.OperationRemoveDisks:
-		switch {
-		// A missing operation does not tell that the disk is empty, so remove it again.
-		case operation == nil:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalRequired
-			t.CruiseControlOperationReference = nil
-		case operation.IsErrorPolicyIgnore() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalSucceeded
-		case operation.IsPaused() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalPaused
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskActive, operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskInExecution:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalRunning
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompleted:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalSucceeded
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalCompletedWithError
-		case operation.CurrentTaskState() == "":
-			t.VolumeState = koperatorv1beta1.GracefulDiskRemovalScheduled
-		}
-
-	case koperatorv1alpha1.OperationRebalance:
-		switch {
-		case operation == nil:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceSucceeded
-		case operation.IsErrorPolicyIgnore() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceSucceeded
-		case operation.IsPaused() && operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalancePaused
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskActive, operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskInExecution:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceRunning
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompleted:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceSucceeded
-		case operation.CurrentTaskState() == koperatorv1beta1.CruiseControlTaskCompletedWithError:
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceCompletedWithError
-		case operation.CurrentTaskState() == "":
-			t.VolumeState = koperatorv1beta1.GracefulDiskRebalanceScheduled
+		case operation.IsErrorPolicyIgnore():
+			t.setState(taskSucceeded)
+		case operation.IsPaused():
+			t.setState(taskPaused)
+		default:
+			t.setState(taskFailed)
 		}
 	}
 }
@@ -190,9 +174,6 @@ type CruiseControlTasksAndStates struct {
 
 // Add registers the provided CruiseControlTask instance.
 func (s *CruiseControlTasksAndStates) Add(t *CruiseControlTask) {
-	if t == nil {
-		return
-	}
 	s.tasks = append(s.tasks, t)
 	s.tasksByOp[t.Operation] = append(s.tasksByOp[t.Operation], t)
 }
@@ -206,7 +187,7 @@ func (s CruiseControlTasksAndStates) IsEmpty() bool {
 func (s *CruiseControlTasksAndStates) GetActiveTasksByOp(o koperatorv1alpha1.CruiseControlTaskOperation) []*CruiseControlTask {
 	tasks := make([]*CruiseControlTask, 0, len(s.tasksByOp[o]))
 	for _, task := range s.tasksByOp[o] {
-		if task != nil && task.IsRequired() {
+		if task.IsRequired() {
 			tasks = append(tasks, task)
 		}
 	}

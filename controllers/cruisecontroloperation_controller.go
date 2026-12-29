@@ -23,7 +23,6 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -42,7 +41,6 @@ import (
 
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 
-	apiutil "github.com/banzaicloud/koperator/api/util"
 	banzaiv1alpha1 "github.com/banzaicloud/koperator/api/v1alpha1"
 	banzaiv1beta1 "github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/scale"
@@ -77,7 +75,6 @@ type CruiseControlOperationReconciler struct {
 	client.Client
 	DirectClient client.Reader
 	Scheme       *runtime.Scheme
-	scaler       scale.CruiseControlScaler
 	ScaleFactory func(ctx context.Context, kafkaCluster *banzaiv1beta1.KafkaCluster) (scale.CruiseControlScaler, error)
 }
 
@@ -150,13 +147,13 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		return requeueWithError(log, "failed to add finalizer to CruiseControlOperation", err)
 	}
 
-	r.scaler, err = r.ScaleFactory(ctx, kafkaCluster)
+	scaler, err := r.ScaleFactory(ctx, kafkaCluster)
 	if err != nil {
 		return requeueWithError(log, "failed to create Cruise Control Scaler instance", err)
 	}
 
 	// Checking Cruise Control health
-	status, err := r.getStatus(ctx, log, kafkaCluster, kafkaClusterRef, ccOperationListClusterWide)
+	status, err := r.getStatus(ctx, log, scaler, kafkaCluster, kafkaClusterRef, ccOperationListClusterWide)
 	if errors.Is(err, errCruiseControlClusterInactive) {
 		return requeueCruiseControlClusterCheck(log, err)
 	}
@@ -191,7 +188,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 	}
 
 	// Update currentTask states from Cruise Control
-	err = r.updateCurrentTasks(ctx, ccOperationsKafkaClusterFiltered)
+	err = r.updateCurrentTasks(ctx, scaler, ccOperationsKafkaClusterFiltered)
 	if err != nil {
 		log.Error(err, "requeue event as updating state of currentTask(s) failed")
 		return requeueAfter(defaultRequeueIntervalInSeconds)
@@ -212,7 +209,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		return reconciled()
 	}
 
-	ccOperationExecution, err := r.selectOperationForExecution(ctx, log, ccOperationQueueMap)
+	ccOperationExecution, err := r.selectOperationForExecution(ctx, log, scaler, ccOperationQueueMap)
 	if err != nil {
 		log.Error(err, "requeue event as selecting operation for execution failed")
 		return requeueAfter(defaultRequeueIntervalInSeconds)
@@ -229,7 +226,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 		if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
 			return requeueCruiseControlClusterCheck(log, err)
 		}
-		return r.stopRunningTask(ctx, log, ccOperationExecution, kafkaClusterRef)
+		return r.stopRunningTask(ctx, log, scaler, ccOperationExecution, kafkaClusterRef)
 	}
 
 	// Check if CruiseControl is ready as we cannot perform any operation until it is in ready state unless it is a stop execution operation
@@ -243,7 +240,7 @@ func (r *CruiseControlOperationReconciler) Reconcile(ctx context.Context, reques
 	}
 	log.Info("executing Cruise Control task", "operation", ccOperationExecution.CurrentTaskOperation(), "parameters", ccOperationExecution.CurrentTaskParameters())
 	// Executing operation
-	taskResult, err := r.executeOperation(ctx, ccOperationExecution)
+	taskResult, err := executeOperation(ctx, scaler, ccOperationExecution)
 
 	if ccOperationExecution.CurrentTaskOperation() == banzaiv1alpha1.OperationStopExecution {
 		if ctx.Err() != nil {
@@ -346,7 +343,7 @@ func (r *CruiseControlOperationReconciler) persistExecutionResult(
 	return err
 }
 
-func (r *CruiseControlOperationReconciler) stopRunningTask(ctx context.Context, log logr.Logger, operation *banzaiv1alpha1.CruiseControlOperation, cluster client.ObjectKey) (ctrl.Result, error) {
+func (r *CruiseControlOperationReconciler) stopRunningTask(ctx context.Context, log logr.Logger, scaler scale.CruiseControlScaler, operation *banzaiv1alpha1.CruiseControlOperation, cluster client.ObjectKey) (ctrl.Result, error) {
 	history := operation.Status.FailedTasks
 	if len(history) > 0 {
 		last := history[len(history)-1]
@@ -356,7 +353,7 @@ func (r *CruiseControlOperationReconciler) stopRunningTask(ctx context.Context, 
 			}
 		}
 	}
-	result, err := r.scaler.StopExecution(ctx)
+	result, err := scaler.StopExecution(ctx)
 	if ctx.Err() != nil {
 		return ctrl.Result{}, ctx.Err()
 	}
@@ -432,25 +429,23 @@ func (r *CruiseControlOperationReconciler) addFinalizer(ctx context.Context, cur
 	return nil
 }
 
-func (r *CruiseControlOperationReconciler) executeOperation(ctx context.Context, ccOperationExecution *banzaiv1alpha1.CruiseControlOperation) (*scale.Result, error) {
-	var cruseControlTaskResult *scale.Result
-	var err error
+func executeOperation(ctx context.Context, scaler scale.CruiseControlScaler, operation *banzaiv1alpha1.CruiseControlOperation) (*scale.Result, error) {
+	params := operation.CurrentTaskParameters()
 	//nolint:exhaustive // the status operation is not supported, like an unknown one
-	switch ccOperationExecution.CurrentTaskOperation() {
+	switch operation.CurrentTaskOperation() {
 	case banzaiv1alpha1.OperationAddBroker:
-		cruseControlTaskResult, err = r.scaler.AddBrokersWithParams(ctx, ccOperationExecution.CurrentTaskParameters())
+		return scaler.AddBrokersWithParams(ctx, params)
 	case banzaiv1alpha1.OperationRemoveBroker:
-		cruseControlTaskResult, err = r.scaler.RemoveBrokersWithParams(ctx, ccOperationExecution.CurrentTaskParameters())
+		return scaler.RemoveBrokersWithParams(ctx, params)
 	case banzaiv1alpha1.OperationRebalance:
-		cruseControlTaskResult, err = r.scaler.RebalanceWithParams(ctx, ccOperationExecution.CurrentTaskParameters())
+		return scaler.RebalanceWithParams(ctx, params)
 	case banzaiv1alpha1.OperationRemoveDisks:
-		cruseControlTaskResult, err = r.scaler.RemoveDisksWithParams(ctx, ccOperationExecution.CurrentTaskParameters())
+		return scaler.RemoveDisksWithParams(ctx, params)
 	case banzaiv1alpha1.OperationStopExecution:
-		cruseControlTaskResult, err = r.scaler.StopExecution(ctx)
+		return scaler.StopExecution(ctx)
 	default:
-		err = errors.NewWithDetails("Cruise Control operation not supported", "name", ccOperationExecution.GetName(), "namespace", ccOperationExecution.GetNamespace(), "operation", ccOperationExecution.CurrentTaskOperation(), "parameters", ccOperationExecution.CurrentTaskParameters())
+		return nil, errors.NewWithDetails("Cruise Control operation not supported", "name", operation.GetName(), "namespace", operation.GetNamespace(), "operation", operation.CurrentTaskOperation(), "parameters", params)
 	}
-	return cruseControlTaskResult, err
 }
 
 // staleRemoveDisksRetry reports whether a retried OperationRemoveDisks should be skipped this cycle
@@ -528,7 +523,7 @@ func sortOperations(ccOperations []*banzaiv1alpha1.CruiseControlOperation) map[s
 }
 
 // selectOperationForExecution selects the next operation to be executed
-func (r *CruiseControlOperationReconciler) selectOperationForExecution(ctx context.Context, log logr.Logger, ccOperationQueueMap map[string][]*banzaiv1alpha1.CruiseControlOperation) (*banzaiv1alpha1.CruiseControlOperation, error) {
+func (r *CruiseControlOperationReconciler) selectOperationForExecution(ctx context.Context, log logr.Logger, scaler scale.CruiseControlScaler, ccOperationQueueMap map[string][]*banzaiv1alpha1.CruiseControlOperation) (*banzaiv1alpha1.CruiseControlOperation, error) {
 	// First prio: execute the finalize task
 	if op := getFirstOperation(ccOperationQueueMap, ccOperationForStopExecution); op != nil {
 		return op, nil
@@ -541,7 +536,7 @@ func (r *CruiseControlOperationReconciler) selectOperationForExecution(ctx conte
 	}
 
 	getLogDirs := sync.OnceValues(func() (map[string]map[scale.LogDirState][]string, error) {
-		return r.scaler.LogDirsByBroker(ctx)
+		return scaler.LogDirsByBroker(ctx)
 	})
 
 	// Third prio: execute failed task
@@ -689,7 +684,7 @@ func updateResult(log logr.Logger, res *scale.Result, operation *banzaiv1alpha1.
 
 // updateCurrentTasks the state of the CruiseControlOperation from the CruiseControlTasksAndStates instance by getting their
 // status from Cruise Control.
-func (r *CruiseControlOperationReconciler) updateCurrentTasks(ctx context.Context, ccOperations []*banzaiv1alpha1.CruiseControlOperation) error {
+func (r *CruiseControlOperationReconciler) updateCurrentTasks(ctx context.Context, scaler scale.CruiseControlScaler, ccOperations []*banzaiv1alpha1.CruiseControlOperation) error {
 	log := logr.FromContextOrDiscard(ctx)
 
 	userTaskIDs := make([]string, 0, len(ccOperations))
@@ -702,7 +697,7 @@ func (r *CruiseControlOperationReconciler) updateCurrentTasks(ctx context.Contex
 		ccOperationsCopy = append(ccOperationsCopy, ccOperation.DeepCopy())
 	}
 
-	tasks, err := r.scaler.UserTasks(ctx, userTaskIDs...)
+	tasks, err := scaler.UserTasks(ctx, userTaskIDs...)
 	if err != nil {
 		return errors.WrapIff(err, "could not get user tasks from Cruise Control API")
 	}
@@ -741,6 +736,7 @@ func (r *CruiseControlOperationReconciler) updateCurrentTasks(ctx context.Contex
 func (r *CruiseControlOperationReconciler) getStatus(
 	ctx context.Context,
 	log logr.Logger,
+	scaler scale.CruiseControlScaler,
 	kafkaCluster *banzaiv1beta1.KafkaCluster,
 	kafkaClusterRef client.ObjectKey,
 	ccOperationListClusterWide banzaiv1alpha1.CruiseControlOperationList,
@@ -759,7 +755,7 @@ func (r *CruiseControlOperationReconciler) getStatus(
 	}
 
 	if statusOperation != nil {
-		res, err := r.scaler.StatusTask(ctx, statusOperation.CurrentTaskID())
+		res, err := scaler.StatusTask(ctx, statusOperation.CurrentTaskID())
 		if err != nil {
 			return scale.CruiseControlStatus{}, errors.WrapIfWithDetails(err, "could not get the latest state of Status CruiseControlOperation", "name", statusOperation.GetName(), "namespace", statusOperation.GetNamespace())
 		}
@@ -784,14 +780,13 @@ func (r *CruiseControlOperationReconciler) getStatus(
 		return *res.Status, nil
 	}
 
-	res, err := r.scaler.Status(ctx)
+	res, err := scaler.Status(ctx)
 	if err != nil {
 		return scale.CruiseControlStatus{}, errors.WrapIfWithDetails(err, "could not get Cruise Control status")
 	}
 
 	if res.Status == nil {
-		operationTTLSecondsAfterFinished := kafkaCluster.Spec.CruiseControlConfig.CruiseControlOperationSpec.GetTTLSecondsAfterFinished()
-		operation, err := r.createCCOperation(ctx, kafkaCluster, operationTTLSecondsAfterFinished, banzaiv1alpha1.OperationStatus)
+		operation, err := createCruiseControlOperation(ctx, r.Client, r.DirectClient, kafkaCluster, banzaiv1alpha1.OperationStatus, nil)
 		if err != nil {
 			return scale.CruiseControlStatus{}, errors.WrapIfWithDetails(err, "could not create a new Status CruiseControlOperation")
 		}
@@ -807,45 +802,6 @@ func (r *CruiseControlOperationReconciler) getStatus(
 	}
 
 	return *res.Status, nil
-}
-
-func (r *CruiseControlOperationReconciler) createCCOperation(
-	ctx context.Context,
-	kafkaCluster *banzaiv1beta1.KafkaCluster,
-	ttlSecondsAfterFinished *int,
-	operationType banzaiv1alpha1.CruiseControlTaskOperation,
-) (*banzaiv1alpha1.CruiseControlOperation, error) {
-	operation := &banzaiv1alpha1.CruiseControlOperation{
-		ObjectMeta: v1.ObjectMeta{
-			GenerateName: fmt.Sprintf("%s-%s-", kafkaCluster.Name, strings.ReplaceAll(string(operationType), "_", "")),
-			Namespace:    kafkaCluster.Namespace,
-			Labels:       apiutil.LabelsForKafka(kafkaCluster.Name),
-		},
-	}
-
-	if ttlSecondsAfterFinished != nil {
-		operation.Spec.TTLSecondsAfterFinished = ttlSecondsAfterFinished
-	}
-
-	if err := controllerutil.SetControllerReference(kafkaCluster, operation, r.Scheme); err != nil {
-		return nil, err
-	}
-	if err := checkCruiseControlClusterActive(ctx, r.DirectClient, kafkaCluster); err != nil {
-		return nil, err
-	}
-	if err := r.Create(ctx, operation); err != nil {
-		return nil, err
-	}
-
-	operation.Status.CurrentTask = &banzaiv1alpha1.CruiseControlTask{
-		Operation: operationType,
-	}
-
-	if err := r.Status().Update(ctx, operation); err != nil {
-		return nil, err
-	}
-
-	return operation, nil
 }
 
 func isWaitingForFinalization(ccOperation *banzaiv1alpha1.CruiseControlOperation) bool {
