@@ -30,9 +30,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/banzaicloud/k8s-objectmatcher/patch"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/util/kafka"
@@ -650,6 +653,72 @@ func TestCheckIfObjectUpdatedDebugLogRedactsConfigMapAndSecret(t *testing.T) {
 		require.Contains(t, (*lines)[0], `"patch"`)
 		require.Contains(t, (*lines)[0], "29093")
 	})
+}
+
+// An object that only the API server or another controller completed must not count as changed: for a broker pod it would
+// be a restart.
+func TestObjectUpdatedOnlyByOurOwnChanges(t *testing.T) {
+	t.Parallel()
+	newPod := func() *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "kafka-0", Namespace: "kafka", Labels: map[string]string{"app": "kafka", "team": "a"}},
+			Spec: corev1.PodSpec{
+				Containers: []corev1.Container{{
+					Name: "kafka", Image: "kafka:1",
+					Ports:          []corev1.ContainerPort{{Name: "internal", ContainerPort: 29092}},
+					ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(29092)}}},
+				}},
+				Volumes: []corev1.Volume{{Name: "config"}},
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		server  func(*corev1.Pod) // what others change in the pod after its creation
+		desired func(*corev1.Pod) // what the operator wants now
+		want    bool
+	}{
+		{name: "nothing changed"},
+		{name: "defaults of the API server", server: func(pod *corev1.Pod) {
+			pod.UID, pod.ResourceVersion, pod.CreationTimestamp = "uid", "7", metav1.Now()
+			pod.Spec.NodeName, pod.Spec.RestartPolicy = "node", corev1.RestartPolicyAlways
+			pod.Spec.TerminationGracePeriodSeconds = new(int64(30))
+			pod.Spec.Containers[0].Ports[0].Protocol = corev1.ProtocolTCP
+			pod.Spec.Containers[0].ReadinessProbe.PeriodSeconds = 10
+			pod.Status.Phase = corev1.PodRunning
+		}},
+		{name: "a sidecar, a volume and a label of another controller", server: func(pod *corev1.Pod) {
+			pod.Labels["injected"] = "true"
+			pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "sidecar"})
+			pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: "token"})
+		}},
+		{name: "empty values in the desired pod", desired: func(pod *corev1.Pod) {
+			pod.Annotations, pod.Spec.NodeSelector = map[string]string{}, map[string]string{}
+			pod.Spec.Tolerations = []corev1.Toleration{}
+		}},
+		{name: "a new image", desired: func(pod *corev1.Pod) { pod.Spec.Containers[0].Image = "kafka:2" }, want: true},
+		{name: "another probe port", desired: func(pod *corev1.Pod) {
+			pod.Spec.Containers[0].ReadinessProbe.TCPSocket.Port = intstr.FromInt32(29093)
+		}, want: true},
+		{name: "a named probe port", desired: func(pod *corev1.Pod) {
+			pod.Spec.Containers[0].ReadinessProbe.TCPSocket.Port = intstr.FromString("internal")
+		}, want: true},
+		{name: "a label that the operator set before and no longer wants", desired: func(pod *corev1.Pod) { delete(pod.Labels, "team") }, want: true},
+		{name: "a value that somebody changed back", server: func(pod *corev1.Pod) { pod.Labels["team"] = "b" }, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			current, desired := newPod(), newPod()
+			require.NoError(t, patch.DefaultAnnotator.SetLastAppliedAnnotation(current))
+			if tc.server != nil {
+				tc.server(current)
+			}
+			if tc.desired != nil {
+				tc.desired(desired)
+			}
+			require.Equal(t, tc.want, CheckIfObjectUpdated(logr.Discard(), reflect.TypeOf(desired), current, desired))
+		})
+	}
 }
 
 func newBrokerConfigMap(config string) *corev1.ConfigMap {

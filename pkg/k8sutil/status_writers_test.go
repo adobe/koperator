@@ -225,6 +225,9 @@ func TestBrokerConfigurationBackupSurvivesAConflict(t *testing.T) {
 	require.NoError(t, UpdateBrokerConfigurationBackup(c, cluster))
 	require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(stored), stored))
 	require.NotEmpty(t, stored.Status.BrokersState["0"].ConfigurationBackup)
+
+	require.NoError(t, UpdateBrokerConfigurationBackup(c, cluster))
+	require.Equal(t, 2, statusCalls, "the backup is the same")
 }
 
 // A time-out is not a success: the caller would go on as if the backup were stored.
@@ -240,4 +243,41 @@ func TestBrokerConfigurationBackupReportsTimeOut(t *testing.T) {
 	cluster := &v1beta1.KafkaCluster{Spec: v1beta1.KafkaClusterSpec{Brokers: []v1beta1.Broker{{Id: 0}}}}
 
 	require.ErrorIs(t, UpdateBrokerConfigurationBackup(c, cluster), context.DeadlineExceeded)
+}
+
+// The caller decides again on the latest status after a conflict, and nothing is written if nothing changes.
+func TestUpdateClusterStatus(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1beta1.AddToScheme(scheme))
+	stored := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "kafka"}}
+	writes := 0
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(stored).WithObjects(stored).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceUpdate: func(ctx context.Context, cl client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				writes++
+				return cl.Status().Update(ctx, obj, opts...)
+			},
+		}).Build()
+	cluster := &v1beta1.KafkaCluster{}
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(stored), cluster))
+	// Somebody else writes in the meantime.
+	latest := cluster.DeepCopy()
+	latest.Status.State = v1beta1.KafkaClusterRollingUpgrading
+	require.NoError(t, c.Status().Update(t.Context(), latest))
+	writes = 0
+
+	var seen []v1beta1.ClusterState
+	degraded := func(cluster *v1beta1.KafkaCluster) {
+		seen = append(seen, cluster.Status.State)
+		cluster.Status.State = v1beta1.KafkaClusterDegraded
+	}
+	require.NoError(t, UpdateClusterStatus(t.Context(), c, cluster, degraded))
+	require.Equal(t, []v1beta1.ClusterState{"", v1beta1.KafkaClusterRollingUpgrading}, seen)
+	require.Equal(t, 2, writes)
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(stored), stored))
+	require.Equal(t, v1beta1.KafkaClusterDegraded, stored.Status.State)
+
+	require.NoError(t, UpdateClusterStatus(t.Context(), c, cluster, degraded))
+	require.Equal(t, 2, writes, "the status is the same")
 }

@@ -31,63 +31,62 @@ import (
 )
 
 func TestTopicAdministration(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.AllowAutoTopicCreation())
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	synctest.Test(t, func(t *testing.T) {
+		_, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1), kfake.AllowAutoTopicCreation())
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 
-	const topic = "test-topic"
-	detail, err := client.GetTopic(t.Context(), topic)
-	require.NoError(t, err)
-	require.Nil(t, detail)
-	var notFound errorfactory.TopicNotFound
-	_, err = client.EnsurePartitionCount(topic, 2)
-	require.ErrorAs(t, err, &notFound)
+		const topic = "test-topic"
+		detail, err := client.GetTopic(t.Context(), topic)
+		require.NoError(t, err)
+		require.Nil(t, detail)
+		var notFound errorfactory.TopicNotFound
+		_, err = client.EnsurePartitionCount(topic, 2)
+		require.ErrorAs(t, err, &notFound)
 
-	opts := &CreateTopicOptions{
-		Name: topic, Partitions: 1, ReplicationFactor: 1,
-		Config: map[string]*string{"retention.ms": kmsg.StringPtr("60000")},
-	}
-	require.NoError(t, client.CreateTopic(opts))
-	var createErr errorfactory.CreateTopicError
-	require.ErrorAs(t, client.CreateTopic(opts), &createErr)
+		opts := &CreateTopicOptions{
+			Name: topic, Partitions: 1, ReplicationFactor: 1,
+			Config: map[string]*string{"retention.ms": kmsg.StringPtr("60000")},
+		}
+		require.NoError(t, client.CreateTopic(opts))
+		var createErr errorfactory.CreateTopicError
+		require.ErrorAs(t, client.CreateTopic(opts), &createErr)
 
-	detail, err = client.GetTopic(t.Context(), topic)
-	require.NoError(t, err)
-	require.NotNil(t, detail)
-	require.Equal(t, int32(1), detail.NumPartitions)
-	require.Equal(t, int16(1), detail.ReplicationFactor)
-	require.Equal(t, map[string]*string{"retention.ms": kmsg.StringPtr("60000")}, detail.ConfigEntries)
+		detail, err = client.GetTopic(t.Context(), topic)
+		require.NoError(t, err)
+		require.NotNil(t, detail)
+		require.Equal(t, int32(1), detail.NumPartitions)
+		require.Equal(t, int16(1), detail.ReplicationFactor)
+		require.Equal(t, map[string]*string{"retention.ms": kmsg.StringPtr("60000")}, detail.ConfigEntries)
 
-	changed, err := client.EnsurePartitionCount(topic, 1)
-	require.NoError(t, err)
-	require.False(t, changed)
-	changed, err = client.EnsurePartitionCount(topic, 2)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}))
+		changed, err := client.EnsurePartitionCount(topic, 1)
+		require.NoError(t, err)
+		require.False(t, changed)
+		changed, err = client.EnsurePartitionCount(topic, 2)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}))
 
-	detail, err = client.GetTopic(t.Context(), topic)
-	require.NoError(t, err)
-	require.NotNil(t, detail)
-	require.Equal(t, int32(2), detail.NumPartitions)
-	require.Equal(t, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}, detail.ConfigEntries)
-	require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{}))
-	detail, err = client.GetTopic(t.Context(), topic)
-	require.NoError(t, err)
-	require.NotNil(t, detail)
-	require.Empty(t, detail.ConfigEntries)
+		detail, err = client.GetTopic(t.Context(), topic)
+		require.NoError(t, err)
+		require.NotNil(t, detail)
+		require.Equal(t, int32(2), detail.NumPartitions)
+		require.Equal(t, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}, detail.ConfigEntries)
+		require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{}))
+		detail, err = client.GetTopic(t.Context(), topic)
+		require.NoError(t, err)
+		require.NotNil(t, detail)
+		require.Empty(t, detail.ConfigEntries)
 
-	require.NoError(t, client.DeleteTopic(topic))
-	detail, err = client.GetTopic(t.Context(), topic)
-	require.NoError(t, err)
-	require.Nil(t, detail)
+		require.NoError(t, client.DeleteTopic(topic))
+		detail, err = client.GetTopic(t.Context(), topic)
+		require.NoError(t, err)
+		require.Nil(t, detail)
+	})
 }
 
 func TestEnsurePartitionCountReturnsBrokerRejection(t *testing.T) {
 	const topic = "test-topic"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
 	cluster.ControlKey(int16(kmsg.CreatePartitions), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.CreatePartitionsResponse)
 		resp.Topics = []kmsg.CreatePartitionsResponseTopic{{
@@ -104,9 +103,7 @@ func TestEnsurePartitionCountReturnsBrokerRejection(t *testing.T) {
 
 func TestCreateTopicReturnsBrokerMessage(t *testing.T) {
 	const topic = "test-topic"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.CreateTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.CreateTopicsResponse)
 		resp.Topics = []kmsg.CreateTopicsResponseTopic{{
@@ -123,9 +120,7 @@ func TestCreateTopicReturnsBrokerMessage(t *testing.T) {
 
 func TestTopicMetadataRejection(t *testing.T) {
 	const topic = "test-topic"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		for _, requested := range req.(*kmsg.MetadataRequest).Topics {
@@ -163,9 +158,7 @@ func TestTopicMetadataRejection(t *testing.T) {
 
 func TestEnsureTopicConfigReturnsBrokerRejection(t *testing.T) {
 	const topic = "test-topic"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
 	cluster.ControlKey(int16(kmsg.AlterConfigs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.AlterConfigsResponse)
 		resp.Resources = []kmsg.AlterConfigsResponseResource{{
@@ -179,9 +172,7 @@ func TestEnsureTopicConfigReturnsBrokerRejection(t *testing.T) {
 
 func TestDeleteTopicReturnsBrokerRejectionBeforePolling(t *testing.T) {
 	const topic = "test-topic"
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.DeleteTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DeleteTopicsResponse)
 		resp.Topics = []kmsg.DeleteTopicsResponseTopic{{

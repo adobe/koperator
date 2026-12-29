@@ -27,7 +27,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -73,12 +72,11 @@ func TestReconcilePerBrokerDynamicConfigReturnsStatusWriteFailure(t *testing.T) 
 				}},
 			}
 			writeErr := errors.New("status write failed")
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).
-				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
-						return writeErr
-					},
-				}).Build()
+			c := newInterceptedTestClient(t, interceptor.Funcs{
+				SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+					return writeErr
+				},
+			}, cluster)
 			r := New(c, c, cluster, &configKafka{values: testCase.values})
 
 			err := r.reconcilePerBrokerDynamicConfig(0, &v1beta1.BrokerConfig{Config: "config1=new"},
@@ -127,7 +125,7 @@ func TestReconcilePerBrokerDynamicConfigAdvertisedListeners(t *testing.T) {
 					"0": {PerBrokerConfigurationState: v1beta1.PerBrokerConfigOutOfSync},
 				}},
 			}
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).Build()
+			c := newTestClient(t, cluster)
 			kClient := &brokerConfigKafka{}
 
 			err := New(c, c, cluster, kClient).reconcilePerBrokerDynamicConfig(0, &v1beta1.BrokerConfig{Config: "max.connections=2"},

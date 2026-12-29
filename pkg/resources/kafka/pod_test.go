@@ -190,6 +190,40 @@ func Test_generateEnvConfig(t *testing.T) {
 	}
 }
 
+func TestVolumesFromTheSpec(t *testing.T) {
+	emptyDir := &corev1.EmptyDirVolumeSource{}
+	volumes, mounts := generateDataVolumeAndVolumeMount(
+		[]corev1.PersistentVolumeClaim{{ObjectMeta: metav1.ObjectMeta{Name: "claim", Annotations: map[string]string{"mountPath": "/disk"}}}},
+		[]v1beta1.StorageConfig{
+			{MountPath: "/disk", PvcSpec: &corev1.PersistentVolumeClaimSpec{}, EmptyDir: emptyDir}, // The claim wins.
+			{MountPath: "/b", EmptyDir: emptyDir},
+			{MountPath: "/a", EmptyDir: emptyDir},
+		})
+	require.Equal(t, []corev1.VolumeMount{
+		{Name: "kafka-data-0", MountPath: "/disk"}, {Name: "kafka-data-1", MountPath: "/a"}, {Name: "kafka-data-2", MountPath: "/b"},
+	}, mounts)
+	require.Equal(t, "claim", volumes[0].PersistentVolumeClaim.ClaimName)
+
+	own := corev1.Volume{Name: "own"}
+	require.Subset(t, getVolumes([]corev1.Volume{own}, volumes, v1beta1.KafkaClusterSpec{}, "kafka", 0), append(volumes, own))
+	ownMount := corev1.VolumeMount{Name: "own", MountPath: "/own"}
+	require.Subset(t, getVolumeMounts([]corev1.VolumeMount{ownMount}, mounts, v1beta1.KafkaClusterSpec{}, "kafka"), append(mounts, ownMount))
+}
+
+func TestClusterIDOfThePod(t *testing.T) {
+	for name, tc := range map[string]struct{ envs, want []corev1.EnvVar }{
+		"from the status": {[]corev1.EnvVar{{Name: "OTHER", Value: "x"}}, []corev1.EnvVar{{Name: "CLUSTER_ID", Value: "status-id"}}},
+		"set by the user": {[]corev1.EnvVar{{Name: "CLUSTER_ID", Value: "own-id"}}, nil},
+	} {
+		r := &Reconciler{Reconciler: resources.Reconciler{KafkaCluster: &v1beta1.KafkaCluster{
+			Spec: v1beta1.KafkaClusterSpec{Envs: tc.envs}, Status: v1beta1.KafkaClusterStatus{ClusterID: "status-id"},
+		}}}
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{}}}}
+		addClusterIdEnv(r, pod, 0)
+		require.Equal(t, tc.want, pod.Spec.Containers[0].Env, name)
+	}
+}
+
 func TestDNSCacheTTLIsAlwaysSet(t *testing.T) {
 	const name = "KAFKA_JVM_PERFORMANCE_OPTS"
 	defaults := (&v1beta1.BrokerConfig{}).GetKafkaPerfJvmOpts() + " -Dsun.net.inetaddr.ttl=5"

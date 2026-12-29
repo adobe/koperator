@@ -101,3 +101,15 @@ func TestKafkaUserSpecValidateAnnotations(t *testing.T) {
 		})
 	}
 }
+
+// The operator creates a certificate for a user unless the user says otherwise. Without a PKI backend for this user it
+// has no annotations to check.
+func TestKafkaUserSpecDefaults(t *testing.T) {
+	t.Parallel()
+	spec := KafkaUserSpec{Annotations: map[string]string{"test-annotation": "test"}}
+	assert.Equal(t, true, spec.GetIfCertShouldBeCreated())
+	assert.Equal(t, nil, spec.ValidateAnnotations())
+
+	spec.CreateCert = new(false)
+	assert.Equal(t, false, spec.GetIfCertShouldBeCreated())
+}

@@ -25,7 +25,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
@@ -41,8 +40,10 @@ const addOperation = "add-broker"
 
 // addFixture is a cluster of brokers 0 and 2 from which broker 1 was removed while one operation added 1 and 2.
 type addFixture struct {
-	client  client.Client
-	cluster *v1beta1.KafkaCluster
+	client    client.Client
+	cluster   *v1beta1.KafkaCluster
+	operation *v1alpha1.CruiseControlOperation
+	pod       *corev1.Pod
 	// inCruiseControl lists the brokers that Cruise Control knows; ccErr makes it unreachable.
 	inCruiseControl []string
 	ccErr           error
@@ -75,14 +76,9 @@ func newAddFixture(t *testing.T, removedState v1beta1.CruiseControlState) *addFi
 		}},
 	}
 	setClusterControllerOwnerRef(operation, cluster)
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "broker-1", Namespace: cluster.Namespace, Labels: brokerTestLabels(cluster.Name, "1")},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	setClusterControllerOwnerRef(pod, cluster)
+	pod := newTestPod(cluster, "1", "broker-1", corev1.PodStatus{Phase: corev1.PodRunning})
 
-	f.client = fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).
-		WithObjects(cluster, operation, pod).WithInterceptorFuncs(interceptor.Funcs{
+	f.client = newInterceptedTestClient(t, interceptor.Funcs{
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 			if _, ok := obj.(*v1alpha1.CruiseControlOperation); ok && f.failDelete {
 				return errors.New("delete failed")
@@ -94,8 +90,8 @@ func newAddFixture(t *testing.T, removedState v1beta1.CruiseControlState) *addFi
 			f.statusUpdates++
 			return c.SubResource(subResource).Update(ctx, obj, opts...)
 		},
-	}).Build()
-	f.cluster = cluster
+	}, cluster, operation, pod)
+	f.cluster, f.operation, f.pod = cluster, operation, pod
 	return f
 }
 
@@ -117,19 +113,12 @@ func (f *addFixture) state(t *testing.T, brokerID string) v1beta1.GracefulAction
 	return f.cluster.Status.BrokersState[brokerID].GracefulActionState
 }
 
-func (f *addFixture) exists(t *testing.T, obj client.Object, name string) bool {
-	t.Helper()
-	err := f.client.Get(context.Background(), client.ObjectKey{Namespace: f.cluster.Namespace, Name: name}, obj)
-	require.NoError(t, client.IgnoreNotFound(err))
-	return err == nil
-}
-
 func (f *addFixture) requireDrainAndNewAdd(t *testing.T) {
 	t.Helper()
 	require.Equal(t, v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulDownscaleRequired}, f.state(t, "1"))
 	require.Equal(t, v1beta1.GracefulActionState{CruiseControlState: v1beta1.GracefulUpscaleRequired}, f.state(t, "2"))
-	require.False(t, f.exists(t, &v1alpha1.CruiseControlOperation{}, addOperation))
-	require.True(t, f.exists(t, &corev1.Pod{}, "broker-1"), "the pod stays until it is drained")
+	requireGone(t, f.client, f.operation)
+	requireExists(t, f.client, f.pod, "the pod stays until it is drained")
 }
 
 var addingStates = []v1beta1.CruiseControlState{
@@ -152,6 +141,18 @@ func TestBrokerRemovedWhileBeingAddedIsDrained(t *testing.T) {
 			require.Equal(t, updates, f.statusUpdates)
 		})
 	}
+}
+
+// A broker in the spec is not a removed one, also if it is being added.
+func TestAdditionOfBrokersInTheSpecGoesOn(t *testing.T) {
+	t.Parallel()
+	f := newAddFixture(t, v1beta1.GracefulUpscaleRunning)
+	f.cluster.Spec.Brokers = append(f.cluster.Spec.Brokers, v1beta1.Broker{Id: 1})
+	require.NoError(t, f.client.Update(t.Context(), f.cluster))
+	require.NoError(t, f.reconcile(t))
+	require.Zero(t, f.statusUpdates)
+	requireExists(t, f.client, f.operation)
+	requireExists(t, f.client, f.pod)
 }
 
 func TestBrokerRemovedWhileBeingAddedAfterAFailedDelete(t *testing.T) {
@@ -177,8 +178,8 @@ func TestBrokerRemovedWhileBeingAddedWaitsForCruiseControl(t *testing.T) {
 	require.ErrorAs(t, err, &notReady)
 	require.Equal(t, v1beta1.GracefulUpscaleRunning, f.state(t, "1").CruiseControlState)
 	require.Equal(t, v1beta1.GracefulUpscaleRunning, f.state(t, "2").CruiseControlState)
-	require.True(t, f.exists(t, &v1alpha1.CruiseControlOperation{}, addOperation))
-	require.True(t, f.exists(t, &corev1.Pod{}, "broker-1"))
+	requireExists(t, f.client, f.operation)
+	requireExists(t, f.client, f.pod)
 
 	f.ccErr = nil
 	require.NoError(t, f.reconcile(t))
@@ -193,8 +194,8 @@ func TestUnknownBrokerRemovedWhileBeingAddedIsDeleted(t *testing.T) {
 	f.inCruiseControl = []string{"0", "2"}
 	require.NoError(t, f.reconcile(t))
 	require.Equal(t, v1beta1.GracefulUpscaleRequired, f.state(t, "2").CruiseControlState)
-	require.False(t, f.exists(t, &v1alpha1.CruiseControlOperation{}, addOperation))
-	require.False(t, f.exists(t, &corev1.Pod{}, "broker-1"))
+	requireGone(t, f.client, f.operation)
+	requireGone(t, f.client, f.pod)
 }
 
 func TestBrokerPutBackWhileItsCancelledAddIsDrained(t *testing.T) {
@@ -202,6 +203,7 @@ func TestBrokerPutBackWhileItsCancelledAddIsDrained(t *testing.T) {
 	ctx := context.Background()
 	f := newAddFixture(t, v1beta1.GracefulUpscaleRunning)
 	require.NoError(t, f.reconcile(t))
+	requireGone(t, f.client, f.operation)
 
 	require.NoError(t, f.client.Get(ctx, client.ObjectKeyFromObject(f.cluster), f.cluster))
 	f.cluster.Spec.Brokers = append(f.cluster.Spec.Brokers, v1beta1.Broker{Id: 1})
@@ -319,15 +321,14 @@ func TestDiskOperationsOfRemovedBrokersAreCancelled(t *testing.T) {
 				setClusterControllerOwnerRef(operation, cluster)
 			}
 			failDelete := tc.wantDeleted
-			c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).
-				WithObjects(cluster, operation).WithInterceptorFuncs(interceptor.Funcs{
+			c := newInterceptedTestClient(t, interceptor.Funcs{
 				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 					if failDelete {
 						return errors.New("delete failed")
 					}
 					return c.Delete(ctx, obj, opts...)
 				},
-			}).Build()
+			}, cluster, operation)
 			reconcile := func() error {
 				require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster))
 				return New(c, c, cluster, &dataKafka{}).cancelDiskOperationsOfRemovedBrokers(context.Background(), logr.Discard())
@@ -340,8 +341,11 @@ func TestDiskOperationsOfRemovedBrokersAreCancelled(t *testing.T) {
 			require.NoError(t, reconcile())
 			require.NoError(t, reconcile())
 
-			err := c.Get(context.Background(), client.ObjectKeyFromObject(operation), &v1alpha1.CruiseControlOperation{})
-			require.Equal(t, tc.wantDeleted, client.IgnoreNotFound(err) == nil && err != nil, "get: %v", err)
+			if tc.wantDeleted {
+				requireGone(t, c, operation)
+			} else {
+				requireExists(t, c, operation)
+			}
 			if tc.wantState == "" {
 				return
 			}

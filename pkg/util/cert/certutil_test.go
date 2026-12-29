@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/pavlo-v-chernykh/keystore-go/v4"
+	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -236,11 +237,33 @@ func TestParseKeyStoreToTLSCertificate(t *testing.T) {
 		keyStore, _ := base64.StdEncoding.DecodeString(test.keyStore)
 		password, _ := base64.StdEncoding.DecodeString(test.password)
 
-		_, err := ParseKeyStoreToTLSCertificate(keyStore, password)
-		if test.succeed && err != nil {
+		cert, err := ParseKeyStoreToTLSCertificate(keyStore, password)
+		switch {
+		case !test.succeed:
+			if err == nil {
+				t.Errorf("testname: %s, error shouldn't be nil", test.testName)
+			}
+		case err != nil:
 			t.Errorf("testname: %s, error should be nil, got: %s", test.testName, err)
-		} else if !test.succeed && err == nil {
-			t.Errorf("testname: %s, error shouldn't be nil", test.testName)
+		case cert.PrivateKey == nil || cert.Leaf == nil || cert.Leaf.Subject.CommonName != "kafka-controller.kafka.mgt.cluster.local":
+			t.Errorf("testname: %s, wrong certificate: %v", test.testName, cert.Leaf)
 		}
 	}
+}
+
+func TestParseTrustStoreToCaChain(t *testing.T) {
+	cert, key, _, err := GenerateTestCert()
+	require.NoError(t, err)
+	store, password, err := GenerateJKSFromByte(cert, key, cert)
+	require.NoError(t, err)
+
+	// The store also has a private key, which is not a trusted certificate.
+	chain, err := ParseTrustStoreToCaChain(store, password)
+	require.NoError(t, err)
+	want, err := DecodeCertificate(cert)
+	require.NoError(t, err)
+	require.Equal(t, []*x509.Certificate{want, want}, chain, "the certificate and its CA are the same here")
+
+	_, err = ParseTrustStoreToCaChain(store, []byte("wrong"))
+	require.Error(t, err)
 }

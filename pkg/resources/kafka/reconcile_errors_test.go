@@ -23,7 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -50,22 +49,20 @@ func TestInvalidStorageConfigEndsThePass(t *testing.T) {
 			written = append(written, obj)
 		}
 	}
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).
-		WithInterceptorFuncs(interceptor.Funcs{
-			Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-				record(obj)
-				return cl.Create(ctx, obj, opts...)
-			},
-			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-				record(obj)
-				return cl.Update(ctx, obj, opts...)
-			},
-			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-				record(obj)
-				return cl.Delete(ctx, obj, opts...)
-			},
-		}).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newInterceptedTestClient(t, interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			record(obj)
+			return cl.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			record(obj)
+			return cl.Update(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			record(obj)
+			return cl.Delete(ctx, obj, opts...)
+		},
+	}, cluster)
 
 	err := New(c, c, cluster, &dataKafka{}).Reconcile(logr.Discard())
 	require.ErrorContains(t, err, "invalid storage config")
@@ -77,21 +74,18 @@ func TestInvalidStorageConfigEndsThePass(t *testing.T) {
 
 func TestFailedClusterIDWriteKeepsItsCause(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	cluster := newRecoveryTestCluster(0)
 	cluster.Spec.KRaftMode = true
 	cluster.Spec.Brokers[0].BrokerConfig.Roles = []string{"controller", "broker"}
 	cause := errors.New("the API server is gone")
-	c := fake.NewClientBuilder().WithScheme(newKafkaTestScheme(t)).WithStatusSubresource(cluster).WithObjects(cluster).
-		WithInterceptorFuncs(interceptor.Funcs{
-			SubResourceUpdate: func(ctx context.Context, cl client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-				if updated, ok := obj.(*v1beta1.KafkaCluster); ok && updated.Status.ClusterID != "" {
-					return cause
-				}
-				return cl.SubResource(subResource).Update(ctx, obj, opts...)
-			},
-		}).Build()
-	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), cluster))
+	c := newInterceptedTestClient(t, interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, cl client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if updated, ok := obj.(*v1beta1.KafkaCluster); ok && updated.Status.ClusterID != "" {
+				return cause
+			}
+			return cl.SubResource(subResource).Update(ctx, obj, opts...)
+		},
+	}, cluster)
 
 	require.ErrorIs(t, New(c, c, cluster, &dataKafka{}).Reconcile(logr.Discard()), cause)
 }

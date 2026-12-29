@@ -62,9 +62,7 @@ func listAllACLs(t *testing.T, cluster *kfake.Cluster) []string {
 
 func TestCreateUserACLs(t *testing.T) {
 	// kfake uses the empty username for an unauthenticated connection.
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
 	var invalid errorfactory.InternalError
 	require.ErrorAs(t, client.CreateUserACLs("invalid", "literal", "CN=reader", "test-topic"), &invalid)
 	require.ErrorAs(t, client.CreateUserACLs("read", "invalid", "CN=reader", "test-topic"), &invalid)
@@ -86,9 +84,7 @@ func TestCreateUserACLs(t *testing.T) {
 }
 
 func TestDeleteUserACLsDeletesOnlyTheGivenACLs(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1), kfake.EnableACLs(), kfake.Superuser("PLAIN", "", ""))
 	const dn = "CN=reader,O=team"
 	grant := v1alpha1.UserTopicGrant{TopicName: "test-topic", AccessType: v1alpha1.KafkaAccessTypeRead}
 	other := v1alpha1.UserTopicGrant{TopicName: "test-topic", AccessType: v1alpha1.KafkaAccessTypeWrite, PatternType: v1alpha1.KafkaPatternTypePrefixed}
@@ -128,9 +124,7 @@ func TestACLDeleteFiltersMatchCreatedACLs(t *testing.T) {
 }
 
 func TestDeleteUserACLsRetriesControllerChange(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	var requests atomic.Int32
 	cluster.ControlKey(int16(kmsg.DeleteACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
@@ -146,9 +140,7 @@ func TestDeleteUserACLsRetriesControllerChange(t *testing.T) {
 }
 
 func TestCreateUserACLsRetriesControllerChange(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(2))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(2))
 	metadata, err := brokerMetadataRequest().RequestWith(t.Context(), client.(*kafkaClient).client)
 	require.NoError(t, err)
 	// kfake starts with node 1 as the controller.
@@ -186,9 +178,7 @@ func TestCreateUserACLsRetriesControllerChange(t *testing.T) {
 }
 
 func TestCreateUserACLsReusesStartupController(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	var metadataReads atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
 		metadataReads.Add(1)
@@ -205,8 +195,7 @@ func TestCreateUserACLsReusesStartupController(t *testing.T) {
 }
 
 func TestACLWriteRefreshesControllerAfterDialFailure(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	client := openTestClient(t, cluster).(*kafkaClient)
 	var metadataReads atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
@@ -227,9 +216,7 @@ func TestACLWriteRefreshesControllerAfterDialFailure(t *testing.T) {
 }
 
 func TestListUserACLsBoundsControllerRetries(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	var requests atomic.Int32
 	cluster.ControlKey(int16(kmsg.DescribeACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
@@ -244,9 +231,7 @@ func TestListUserACLsBoundsControllerRetries(t *testing.T) {
 }
 
 func TestListUserACLsFlattensBrokerResponse(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.DescribeACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DescribeACLsResponse)
 		resp.Resources = []kmsg.DescribeACLsResponseResource{
@@ -278,9 +263,7 @@ func TestListUserACLsFlattensBrokerResponse(t *testing.T) {
 }
 
 func TestDeleteUserACLsDoesNotReplayLostReply(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	// Warm the broker connection before injecting a lost reply.
 	_, _, err := client.PartitionHealth()
 	require.NoError(t, err)
@@ -300,9 +283,7 @@ func TestDeleteUserACLsDoesNotReplayLostReply(t *testing.T) {
 }
 
 func TestDeleteUserACLsWithoutAuthorizer(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.DeleteACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DeleteACLsResponse)
 		resp.Results = []kmsg.DeleteACLsResponseResult{{ErrorCode: kerr.SecurityDisabled.Code}}
@@ -312,9 +293,7 @@ func TestDeleteUserACLsWithoutAuthorizer(t *testing.T) {
 }
 
 func TestDeleteUserACLsReturnsMatchingACLError(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.DeleteACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DeleteACLsResponse)
 		resp.Results = []kmsg.DeleteACLsResponseResult{{
@@ -326,9 +305,7 @@ func TestDeleteUserACLsReturnsMatchingACLError(t *testing.T) {
 }
 
 func TestCreateUserACLsRetriesOnlyRejectedBindings(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(1))
 	requests := make(chan []kmsg.CreateACLsRequestCreation, 3)
 	var reads atomic.Int32
 	cluster.ControlKey(int16(kmsg.CreateACLs), func(req kmsg.Request) (kmsg.Response, error, bool) {

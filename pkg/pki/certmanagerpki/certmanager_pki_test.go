@@ -20,8 +20,12 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
@@ -86,14 +90,50 @@ func newPreCreatedSecret() *corev1.Secret {
 	return secret
 }
 
+// The CA in the namespace of cert-manager goes only when the operator created it.
 func TestFinalizePKI(t *testing.T) {
-	manager, err := newMock(newMockCluster())
-	if err != nil {
-		t.Error("Expected no error during initialization, got:", err)
-	}
+	ctx := context.Background()
+	server := client.ObjectKey{Namespace: testNamespace, Name: "test-server-certificate"}
+	controller := client.ObjectKey{Namespace: testNamespace, Name: "test-controller"}
+	user := client.ObjectKey{Namespace: testNamespace, Name: "test-user"}
+	ca := client.ObjectKey{Namespace: "cert-manager", Name: "test-ca-certificate"}
 
-	if err := manager.FinalizePKI(context.Background()); err != nil {
-		t.Error("Expected no error on finalize, got:", err)
+	for name, tc := range map[string]struct {
+		change func(*v1beta1.SSLSecrets)
+		kept   []client.ObjectKey
+	}{
+		"CA of the operator":  {func(*v1beta1.SSLSecrets) {}, []client.ObjectKey{user}},
+		"issuer of the user":  {func(s *v1beta1.SSLSecrets) { s.IssuerRef = &cmmeta.IssuerReference{Name: "own"} }, []client.ObjectKey{user, ca}},
+		"secrets of the user": {func(s *v1beta1.SSLSecrets) { s.Create = false }, []client.ObjectKey{server, controller, user, ca}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cluster := newMockCluster()
+			tc.change(cluster.Spec.ListenersConfig.SSLSecrets)
+			manager, err := newMock(cluster)
+			require.NoError(t, err)
+			for _, key := range []client.ObjectKey{server, controller, user, ca} {
+				meta := metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}
+				require.NoError(t, manager.client.Create(ctx, &certv1.Certificate{ObjectMeta: meta}))
+				require.NoError(t, manager.client.Create(ctx, &corev1.Secret{ObjectMeta: meta}))
+			}
+
+			require.NoError(t, manager.FinalizePKI(ctx))
+			require.NoError(t, manager.FinalizePKI(ctx), "a second run finds nothing to delete")
+
+			var certificates certv1.CertificateList
+			var secrets corev1.SecretList
+			require.NoError(t, manager.client.List(ctx, &certificates))
+			require.NoError(t, manager.client.List(ctx, &secrets))
+			var keptCertificates, keptSecrets []client.ObjectKey
+			for i := range certificates.Items {
+				keptCertificates = append(keptCertificates, client.ObjectKeyFromObject(&certificates.Items[i]))
+			}
+			for i := range secrets.Items {
+				keptSecrets = append(keptSecrets, client.ObjectKeyFromObject(&secrets.Items[i]))
+			}
+			require.ElementsMatch(t, tc.kept, keptCertificates)
+			require.ElementsMatch(t, tc.kept, keptSecrets)
+		})
 	}
 }
 
@@ -144,6 +184,9 @@ func TestReconcilePKI(t *testing.T) {
 	if err := manager.ReconcilePKI(ctx, make(map[string]v1beta1.ListenerStatusList)); err != nil {
 		t.Error("Expected successful reconcile, got:", err)
 	}
+	var issuers certv1.ClusterIssuerList
+	require.NoError(t, manager.client.List(ctx, &issuers))
+	require.Empty(t, issuers.Items, "the user brings an issuer")
 
 	cluster.Spec.ListenersConfig.SSLSecrets.Create = false
 	manager, err = newMock(cluster)

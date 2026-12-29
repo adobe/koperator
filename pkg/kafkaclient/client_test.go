@@ -35,9 +35,7 @@ import (
 )
 
 func TestOpen(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	_, client := openFakeKafka(t, kfake.NumBrokers(1))
 	require.Equal(t, 1, client.NumBrokers())
 	require.Equal(t, []int32{0}, client.(*kafkaClient).brokers)
 }
@@ -56,16 +54,20 @@ func TestOpenUnreachable(t *testing.T) {
 
 func TestOpenBoundsProtocolNegotiation(t *testing.T) {
 	t.Parallel()
-	// Accept connections in the kernel without replying to any Kafka requests.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, listener.Close()) })
-
-	client := New(&KafkaConfig{BrokerURI: listener.Addr().String()})
-	start := time.Now()
-	var unreachable errorfactory.BrokersUnreachable
-	require.ErrorAs(t, client.Open(t.Context()), &unreachable)
-	require.Less(t, time.Since(start), 8*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		cluster, client, dial := newTimedKafka(t, 0, kfake.NumBrokers(1))
+		release := make(chan struct{})
+		defer close(release)
+		// Accept connections, but do not answer the first request.
+		cluster.ControlKey(int16(kmsg.ApiVersions), func(kmsg.Request) (kmsg.Response, error, bool) {
+			<-release
+			return nil, nil, false
+		})
+		started := time.Now()
+		var unreachable errorfactory.BrokersUnreachable
+		require.ErrorAs(t, client.open(t.Context(), kgo.Dialer(dial)), &unreachable)
+		require.Equal(t, kafkaStartupTimeout, time.Since(started))
+	})
 }
 
 // Each case gives the time that the first and the second connection need to answer.
@@ -204,8 +206,7 @@ func TestGetTopicCancellation(t *testing.T) {
 }
 
 func TestOpenRequiresReachableAdvertisedController(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := int32(listener.Addr().(*net.TCPAddr).Port)
@@ -224,8 +225,7 @@ func TestOpenRequiresReachableAdvertisedController(t *testing.T) {
 }
 
 func TestOpenRetriesControllerMetadataRead(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(2))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(2))
 	var metadataReads, controllerReads atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
@@ -242,8 +242,7 @@ func TestOpenRetriesControllerMetadataRead(t *testing.T) {
 }
 
 func TestOpenRediscoversAnUnreachableController(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -267,8 +266,7 @@ func TestOpenRediscoversAnUnreachableController(t *testing.T) {
 }
 
 func TestOpenRejectsIncompleteControllerReply(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	var requests atomic.Int32
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
@@ -284,8 +282,7 @@ func TestOpenRejectsIncompleteControllerReply(t *testing.T) {
 }
 
 func TestOpenTLSDoesNotFallBackToPlaintext(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	client := New(&KafkaConfig{BrokerURI: cluster.ListenAddrs()[0], UseSSL: true, OperationTimeout: 1})
 	var unreachable errorfactory.BrokersUnreachable
 	require.ErrorAs(t, client.Open(t.Context()), &unreachable)
@@ -293,8 +290,7 @@ func TestOpenTLSDoesNotFallBackToPlaintext(t *testing.T) {
 }
 
 func TestOpenWithoutBrokerMetadata(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
 		return req.ResponseKind(), nil, true
@@ -307,8 +303,7 @@ func TestOpenWithoutBrokerMetadata(t *testing.T) {
 }
 
 func TestOpenWithoutControllerMetadata(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	broker := testBrokerMetadata(t, cluster)
 	cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		cluster.KeepControl()
@@ -325,9 +320,7 @@ func TestOpenWithoutControllerMetadata(t *testing.T) {
 }
 
 func TestCloseAndReopen(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	_, client := openFakeKafka(t, kfake.NumBrokers(1))
 	require.NoError(t, client.Close())
 	_, _, err := client.PartitionHealth()
 	require.Error(t, err)
@@ -338,9 +331,7 @@ func TestCloseAndReopen(t *testing.T) {
 
 // One client is used for a whole reconcile, which can restart any of the brokers.
 func TestClientSurvivesTheRestartOfEachBroker(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(3), kfake.SeedTopics(3, "topic"))
-	t.Cleanup(cluster.Close)
-	client := openTestClient(t, cluster)
+	cluster, client := openFakeKafka(t, kfake.NumBrokers(3), kfake.SeedTopics(3, "topic"))
 	started := time.Now()
 	for id := range int32(3) {
 		require.NoError(t, cluster.RemoveNode(id))
@@ -393,8 +384,7 @@ func TestClientDoesNotWaitForeverForAFrozenBroker(t *testing.T) {
 }
 
 func TestActiveController(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	supportKRaftRequests(cluster)
 	client := openTestClient(t, cluster)
 	id, err := client.ActiveController(false)
@@ -420,8 +410,7 @@ func TestActiveController(t *testing.T) {
 }
 
 func TestUnregisterBroker(t *testing.T) {
-	cluster := kfake.MustCluster(kfake.NumBrokers(1))
-	t.Cleanup(cluster.Close)
+	cluster := newFakeKafka(t, kfake.NumBrokers(1))
 	supportKRaftRequests(cluster)
 	client := openTestClient(t, cluster)
 	for _, tc := range []struct{ answer, want error }{

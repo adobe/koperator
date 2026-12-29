@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
@@ -813,4 +814,44 @@ func TestRemovedBrokerCapacityFromPVCs(t *testing.T) {
 			"/data-b/kafka": "32212",
 		}, disks["1"])
 	})
+}
+
+// The operator waits for the secret that it generates. A wrong secret of the user is an error.
+func TestClientSecret(t *testing.T) {
+	complete := map[string][]byte{v1alpha1.TLSJKSKeyStore: []byte("k"), v1alpha1.TLSJKSTrustStore: []byte("t"), v1alpha1.PasswordKey: []byte("p")}
+	const generated, own = "kafka-controller", "own-secret"
+	for name, tc := range map[string]struct {
+		custom  bool
+		secrets map[string]map[string][]byte
+		uses    string
+		waits   bool
+	}{
+		"generated":           {secrets: map[string]map[string][]byte{generated: complete}, uses: generated},
+		"not generated yet":   {waits: true},
+		"generated later":     {secrets: map[string]map[string][]byte{generated: nil}, waits: true},
+		"own":                 {custom: true, secrets: map[string]map[string][]byte{generated: complete, own: complete}, uses: own},
+		"own is missing":      {custom: true, secrets: map[string]map[string][]byte{generated: complete}},
+		"own is not complete": {custom: true, secrets: map[string]map[string][]byte{generated: complete, own: nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"}}
+			if tc.custom {
+				cluster.Spec.ClientSSLCertSecret = &corev1.LocalObjectReference{Name: own}
+			}
+			builder := fake.NewClientBuilder()
+			for name, data := range tc.secrets {
+				builder.WithObjects(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "kafka"}, Data: data})
+			}
+
+			secret, err := New(builder.Build(), cluster, nil).getClientSecret()
+			if tc.uses == "" {
+				require.Equal(t, tc.waits, errors.As(err, &errorfactory.ResourceNotReady{}), "got: %v", err)
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.uses, secret.Name)
+			require.Equal(t, tc.uses, generateVolumesForSSL(cluster)[0].Secret.SecretName)
+		})
+	}
 }

@@ -531,10 +531,78 @@ func TestCheckKafkaTopicExist(t *testing.T) {
 				t.Errorf("err should be nil, got: %s", err)
 			}
 
+			require.Len(t, fieldErrorList, len(testCase.expectedErrors))
 			for _, err := range testCase.expectedErrors {
 				if !strings.Contains(fieldErrorList.ToAggregate().Error(), err) {
 					t.Errorf("missing error: %s from: %s", err, fieldErrorList.ToAggregate().Error())
 				}
+			}
+		})
+	}
+}
+
+// The topic is not valid, so each case passes only because of the deletion.
+func TestValidateTopicDuringDeletion(t *testing.T) {
+	ctx := t.Context()
+	cluster := newMockCluster()
+	cluster.Finalizers = []string{"example.com/test"}
+	c, _, newKafka := newMockClients(cluster)
+	validator := KafkaTopicValidator{Client: c, NewKafkaFromCluster: newKafka}
+
+	topic := newMockTopic()
+	topic.SetDeletionTimestamp(new(metav1.Now()))
+	rejected, err := validator.validateKafkaTopic(ctx, logr.Discard(), topic, true)
+	require.NoError(t, err)
+	require.Empty(t, rejected, "the topic and its cluster go away")
+
+	require.NoError(t, c.Create(ctx, cluster))
+	rejected, err = validator.validateKafkaTopic(ctx, logr.Discard(), newMockTopic(), true)
+	require.NoError(t, err)
+	require.NotEmpty(t, rejected)
+
+	require.NoError(t, c.Delete(ctx, cluster))
+	rejected, err = validator.validateKafkaTopic(ctx, logr.Discard(), newMockTopic(), true)
+	require.NoError(t, err)
+	require.Empty(t, rejected, "the cluster is marked for deletion")
+}
+
+// Two KafkaTopic resources must not manage the same topic of the same cluster.
+func TestTopicOfAnotherResource(t *testing.T) {
+	const here, elsewhere = "test-namespace", "other-namespace"
+	for name, tc := range map[string]struct {
+		namespace string
+		cluster   v1alpha1.ClusterReference
+		remote    bool
+		rejected  bool
+	}{
+		"same namespace":                         {namespace: here, cluster: v1alpha1.ClusterReference{Name: "test-cluster"}, rejected: true},
+		"another namespace":                      {namespace: elsewhere, cluster: v1alpha1.ClusterReference{Name: "test-cluster", Namespace: here}, rejected: true},
+		"another cluster":                        {namespace: here, cluster: v1alpha1.ClusterReference{Name: "other-cluster"}},
+		"cluster of another namespace":           {namespace: here, cluster: v1alpha1.ClusterReference{Name: "test-cluster", Namespace: elsewhere}},
+		"cluster and topic in another namespace": {namespace: elsewhere, cluster: v1alpha1.ClusterReference{Name: "test-cluster"}},
+		"managed by the cluster registry":        {namespace: here, cluster: v1alpha1.ClusterReference{Name: "test-cluster"}, remote: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cluster := newMockCluster()
+			c, _, newKafka := newMockClients(cluster)
+			other := newMockTopic()
+			other.Name, other.Namespace, other.Spec.ClusterRef = "other-resource", tc.namespace, tc.cluster
+			if tc.remote {
+				other.Annotations = map[string]string{clusterregv1alpha1.OwnershipAnnotation: "id"}
+			}
+			require.NoError(t, c.Create(t.Context(), cluster))
+			require.NoError(t, c.Create(t.Context(), other))
+
+			topic := newMockTopic()
+			topic.Spec.Partitions, topic.Spec.ReplicationFactor = 1, 1
+			topic.Spec.ClusterRef.Namespace = "" // the namespace of the topic
+			validator := KafkaTopicValidator{Client: c, NewKafkaFromCluster: newKafka}
+			rejected, err := validator.validateKafkaTopic(t.Context(), logr.Discard(), topic, false)
+			require.NoError(t, err)
+			if tc.rejected {
+				require.ErrorContains(t, rejected.ToAggregate(), "already referencing")
+			} else {
+				require.Empty(t, rejected)
 			}
 		})
 	}
@@ -582,36 +650,6 @@ func TestValidateTopic(t *testing.T) {
 
 	// set a valid replication factor
 	topic.Spec.ReplicationFactor = 1
-
-	// test topic marked for deletion
-	now := metav1.Now()
-	topic.SetDeletionTimestamp(&now)
-	fieldErrorList, err = kafkaTopicValidator.validateKafkaTopic(context.Background(), logr.Discard(), topic, true)
-	if err != nil {
-		t.Errorf("err should be nil, got: %s", err)
-	}
-	if len(fieldErrorList) != 0 {
-		t.Error("Expected allowed due to topic marked for deletion")
-	}
-	// remove deletion timestamp
-	topic.SetDeletionTimestamp(nil)
-
-	// test cluster marked for deletion
-	cluster.SetDeletionTimestamp(&now)
-
-	fieldErrorList, err = kafkaTopicValidator.validateKafkaTopic(context.Background(), logr.Discard(), topic, true)
-	if err != nil {
-		t.Errorf("err should be nil, got: %s", err)
-	}
-	if len(fieldErrorList) != 0 {
-		t.Error("Expected allowed due to cluster marked for deletion")
-	}
-
-	// remove deletion timestamp from cluster
-	cluster.SetDeletionTimestamp(nil)
-	if err := kafkaTopicValidator.Client.Update(context.TODO(), cluster); err != nil {
-		t.Error("Expected no error, got:", err)
-	}
 
 	// test no rejection reasons
 	fieldErrorList, err = kafkaTopicValidator.validateKafkaTopic(context.Background(), logr.Discard(), topic, true)

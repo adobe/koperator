@@ -302,16 +302,37 @@ func expectExecutionResult(scaler *mocks.MockCruiseControlScaler, mode string, r
 	}
 }
 
-func TestCruiseControlOperationWatchIgnoresStopHistory(t *testing.T) {
-	before := &v1alpha1.CruiseControlOperation{Status: v1alpha1.CruiseControlOperationStatus{
-		CurrentTask: &v1alpha1.CruiseControlTask{Operation: v1alpha1.OperationRemoveBroker, State: v1beta1.CruiseControlTaskInExecution},
-	}}
-	deleting := before.DeepCopy()
-	deleting.DeletionTimestamp = &metav1.Time{Time: time.Now()}
-	require.True(t, cruiseControlOperationUpdated(event.UpdateEvent{ObjectOld: before, ObjectNew: deleting}))
-	withHistory := deleting.DeepCopy()
-	withHistory.Status.FailedTasks = []v1alpha1.CruiseControlTask{{Operation: v1alpha1.OperationStopExecution}}
-	require.False(t, cruiseControlOperationUpdated(event.UpdateEvent{ObjectOld: deleting, ObjectNew: withHistory}))
+func TestCruiseControlOperationWatch(t *testing.T) {
+	type operation = v1alpha1.CruiseControlOperation
+	deleted := func(o *operation) { o.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)} }
+	completed := func(o *operation) { o.Status.CurrentTask.State = v1beta1.CruiseControlTaskCompleted }
+	for _, tc := range []struct {
+		name   string
+		before func(*operation)
+		change func(*operation)
+		want   bool
+	}{
+		{name: "deleted", change: deleted, want: true},
+		{name: "deleted after it completed", before: completed, change: deleted, want: true},
+		{name: "completed", change: completed},
+		{name: "paused", change: func(o *operation) { o.Labels = map[string]string{v1alpha1.PauseLabel: v1alpha1.True} }, want: true},
+		{name: "new spec", change: func(o *operation) { o.Generation++ }, want: true},
+		{name: "stop history", before: deleted, change: func(o *operation) {
+			o.Status.FailedTasks = []v1alpha1.CruiseControlTask{{Operation: v1alpha1.OperationStopExecution}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := &operation{Status: v1alpha1.CruiseControlOperationStatus{
+				CurrentTask: &v1alpha1.CruiseControlTask{Operation: v1alpha1.OperationRemoveBroker, State: v1beta1.CruiseControlTaskInExecution},
+			}}
+			if tc.before != nil {
+				tc.before(before)
+			}
+			after := before.DeepCopy()
+			tc.change(after)
+			require.Equal(t, tc.want, cruiseControlOperationUpdated(event.UpdateEvent{ObjectOld: before, ObjectNew: after}))
+		})
+	}
 }
 
 func assertStopBackoffAndCompletion(t *testing.T, ctx context.Context, r *CruiseControlOperationReconciler, store client.Client,

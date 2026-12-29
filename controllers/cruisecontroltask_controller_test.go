@@ -17,6 +17,7 @@ package controllers
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -801,13 +802,14 @@ func TestReconcileRestartsRemovalWhoseOperationIsMissing(t *testing.T) {
 func TestGetActiveTasksFromClusterSkipsRemovalOfWhatIsInSpec(t *testing.T) {
 	t.Parallel()
 	volumes := map[string]v1beta1.VolumeState{}
-	for _, mountPath := range []string{"/kept", "/now-emptydir", "/removed"} {
+	for _, mountPath := range []string{"/kept", "/kept-without-pvc-spec", "/now-emptydir", "/removed"} {
 		volumes[mountPath] = v1beta1.VolumeState{CruiseControlVolumeState: v1beta1.GracefulDiskRemovalRunning}
 	}
 	cluster := &v1beta1.KafkaCluster{
 		Spec: v1beta1.KafkaClusterSpec{
 			BrokerConfigGroups: map[string]v1beta1.BrokerConfig{"default": {StorageConfigs: []v1beta1.StorageConfig{
 				{MountPath: "/kept", PvcSpec: &corev1.PersistentVolumeClaimSpec{}},
+				{MountPath: "/kept-without-pvc-spec"},
 				{MountPath: "/now-emptydir", EmptyDir: &corev1.EmptyDirVolumeSource{}},
 			}}},
 			Brokers: []v1beta1.Broker{{Id: 0, BrokerConfigGroup: "default"}},
@@ -851,4 +853,50 @@ func TestGetActiveTasksFromClusterAddsNoBrokerOutsideSpec(t *testing.T) {
 	tasks := getActiveTasksFromCluster(cluster).GetActiveTasksByOp(banzaiv1alpha1.OperationAddBroker)
 	require.Len(t, tasks, 1)
 	require.Equal(t, "0", tasks[0].BrokerID)
+}
+
+// A drain that did not succeed must never be recorded as succeeded: then the broker or disk would be deleted with its data.
+func TestCruiseControlTaskFromResult(t *testing.T) {
+	t.Parallel()
+	operation := func(state v1beta1.CruiseControlUserTaskState, policy banzaiv1alpha1.ErrorPolicyType, paused bool) *banzaiv1alpha1.CruiseControlOperation {
+		return &banzaiv1alpha1.CruiseControlOperation{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{banzaiv1alpha1.PauseLabel: strconv.FormatBool(paused)}},
+			Spec:       banzaiv1alpha1.CruiseControlOperationSpec{ErrorPolicy: policy},
+			Status:     banzaiv1alpha1.CruiseControlOperationStatus{CurrentTask: &banzaiv1alpha1.CruiseControlTask{State: state}},
+		}
+	}
+	const (
+		retry  = banzaiv1alpha1.ErrorPolicyRetry
+		ignore = banzaiv1alpha1.ErrorPolicyIgnore
+	)
+	for state, missing := range map[string]struct {
+		operation banzaiv1alpha1.CruiseControlTaskOperation
+		want      string
+	}{
+		"GracefulUpscale":       {banzaiv1alpha1.OperationAddBroker, "Succeeded"},
+		"GracefulDownscale":     {banzaiv1alpha1.OperationRemoveBroker, "Required"},
+		"GracefulDiskRemoval":   {banzaiv1alpha1.OperationRemoveDisks, "Required"},
+		"GracefulDiskRebalance": {banzaiv1alpha1.OperationRebalance, "Succeeded"},
+	} {
+		for _, tc := range []struct {
+			operation *banzaiv1alpha1.CruiseControlOperation
+			want      string
+		}{
+			{nil, missing.want},
+			{operation("", retry, false), "Scheduled"},
+			{operation(v1beta1.CruiseControlTaskActive, retry, false), "Running"},
+			{operation(v1beta1.CruiseControlTaskInExecution, retry, false), "Running"},
+			{operation(v1beta1.CruiseControlTaskCompleted, retry, false), "Succeeded"},
+			{operation(v1beta1.CruiseControlTaskCompletedWithError, retry, false), "CompletedWithError"},
+			{operation(v1beta1.CruiseControlTaskCompletedWithError, retry, true), "Paused"},
+			{operation(v1beta1.CruiseControlTaskCompletedWithError, ignore, false), "Succeeded"},
+		} {
+			task := &CruiseControlTask{Operation: missing.operation, CruiseControlOperationReference: &corev1.LocalObjectReference{Name: "operation"}}
+			task.FromResult(tc.operation)
+			require.Equal(t, state+tc.want, string(task.BrokerState)+string(task.VolumeState))
+			// The next pass creates a new operation for what is required.
+			require.Equal(t, tc.want == "Required", task.CruiseControlOperationReference == nil)
+			require.Equal(t, tc.want == "Required", task.IsRequired())
+		}
+	}
 }

@@ -851,4 +851,15 @@ func TestParkedBrokerRestartsIndependentOfIntent(t *testing.T) {
 	if r.isPodTainted(logr.Discard(), cleanCur) {
 		t.Error("expected a non-parked broker to not be tainted")
 	}
+
+	for name, selector := range map[string]*metav1.LabelSelector{
+		"no selector":      nil,
+		"empty selector":   {},
+		"invalid selector": {MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "taint", Operator: "unknown"}}},
+	} {
+		r.KafkaCluster.Spec.TaintedBrokersSelector = selector
+		if r.isPodTainted(logr.Discard(), current) {
+			t.Errorf("%s: must not restart any broker", name)
+		}
+	}
 }
