@@ -1249,69 +1249,42 @@ func getListenerSSLCertSecret(client client.Reader, commonSpec banzaiv1beta1.Com
 	return serverSecret, nil
 }
 
+// getServerPasswordKeysAndUsers returns the keystore password of each SSL listener, and the names in the certificates of
+// the listeners that the brokers and the operator use. With ACLs, these names must be superusers.
 func (r *Reconciler) getServerPasswordKeysAndUsers() (map[string]string, []string, error) {
-	// pair contains the listenerName and the corresponding  JKS cert password
-	pair := make(map[string]string)
-
-	var CNList []string
-	// globKeyPass contains the generated ssl keystore password.
-	var globKeyPass string
-	var err error
-	serverSecret := &corev1.Secret{}
-	for _, iListener := range r.KafkaCluster.Spec.ListenersConfig.InternalListeners {
-		if iListener.Type == banzaiv1beta1.SecurityProtocolSSL {
-			// This implementation logic gets the generated ssl secret only once even
-			// if multiple listener use the generated one, because they share the same.
-			if globKeyPass == "" || iListener.GetServerSSLCertSecretName() != "" {
-				// get the appropriate secret: the generated as default or the custom if its specified
-				serverSecret, err = getListenerSSLCertSecret(r.Client, iListener.CommonListenerSpec, r.KafkaCluster.Name, r.KafkaCluster.Namespace)
-				if err != nil {
-					return nil, nil, err
-				}
-
-				pair[iListener.Name] = string(serverSecret.Data[v1alpha1.PasswordKey])
+	passwords := make(map[string]string)
+	var users []string
+	for _, listener := range r.KafkaCluster.Spec.ListenersConfig.InternalListeners {
+		if listener.Type != banzaiv1beta1.SecurityProtocolSSL {
+			continue
+		}
+		secret, err := getListenerSSLCertSecret(r.Client, listener.CommonListenerSpec, r.KafkaCluster.Name, r.KafkaCluster.Namespace)
+		if err != nil {
+			return nil, nil, err
+		}
+		password := secret.Data[v1alpha1.PasswordKey]
+		passwords[listener.Name] = string(password)
+		if listener.UsedForControllerCommunication || listener.UsedForInnerBrokerCommunication {
+			tlsCert, err := certutil.ParseKeyStoreToTLSCertificate(secret.Data[v1alpha1.TLSJKSKeyStore], password)
+			if err != nil {
+				return nil, nil, errors.WrapIfWithDetails(err, "failed to decode certificate", "secretName", secret.Name)
 			}
-
-			// Set the globKeyPass if there is no custom server cert present
-			if r.KafkaCluster.Spec.ListenersConfig.SSLSecrets != nil && iListener.GetServerSSLCertSecretName() == "" {
-				if globKeyPass == "" {
-					globKeyPass = string(serverSecret.Data[v1alpha1.PasswordKey])
-				}
-				pair[iListener.Name] = globKeyPass
-			}
-			// We need to grab names for servers and client in case user is enabling ACLs
-			// That way we can continue to manage topics and users
-			// We put these Common Names from certificates into the superusers kafka broker config
-			if iListener.UsedForControllerCommunication || iListener.UsedForInnerBrokerCommunication {
-				tlsCert, err := certutil.ParseKeyStoreToTLSCertificate(serverSecret.Data[v1alpha1.TLSJKSKeyStore], serverSecret.Data[v1alpha1.PasswordKey])
-				if err != nil {
-					return nil, nil, errors.WrapIfWithDetails(err, fmt.Sprintf("failed to decode certificate, secretName: %s", serverSecret.Name))
-				}
-				CNList = append(CNList, tlsCert.Leaf.Subject.String())
-			}
+			users = append(users, tlsCert.Leaf.Subject.String())
 		}
 	}
-	// Same as at the internalListeners except we dont need to collect Common Names from certificates.
-	for _, eListener := range r.KafkaCluster.Spec.ListenersConfig.ExternalListeners {
-		if eListener.Type == banzaiv1beta1.SecurityProtocolSSL {
-			if globKeyPass == "" || eListener.GetServerSSLCertSecretName() != "" {
-				serverSecret, err = getListenerSSLCertSecret(r.Client, eListener.CommonListenerSpec, r.KafkaCluster.Name, r.KafkaCluster.Namespace)
-				if err != nil {
-					return nil, nil, err
-				}
-				pair[eListener.Name] = string(serverSecret.Data[v1alpha1.PasswordKey])
-			}
-
-			if r.KafkaCluster.Spec.ListenersConfig.SSLSecrets != nil && eListener.GetServerSSLCertSecretName() == "" {
-				if globKeyPass == "" {
-					globKeyPass = string(serverSecret.Data[v1alpha1.PasswordKey])
-				}
-				pair[eListener.Name] = globKeyPass
-			}
+	for _, listener := range r.KafkaCluster.Spec.ListenersConfig.ExternalListeners {
+		if listener.Type != banzaiv1beta1.SecurityProtocolSSL {
+			continue
 		}
+		secret, err := getListenerSSLCertSecret(r.Client, listener.CommonListenerSpec, r.KafkaCluster.Name, r.KafkaCluster.Namespace)
+		if err != nil {
+			return nil, nil, err
+		}
+		passwords[listener.Name] = string(secret.Data[v1alpha1.PasswordKey])
 	}
-	return pair, CNList, nil
+	return passwords, users, nil
 }
+
 func (r *Reconciler) getPasswordKeysAndSuperUsers() (clientPass string, serverPasses map[string]string, superUsers []string, err error) {
 	serverPasses, superUsers, err = r.getServerPasswordKeysAndUsers()
 	if err != nil {
