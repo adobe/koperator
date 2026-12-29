@@ -200,9 +200,7 @@ func (r *Reconciler) noDataLeft(ctx context.Context, brokerID string, pod *corev
 // brokerPVCs reads all PVCs with the labels of the broker from the API server.
 func (r *Reconciler) brokerPVCs(ctx context.Context, brokerID string) ([]corev1.PersistentVolumeClaim, error) {
 	var pvcs corev1.PersistentVolumeClaimList
-	if err := r.DirectClient.List(ctx, &pvcs, client.InNamespace(r.KafkaCluster.Namespace), client.MatchingLabels(
-		apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name), map[string]string{banzaiv1beta1.BrokerIdLabelKey: brokerID}),
-	)); err != nil {
+	if err := r.DirectClient.List(ctx, &pvcs, client.InNamespace(r.KafkaCluster.Namespace), client.MatchingLabels(kafkautils.LabelsForBrokerID(r.KafkaCluster.Name, brokerID))); err != nil {
 		return nil, errors.WrapIfWithDetails(err, "could not list pvcs for broker", "id", brokerID)
 	}
 	return pvcs.Items, nil
@@ -509,10 +507,10 @@ func (r *Reconciler) forgetDeletedDisks(ctx context.Context, brokerID string, pv
 	desiredPvcs []*corev1.PersistentVolumeClaim, log logr.Logger) error {
 	known := make(map[string]bool, len(pvcs)+len(desiredPvcs))
 	for i := range pvcs {
-		known[pvcs[i].Annotations[kafkautils.MountPathAnnotationKey]] = true
+		known[mountPathOf(&pvcs[i])] = true
 	}
 	for _, pvc := range desiredPvcs {
-		known[pvc.Annotations[kafkautils.MountPathAnnotationKey]] = true
+		known[mountPathOf(pvc)] = true
 	}
 	var missing []string
 	for mountPath, state := range r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.VolumeStates {
@@ -528,7 +526,7 @@ func (r *Reconciler) forgetDeletedDisks(ctx context.Context, brokerID string, pv
 		return err
 	}
 	for i := range current {
-		mount := current[i].Annotations[kafkautils.MountPathAnnotationKey]
+		mount := mountPathOf(&current[i])
 		// A PVC without the annotation can belong to any of the disks.
 		if mount == "" {
 			return nil

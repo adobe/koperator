@@ -120,7 +120,7 @@ func TestClusterServiceSelectsOnlyBrokers(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
 				Spec:       v1beta1.KafkaClusterSpec{KRaftMode: test.kRaft},
 			})
-			svc, ok := r.clusterService(logr.Discard(), listener, v1beta1.IngressConfig{}, "", "").(*corev1.Service)
+			svc, ok := r.clusterService(listener, "").(*corev1.Service)
 			require.True(t, ok)
 			require.Equal(t, test.selector, svc.Spec.Selector)
 		})
@@ -134,9 +134,9 @@ func TestServicesUseTheDefaultAnyCastPort(t *testing.T) {
 	r := New(nil, &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"}})
 	for name, service := range map[string]func() runtime.Object{
 		"cluster": func() runtime.Object {
-			return r.clusterService(logr.Discard(), listener, v1beta1.IngressConfig{}, "", "")
+			return r.clusterService(listener, "")
 		},
-		"broker": func() runtime.Object { return r.brokerService(logr.Discard(), 0, listener) },
+		"broker": func() runtime.Object { return r.brokerService(0, listener) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, ok := service().(*corev1.Service)

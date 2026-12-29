@@ -40,7 +40,7 @@ func (r *Reconciler) podDisruptionBudget(log logr.Logger, extListener v1beta1.Ex
 	eListenerLabelName := util.ConstructEListenerLabelName(ingressConfigName, extListener.Name)
 
 	var deploymentName = util.GenerateEnvoyResourceName(envoyutils.EnvoyDeploymentName, envoyutils.EnvoyDeploymentNameWithScope,
-		extListener, ingressConfig, ingressConfigName, r.KafkaCluster.GetName())
+		extListener, ingressConfigName, r.KafkaCluster.GetName())
 
 	pdbConfig := r.KafkaCluster.Spec.EnvoyConfig.GetDistruptionBudget()
 

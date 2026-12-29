@@ -2995,6 +2995,7 @@ func TestReconcileKRaftBootstrapRequiresOwnedConfiguredController(t *testing.T) 
 		name             string
 		ownerUID         types.UID
 		podBrokerID      string
+		bootstrapped     bool
 		wantBootstrapped bool
 		wantFormatFlag   string
 	}{
@@ -3016,6 +3017,14 @@ func TestReconcileKRaftBootstrapRequiresOwnedConfiguredController(t *testing.T) 
 			name:             "bootstraps when an owned configured controller pod is ready",
 			ownerUID:         types.UID("cluster-uid"),
 			podBrokerID:      "1",
+			wantBootstrapped: true,
+			wantFormatFlag:   "--no-initial-controllers",
+		},
+		{
+			name:             "forms no second quorum when no controller pod is ready",
+			ownerUID:         types.UID("cluster-uid"),
+			podBrokerID:      "2",
+			bootstrapped:     true,
 			wantBootstrapped: true,
 			wantFormatFlag:   "--no-initial-controllers",
 		},
@@ -3042,7 +3051,7 @@ func TestReconcileKRaftBootstrapRequiresOwnedConfiguredController(t *testing.T) 
 			}
 			cluster.Spec.Brokers[2].BrokerConfig.Roles = []string{v1beta1.BrokerNodeProcessRole}
 			cluster.Status.ClusterID = "kraft-cluster-id"
-			cluster.Status.KRaftDynamicQuorumBootstrapped = false
+			cluster.Status.KRaftDynamicQuorumBootstrapped = tc.bootstrapped
 
 			readyPodLabels := brokerTestLabels(cluster.Name, tc.podBrokerID)
 			readyPodLabels[v1beta1.IsControllerNodeKey] = configValueTrue

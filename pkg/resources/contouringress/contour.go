@@ -17,6 +17,7 @@ package contouringress
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -74,21 +75,21 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 					continue
 				}
 
-				clusterService := r.clusterService(log, eListener, ingressConfig, name, defaultControllerName)
+				clusterService := r.clusterService(eListener, name)
 				reconcileObjects = append(reconcileObjects, clusterService)
 
 				// make sure the HostnameOverride is set otherwise the fqdn will be empty and HTTPProxy creation will fail.
 				fqdn := ingressConfig.HostnameOverride
-				ingressRoute := r.httpProxy(log, eListener, fqdn, ingressConfig, clusterService)
+				ingressRoute := r.httpProxy(eListener, fqdn, ingressConfig, clusterService)
 				reconcileObjects = append(reconcileObjects, ingressRoute)
 
 				// create per broker services ClusterIP
 				for _, broker := range r.KafkaCluster.Spec.Brokers {
-					brokerService := r.brokerService(log, broker.Id, eListener)
+					brokerService := r.brokerService(broker.Id, eListener)
 					reconcileObjects = append(reconcileObjects, brokerService)
 
 					fqdn := ingressConfig.ContourIngressConfig.GetBrokerFqdn(broker.Id)
-					ingressRoute := r.httpProxy(log, eListener, fqdn, ingressConfig, brokerService)
+					ingressRoute := r.httpProxy(eListener, fqdn, ingressConfig, brokerService)
 					reconcileObjects = append(reconcileObjects, ingressRoute)
 				}
 			}
@@ -116,19 +117,17 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 }
 
 // generate service for broker
-func (r *Reconciler) brokerService(_ logr.Logger, id int32, extListener v1beta1.ExternalListenerConfig) runtime.Object {
+func (r *Reconciler) brokerService(id int32, extListener v1beta1.ExternalListenerConfig) runtime.Object {
 	service := &corev1.Service{
 		ObjectMeta: templates.ObjectMetaWithAnnotations(
 			fmt.Sprintf(kafka.NodePortServiceTemplate, r.KafkaCluster.GetName(), id, extListener.Name),
 			apiutil.MergeLabels(
-				apiutil.LabelsForKafka(r.KafkaCluster.Name),
-				map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", id)},
+				kafka.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(id))),
 				labelsForContourIngress(r.KafkaCluster.Name, extListener.Name)),
 			extListener.GetServiceAnnotations(), r.KafkaCluster),
 		Spec: corev1.ServiceSpec{
-			Selector: apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name),
-				map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", id)}),
-			Type: corev1.ServiceTypeClusterIP,
+			Selector: kafka.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(id))),
+			Type:     corev1.ServiceTypeClusterIP,
 			Ports: []corev1.ServicePort{{
 				Name:       fmt.Sprintf("broker-%d", id),
 				Port:       extListener.GetAnyCastPort(),
@@ -145,10 +144,9 @@ func (r *Reconciler) brokerService(_ logr.Logger, id int32, extListener v1beta1.
 }
 
 // generate service for anycast port
-func (r *Reconciler) clusterService(_ logr.Logger, extListener v1beta1.ExternalListenerConfig,
-	ingressConfig v1beta1.IngressConfig, ingressConfigName, _ string) runtime.Object {
+func (r *Reconciler) clusterService(extListener v1beta1.ExternalListenerConfig, ingressConfigName string) runtime.Object {
 	var serviceName = util.GenerateEnvoyResourceName(contourutils.ContourServiceName, contourutils.ContourServiceNameWithScope,
-		extListener, ingressConfig, ingressConfigName, r.KafkaCluster.GetName())
+		extListener, ingressConfigName, r.KafkaCluster.GetName())
 
 	service := &corev1.Service{
 		ObjectMeta: templates.ObjectMetaWithAnnotations(
@@ -176,7 +174,7 @@ func (r *Reconciler) clusterService(_ logr.Logger, extListener v1beta1.ExternalL
 }
 
 // generate httproxy resource for contour ingress
-func (r *Reconciler) httpProxy(_ logr.Logger, extListener v1beta1.ExternalListenerConfig, fqdn string,
+func (r *Reconciler) httpProxy(extListener v1beta1.ExternalListenerConfig, fqdn string,
 	ingressConfig v1beta1.IngressConfig, service runtime.Object) runtime.Object {
 	svc := service.(*corev1.Service)
 	ingressRoute := &contour.HTTPProxy{

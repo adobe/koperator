@@ -41,9 +41,9 @@ func (r *Reconciler) deployment(log logr.Logger, extListener v1beta1.ExternalLis
 	eListenerLabelName := util.ConstructEListenerLabelName(ingressConfigName, extListener.Name)
 
 	var configMapName = util.GenerateEnvoyResourceName(envoyutils.EnvoyVolumeAndConfigName, envoyutils.EnvoyVolumeAndConfigNameWithScope,
-		extListener, ingressConfig, ingressConfigName, r.KafkaCluster.GetName())
+		extListener, ingressConfigName, r.KafkaCluster.GetName())
 	var deploymentName = util.GenerateEnvoyResourceName(envoyutils.EnvoyDeploymentName, envoyutils.EnvoyDeploymentNameWithScope,
-		extListener, ingressConfig, ingressConfigName, r.KafkaCluster.GetName())
+		extListener, ingressConfigName, r.KafkaCluster.GetName())
 
 	exposedPorts := getExposedContainerPorts(extListener,
 		util.GetBrokerIdsFromStatusAndSpec(r.KafkaCluster.Status.BrokersState, r.KafkaCluster.Spec.Brokers, log),

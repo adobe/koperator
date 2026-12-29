@@ -39,7 +39,7 @@ func (r *Reconciler) service(log logr.Logger, extListener v1beta1.ExternalListen
 
 	// Determine Service Name from the configuration
 	var serviceName = util.GenerateEnvoyResourceName(envoyutils.EnvoyServiceName, envoyutils.EnvoyServiceNameWithScope,
-		extListener, ingressConfig, ingressConfigName, r.KafkaCluster.GetName())
+		extListener, ingressConfigName, r.KafkaCluster.GetName())
 
 	exposedPorts := getExposedServicePorts(extListener,
 		util.GetBrokerIdsFromStatusAndSpec(r.KafkaCluster.Status.BrokersState, r.KafkaCluster.Spec.Brokers, log),

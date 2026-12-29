@@ -468,17 +468,14 @@ func CreateLogger(debug bool, development bool) logr.Logger {
 	return k8s_zap.New(k8s_zap.UseDevMode(development), k8s_zap.Encoder(encoder), k8s_zap.Level(level))
 }
 
-func GenerateEnvoyResourceName(resourceNameFormat string, resourceNameWithScopeFormat string, extListener v1beta1.ExternalListenerConfig, ingressConfig v1beta1.IngressConfig,
-	ingressConfigName, clusterName string) string {
-	var resourceName string
-	externalListenerName := strings.ReplaceAll(extListener.Name, "_", "-")
+// GenerateEnvoyResourceName returns the name of an object of the Envoy or Contour ingress. The scoped format is for
+// objects of a listener with its own ingress configs.
+func GenerateEnvoyResourceName(format, scopedFormat string, extListener v1beta1.ExternalListenerConfig, ingressConfigName, clusterName string) string {
+	listenerName := strings.ReplaceAll(extListener.Name, "_", "-")
 	if ingressConfigName == IngressConfigGlobalName {
-		resourceName = fmt.Sprintf(resourceNameFormat, externalListenerName, clusterName)
-	} else {
-		resourceName = fmt.Sprintf(resourceNameWithScopeFormat, externalListenerName, ingressConfigName, clusterName)
+		return fmt.Sprintf(format, listenerName, clusterName)
 	}
-
-	return resourceName
+	return fmt.Sprintf(scopedFormat, listenerName, ingressConfigName, clusterName)
 }
 
 func StorageConfigKafkaMountPath(mountPath string) string {

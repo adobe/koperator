@@ -16,6 +16,7 @@
 package kafka
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -167,18 +168,10 @@ func getCreatedPvcForBroker(
 	brokerID int32,
 	storageConfigs []banzaiv1beta1.StorageConfig,
 	cluster *banzaiv1beta1.KafkaCluster) ([]corev1.PersistentVolumeClaim, error) {
-	foundPvcList := &corev1.PersistentVolumeClaimList{}
-	matchingLabels := client.MatchingLabels(
-		apiutil.MergeLabels(
-			apiutil.LabelsForKafka(cluster.Name),
-			map[string]string{banzaiv1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", brokerID)},
-		),
-	)
-	err := c.List(ctx, foundPvcList, client.ListOption(client.InNamespace(cluster.Namespace)), client.ListOption(matchingLabels))
+	pvcs, err := brokerDataPVCs(ctx, c, cluster, strconv.Itoa(int(brokerID)))
 	if err != nil {
 		return nil, err
 	}
-	pvcs := kafkautils.FilterClusterDataPVCs(foundPvcList.Items, cluster)
 
 	if leavingLogDirs != nil {
 		storageConfigs = slices.DeleteFunc(slices.Clone(storageConfigs), func(sc banzaiv1beta1.StorageConfig) bool {
@@ -189,7 +182,7 @@ func getCreatedPvcForBroker(
 			if pvc.DeletionTimestamp != nil {
 				return true
 			}
-			_, inLogDirs := leavingLogDirs[util.StorageConfigKafkaMountPath(pvc.GetAnnotations()[kafkautils.MountPathAnnotationKey])]
+			_, inLogDirs := leavingLogDirs[util.StorageConfigKafkaMountPath(mountPathOf(&pvc))]
 			return !inLogDirs
 		})
 	}
@@ -202,7 +195,7 @@ func getCreatedPvcForBroker(
 
 		found := false
 		for j := range pvcs {
-			if storageConfigs[i].MountPath == pvcs[j].GetAnnotations()[kafkautils.MountPathAnnotationKey] {
+			if storageConfigs[i].MountPath == mountPathOf(&pvcs[j]) {
 				found = true
 				break
 			}
@@ -227,7 +220,7 @@ func getCreatedPvcForBroker(
 	brokerPvcs := make([]corev1.PersistentVolumeClaim, 0, len(pvcs))
 	for i := range pvcs {
 		pvc := &pvcs[i]
-		mountPath := pvc.GetAnnotations()[kafkautils.MountPathAnnotationKey]
+		mountPath := mountPathOf(pvc)
 		if _, desired := desiredMountPaths[mountPath]; leavingLogDirs != nil || desired || kafkautils.KeepRemovedVolume(volumeStates, mountPath) {
 			brokerPvcs = append(brokerPvcs, *pvc)
 		}
@@ -416,57 +409,47 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 	return nil
 }
 
+// reconcileObject creates or updates an object of the cluster.
+func (r *Reconciler) reconcileObject(log logr.Logger, object runtime.Object) error {
+	return errors.WrapIfWithDetails(k8sutil.Reconcile(log, r.Client, object, r.KafkaCluster),
+		"failed to reconcile resource", "resource", object.GetObjectKind().GroupVersionKind())
+}
+
 // reconcileClusterServicesAndPDBs reconciles the Services and PodDisruptionBudgets that cover more than one broker.
 func (r *Reconciler) reconcileClusterServicesAndPDBs(log logr.Logger) error {
-	if r.KafkaCluster.Spec.HeadlessServiceEnabled {
-		// reconcile headless service
-		headless_obj := r.headlessService()
-		err := k8sutil.Reconcile(log, r.Client, headless_obj, r.KafkaCluster)
-		if err != nil {
-			return errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", headless_obj.GetObjectKind().GroupVersionKind())
-		}
-
-		// reconcile controller headless service
-		if r.KafkaCluster.Spec.KRaftMode {
-			headless_controller_obj := r.headlessControllerService()
-			err = k8sutil.Reconcile(log, r.Client, headless_controller_obj, r.KafkaCluster)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", headless_controller_obj.GetObjectKind().GroupVersionKind())
-			}
-		}
-	} else {
-		// reconcile all-broker service
-		o := r.allBrokerService()
-		err := k8sutil.Reconcile(log, r.Client, o, r.KafkaCluster)
-		if err != nil {
-			return errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", o.GetObjectKind().GroupVersionKind())
+	spec := &r.KafkaCluster.Spec
+	var services []runtime.Object
+	switch {
+	case !spec.HeadlessServiceEnabled:
+		services = append(services, r.allBrokerService())
+	case spec.KRaftMode:
+		services = append(services, r.headlessService(), r.headlessControllerService())
+	default:
+		services = append(services, r.headlessService())
+	}
+	for _, service := range services {
+		if err := r.reconcileObject(log, service); err != nil {
+			return err
 		}
 	}
 
-	// Handle PDB for brokers
-	if r.KafkaCluster.Spec.DisruptionBudget.Create {
-		o, err := r.podDisruptionBudgetBrokers(log)
-		if err != nil {
-			return errors.WrapIfWithDetails(err, "failed to compute podDisruptionBudget for brokers")
-		}
-		err = k8sutil.Reconcile(log, r.Client, o, r.KafkaCluster)
-		if err != nil {
-			return errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", o.GetObjectKind().GroupVersionKind())
-		}
-		// Handle PDB for controllers (KRaft only)
-		if r.KafkaCluster.Spec.KRaftMode {
-			o, err := r.podDisruptionBudgetControllers(log)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "failed to compute podDisruptionBudget for controllers")
-			}
-			err = k8sutil.Reconcile(log, r.Client, o, r.KafkaCluster)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", o.GetObjectKind().GroupVersionKind())
-			}
-		}
+	if !spec.DisruptionBudget.Create {
+		return nil
 	}
-
-	return nil
+	pdb, err := r.podDisruptionBudgetBrokers(log)
+	if err != nil {
+		return errors.WrapIfWithDetails(err, "failed to compute podDisruptionBudget for brokers")
+	}
+	if err := r.reconcileObject(log, pdb); err != nil {
+		return err
+	}
+	if !spec.KRaftMode {
+		return nil
+	}
+	if pdb, err = r.podDisruptionBudgetControllers(log); err != nil {
+		return errors.WrapIfWithDetails(err, "failed to compute podDisruptionBudget for controllers")
+	}
+	return r.reconcileObject(log, pdb)
 }
 
 // reconcileListenersAndPKI writes the listener statuses and sets up the PKI. It returns the statuses of the external
@@ -565,103 +548,74 @@ func (r *Reconciler) brokerOnlyNodes() map[string]bool {
 func (r *Reconciler) reconcileKRaftQuorum(ctx context.Context, log logr.Logger,
 	controllerIntListenerStatuses map[string]banzaiv1beta1.ListenerStatusList, hasControllerNodes bool,
 	brokerPods []corev1.Pod) ([]string, []string, int32, error) {
-	var quorumVoters, quorumBootstrapServers []string
-	var err error
-	// standaloneBootstrapControllerID is the controller that formats a brand-new dynamic KRaft quorum
-	// with --standalone; -1 means the quorum is not dynamic, (or it has already been
-	// bootstrapped), in which case a disk-loss controller rejoins as an observer instead of forming a
-	// divergent single-voter quorum.
-	standaloneBootstrapControllerID := int32(-1)
-	dynamicQuorum := false
-	if (!r.KafkaCluster.Spec.KRaftMode || !hasControllerNodes) && r.KafkaCluster.Status.KRaftDynamicQuorumBootstrapped {
-		r.KafkaCluster.Status.KRaftDynamicQuorumBootstrapped = false
-		if updateErr := r.Client.Status().Update(ctx, r.KafkaCluster); updateErr != nil {
-			if apierrors.IsNotFound(updateErr) {
-				updateErr = r.Update(ctx, r.KafkaCluster)
+	cluster := r.KafkaCluster
+	if (!cluster.Spec.KRaftMode || !hasControllerNodes) && cluster.Status.KRaftDynamicQuorumBootstrapped {
+		cluster.Status.KRaftDynamicQuorumBootstrapped = false
+		if err := r.writeQuorumStatus(ctx, "KRaftDynamicQuorumBootstrapped"); err != nil {
+			return nil, nil, -1, err
+		}
+	}
+	if !cluster.Spec.KRaftMode {
+		return nil, nil, -1, nil
+	}
+
+	// all broker nodes under the same Kafka cluster must use the same cluster UUID
+	if cluster.Status.ClusterID == "" {
+		// CLUSTER_ID can be overridden with ENV (e.g for migration from ZK to KRaft so it matches the value for ZK cluster)
+		for _, env := range cluster.Spec.Envs {
+			if env.Name == clusterIDEnvVarName {
+				cluster.Status.ClusterID = env.Value
+				break
 			}
-			if updateErr != nil {
-				return nil, nil, -1, errors.WrapIfWithDetails(updateErr, "could not update KRaftDynamicQuorumBootstrapped status",
-					"component", componentName,
-					"clusterName", r.KafkaCluster.Name,
-					"clusterNamespace", r.KafkaCluster.Namespace)
-			}
+		}
+		if cluster.Status.ClusterID == "" {
+			cluster.Status.ClusterID = generateRandomClusterID()
+		}
+		if err := r.writeQuorumStatus(ctx, "ClusterID"); err != nil {
+			return nil, nil, -1, err
 		}
 	}
 
-	if r.KafkaCluster.Spec.KRaftMode {
-		// all broker nodes under the same Kafka cluster must use the same cluster UUID
-		if r.KafkaCluster.Status.ClusterID == "" {
-			// CLUSTER_ID can be overridden with ENV (e.g for migration from ZK to KRaft so it matches the value for ZK cluster)
-			for _, env := range r.KafkaCluster.Spec.Envs {
-				if env.Name == clusterIDEnvVarName {
-					r.KafkaCluster.Status.ClusterID = env.Value
-					break
-				}
-			}
-
-			if r.KafkaCluster.Status.ClusterID == "" {
-				r.KafkaCluster.Status.ClusterID = generateRandomClusterID()
-			}
-
-			err = r.Client.Status().Update(ctx, r.KafkaCluster)
-			if apierrors.IsNotFound(err) {
-				err = r.Update(ctx, r.KafkaCluster)
-			}
-			if err != nil {
-				return nil, nil, -1, errors.WrapIfWithDetails(err, "could not update ClusterID status",
-					"component", componentName,
-					"clusterName", r.KafkaCluster.Name,
-					"clusterNamespace", r.KafkaCluster.Namespace)
-			}
-		}
-
-		quorumVoters, err = generateQuorumVoters(r.KafkaCluster, controllerIntListenerStatuses)
-		if err != nil {
-			return nil, nil, -1, errors.WrapIfWithDetails(err,
-				"failed to generate quorum voters configuration",
-				"component", componentName,
-				"clusterName", r.KafkaCluster.GetName(),
-				"clusterNamespace", r.KafkaCluster.GetNamespace())
-		}
-
-		quorumBootstrapServers, err = generateQuorumBootstrapServers(r.KafkaCluster, controllerIntListenerStatuses)
-		if err != nil {
-			return nil, nil, -1, errors.WrapIfWithDetails(err,
-				"failed to generate quorum bootstrap servers configuration",
-				"component", componentName,
-				"clusterName", r.KafkaCluster.GetName(),
-				"clusterNamespace", r.KafkaCluster.GetNamespace())
-		}
-
-		// Once the dynamic KRaft quorum has formed (any controller pod reports Ready, i.e. a leader/follower
-		// raft state), persist KRaftDynamicQuorumBootstrapped before building pods or running the broker loop
-		// so early returns (e.g. recovery backoff) cannot leave --standalone enabled and cause split-brain.
-		dynamicQuorum = isDynamicKRaftControllerQuorum(r.KafkaCluster, log)
-		if dynamicQuorum && !r.KafkaCluster.Status.KRaftDynamicQuorumBootstrapped && anyControllerPodReady(r.KafkaCluster, brokerPods) {
-			r.KafkaCluster.Status.KRaftDynamicQuorumBootstrapped = true
-			if updateErr := r.Client.Status().Update(ctx, r.KafkaCluster); updateErr != nil {
-				if apierrors.IsNotFound(updateErr) {
-					updateErr = r.Update(ctx, r.KafkaCluster)
-				}
-				if updateErr != nil {
-					return nil, nil, -1, errors.WrapIfWithDetails(updateErr, "could not update KRaftDynamicQuorumBootstrapped status",
-						"component", componentName,
-						"clusterName", r.KafkaCluster.Name,
-						"clusterNamespace", r.KafkaCluster.Namespace)
-				}
-			}
-		}
-
-		// Only the lowest-ID controller bootstraps a brand-new dynamic quorum with --standalone, and only
-		// until the quorum has formed.
-		if dynamicQuorum && !r.KafkaCluster.Status.KRaftDynamicQuorumBootstrapped {
-			if minID, ok := minControllerNodeBrokerID(r.KafkaCluster.Spec); ok {
-				standaloneBootstrapControllerID = minID
-			}
-		}
+	quorumVoters, err := generateQuorumVoters(cluster, controllerIntListenerStatuses)
+	if err != nil {
+		return nil, nil, -1, errors.WrapIfWithDetails(err, "failed to generate quorum voters configuration",
+			"component", componentName, "clusterName", cluster.Name, "clusterNamespace", cluster.Namespace)
+	}
+	quorumBootstrapServers, err := generateQuorumBootstrapServers(cluster, controllerIntListenerStatuses)
+	if err != nil {
+		return nil, nil, -1, errors.WrapIfWithDetails(err, "failed to generate quorum bootstrap servers configuration",
+			"component", componentName, "clusterName", cluster.Name, "clusterNamespace", cluster.Namespace)
 	}
 
-	return quorumVoters, quorumBootstrapServers, standaloneBootstrapControllerID, nil
+	// Without a new dynamic quorum to form, a controller that lost its disk rejoins as an observer. With --standalone it
+	// would form a second quorum with a single voter.
+	if cluster.Status.KRaftDynamicQuorumBootstrapped || !isDynamicKRaftControllerQuorum(cluster, log) {
+		return quorumVoters, quorumBootstrapServers, -1, nil
+	}
+
+	// Once the dynamic KRaft quorum has formed (any controller pod reports Ready, i.e. a leader/follower
+	// raft state), persist KRaftDynamicQuorumBootstrapped before building pods or running the broker loop
+	// so early returns (e.g. recovery backoff) cannot leave --standalone enabled and cause split-brain.
+	if anyControllerPodReady(cluster, brokerPods) {
+		cluster.Status.KRaftDynamicQuorumBootstrapped = true
+		return quorumVoters, quorumBootstrapServers, -1, r.writeQuorumStatus(ctx, "KRaftDynamicQuorumBootstrapped")
+	}
+
+	// Only the controller with the lowest ID formats a new dynamic quorum with --standalone.
+	if minID, ok := minControllerNodeBrokerID(cluster.Spec); ok {
+		return quorumVoters, quorumBootstrapServers, minID, nil
+	}
+	return quorumVoters, quorumBootstrapServers, -1, nil
+}
+
+// writeQuorumStatus writes the status after a change of the field.
+func (r *Reconciler) writeQuorumStatus(ctx context.Context, field string) error {
+	err := r.Client.Status().Update(ctx, r.KafkaCluster)
+	if apierrors.IsNotFound(err) {
+		err = r.Update(ctx, r.KafkaCluster)
+	}
+	return errors.WrapIfWithDetails(err, fmt.Sprintf("could not update %s status", field),
+		"component", componentName, "clusterName", r.KafkaCluster.Name, "clusterNamespace", r.KafkaCluster.Namespace)
 }
 
 // brokerInputs is what the ConfigMap and pod of every broker are built from.
@@ -709,7 +663,7 @@ func (r *Reconciler) reconcileBrokers(ctx context.Context, log logr.Logger, brok
 			desiredPod = prepared.pod
 			brokerConfig = prepared.brokerConfig
 			if !prepared.headlessServiceEnabled {
-				svc := r.service(broker.Id, brokerConfig)
+				svc := r.service(broker.Id)
 				if err := k8sutil.EnsureMissingObject(ctx, r.Client, client.ObjectKeyFromObject(svc), &corev1.Service{}, func() runtime.Object {
 					return svc
 				}, log); err != nil {
@@ -744,20 +698,18 @@ func (r *Reconciler) reconcileBrokers(ctx context.Context, log logr.Logger, brok
 
 			brokerState := r.KafkaCluster.Status.BrokersState[brokerIDStr]
 			if !keepExistingConfigMap && (r.KafkaCluster.Spec.RackAwareness == nil || isRackRecorded(brokerState.RackAwarenessState)) {
-				configMap, err = r.configMap(broker, brokerConfig, in.quorumVoters, in.quorumBootstrapServers, in.extListenerStatuses, in.intListenerStatuses, in.controllerIntListenerStatuses, in.serverPasses, in.clientPass, in.superUsers, log)
+				configMap, err = r.configMap(broker, brokerConfig, in, log)
 				if err != nil {
 					return nil, errors.WrapIfWithDetails(err, "failed to generate broker configmap", banzaiv1beta1.BrokerIdLabelKey, broker.Id)
 				}
-				if err := k8sutil.Reconcile(log, r.Client, configMap, r.KafkaCluster); err != nil {
-					return nil, errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", configMap.GetObjectKind().GroupVersionKind())
+				if err := r.reconcileObject(log, configMap); err != nil {
+					return nil, err
 				}
 			}
 
 			if !keepExistingConfigMap && !r.KafkaCluster.Spec.HeadlessServiceEnabled {
-				o := r.service(broker.Id, brokerConfig)
-				err := k8sutil.Reconcile(log, r.Client, o, r.KafkaCluster)
-				if err != nil {
-					return nil, errors.WrapIfWithDetails(err, "failed to reconcile resource", "resource", o.GetObjectKind().GroupVersionKind())
+				if err := r.reconcileObject(log, r.service(broker.Id)); err != nil {
+					return nil, err
 				}
 			}
 			desiredPod, err = r.desiredPodForBroker(ctx, broker, brokerConfig, nil, in.standaloneBootstrapControllerID, r.KafkaCluster.Spec.HeadlessServiceEnabled, false, log)
@@ -1309,12 +1261,7 @@ func (r *Reconciler) reconcileKafkaPod(log logr.Logger, desiredPod *corev1.Pod, 
 
 	podList := &corev1.PodList{}
 
-	matchingLabels := client.MatchingLabels(
-		apiutil.MergeLabels(
-			apiutil.LabelsForKafka(r.KafkaCluster.Name),
-			map[string]string{banzaiv1beta1.BrokerIdLabelKey: desiredPod.Labels[banzaiv1beta1.BrokerIdLabelKey]},
-		),
-	)
+	matchingLabels := client.MatchingLabels(kafkautils.LabelsForBrokerID(r.KafkaCluster.Name, desiredPod.Labels[banzaiv1beta1.BrokerIdLabelKey]))
 	err := r.List(context.TODO(), podList, client.InNamespace(currentPod.Namespace), matchingLabels)
 	if err != nil && len(podList.Items) == 0 {
 		return errorfactory.New(errorfactory.APIFailure{}, err, "getting resource failed", "kind", desiredType)
@@ -1326,72 +1273,7 @@ func (r *Reconciler) reconcileKafkaPod(log logr.Logger, desiredPod *corev1.Pod, 
 	}
 	switch {
 	case len(podList.Items) == 0:
-		if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod); err != nil {
-			return errors.WrapIf(err, "could not apply last state to annotation")
-		}
-
-		if err := r.Create(context.TODO(), desiredPod); err != nil {
-			return errorfactory.New(errorfactory.APIFailure{}, err, "creating resource failed", "kind", desiredType)
-		}
-		brokerID := desiredPod.Labels[banzaiv1beta1.BrokerIdLabelKey]
-		if util.GetBrokerFromKafkaClusterSpec(brokerID, r.KafkaCluster.Spec) != nil {
-			// Update status what externalListener configs are in use
-			var externalConfigNames banzaiv1beta1.ExternalListenerConfigNames
-			if len(bConfig.BrokerIngressMapping) > 0 {
-				externalConfigNames = bConfig.BrokerIngressMapping
-			} else {
-				for _, eListener := range r.KafkaCluster.Spec.ListenersConfig.ExternalListeners {
-					if eListener.Config != nil {
-						externalConfigNames = append(externalConfigNames, eListener.Config.DefaultIngressConfig)
-					}
-				}
-			}
-			statusErr := k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID},
-				r.KafkaCluster, k8sutil.SetExternalListenerConfigNames(externalConfigNames), log)
-			if statusErr != nil {
-				return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "updating status for resource failed", "kind", desiredType)
-			}
-		}
-		// Update status to Config InSync because broker is configured to go
-		statusErr := k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetConfigurationState(banzaiv1beta1.ConfigInSync), log)
-		if statusErr != nil {
-			return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "updating status for resource failed", "kind", desiredType)
-		}
-		// Update status to per-broker Config InSync because broker is configured to go
-		log.V(1).Info("setting per broker config status to in sync")
-		statusErr = k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetPerBrokerConfigurationState(banzaiv1beta1.PerBrokerConfigInSync), log)
-		if statusErr != nil {
-			return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "updating per broker config status for resource failed", "kind", desiredType)
-		}
-
-		if val, hasBrokerState := r.KafkaCluster.Status.BrokersState[brokerID]; hasBrokerState {
-			ccState := val.GracefulActionState.CruiseControlState
-			if ccState != banzaiv1beta1.GracefulUpscaleSucceeded && !ccState.IsDownscale() {
-				// Leave VolumeStates nil so UpdateBrokerStatus preserves the latest VolumeStates
-				// from the cluster status on every attempt, including 409 Conflict retries.
-				gracefulActionState := banzaiv1beta1.GracefulActionState{
-					CruiseControlState: banzaiv1beta1.GracefulUpscaleSucceeded,
-				}
-
-				// TODO: remove this part when we have a better state management strategy for all the controller-only nodes
-				controllerOnlyNode := false
-				if r.KafkaCluster.Spec.KRaftMode {
-					if processRoles, found := desiredPod.Labels[banzaiv1beta1.ProcessRolesKey]; found && processRoles == banzaiv1beta1.ControllerNodeProcessRole {
-						controllerOnlyNode = true
-					}
-				}
-				if !controllerOnlyNode && r.KafkaCluster.Status.CruiseControlTopicStatus == banzaiv1beta1.CruiseControlTopicReady {
-					gracefulActionState.CruiseControlState = banzaiv1beta1.GracefulUpscaleRequired
-				}
-				statusErr = k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetGracefulActionState(gracefulActionState), log)
-				if statusErr != nil {
-					return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "could not update broker graceful action state")
-				}
-			}
-		}
-
-		log.Info("resource created")
-		return nil
+		return r.createKafkaPod(log, desiredPod, bConfig)
 	case len(podList.Items) == 1:
 		currentPod = podList.Items[0].DeepCopy()
 		brokerId := currentPod.Labels[banzaiv1beta1.BrokerIdLabelKey]
@@ -1418,6 +1300,74 @@ func (r *Reconciler) reconcileKafkaPod(log logr.Logger, desiredPod *corev1.Pod, 
 	if err != nil {
 		return errors.Wrap(err, "could not handle rolling upgrade")
 	}
+	return nil
+}
+
+// createKafkaPod creates the pod of a broker and records in its status that the pod has the current configuration.
+func (r *Reconciler) createKafkaPod(log logr.Logger, desiredPod *corev1.Pod, bConfig *banzaiv1beta1.BrokerConfig) error {
+	brokerID := desiredPod.Labels[banzaiv1beta1.BrokerIdLabelKey]
+	desiredType := reflect.TypeOf(desiredPod)
+
+	if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPod); err != nil {
+		return errors.WrapIf(err, "could not apply last state to annotation")
+	}
+
+	if err := r.Create(context.TODO(), desiredPod); err != nil {
+		return errorfactory.New(errorfactory.APIFailure{}, err, "creating resource failed", "kind", desiredType)
+	}
+	if util.GetBrokerFromKafkaClusterSpec(brokerID, r.KafkaCluster.Spec) != nil {
+		// Update status what externalListener configs are in use
+		var externalConfigNames banzaiv1beta1.ExternalListenerConfigNames
+		if len(bConfig.BrokerIngressMapping) > 0 {
+			externalConfigNames = bConfig.BrokerIngressMapping
+		} else {
+			for _, eListener := range r.KafkaCluster.Spec.ListenersConfig.ExternalListeners {
+				if eListener.Config != nil {
+					externalConfigNames = append(externalConfigNames, eListener.Config.DefaultIngressConfig)
+				}
+			}
+		}
+		statusErr := k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID},
+			r.KafkaCluster, k8sutil.SetExternalListenerConfigNames(externalConfigNames), log)
+		if statusErr != nil {
+			return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "updating status for resource failed", "kind", desiredType)
+		}
+	}
+	// Update status to Config InSync because broker is configured to go
+	statusErr := k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetConfigurationState(banzaiv1beta1.ConfigInSync), log)
+	if statusErr != nil {
+		return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "updating status for resource failed", "kind", desiredType)
+	}
+	// Update status to per-broker Config InSync because broker is configured to go
+	log.V(1).Info("setting per broker config status to in sync")
+	statusErr = k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetPerBrokerConfigurationState(banzaiv1beta1.PerBrokerConfigInSync), log)
+	if statusErr != nil {
+		return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "updating per broker config status for resource failed", "kind", desiredType)
+	}
+
+	if val, hasBrokerState := r.KafkaCluster.Status.BrokersState[brokerID]; hasBrokerState {
+		ccState := val.GracefulActionState.CruiseControlState
+		if ccState != banzaiv1beta1.GracefulUpscaleSucceeded && !ccState.IsDownscale() {
+			// Leave VolumeStates nil so UpdateBrokerStatus preserves the latest VolumeStates
+			// from the cluster status on every attempt, including 409 Conflict retries.
+			gracefulActionState := banzaiv1beta1.GracefulActionState{
+				CruiseControlState: banzaiv1beta1.GracefulUpscaleSucceeded,
+			}
+
+			// TODO: remove this part when we have a better state management strategy for all the controller-only nodes
+			controllerOnlyNode := r.KafkaCluster.Spec.KRaftMode &&
+				desiredPod.Labels[banzaiv1beta1.ProcessRolesKey] == banzaiv1beta1.ControllerNodeProcessRole
+			if !controllerOnlyNode && r.KafkaCluster.Status.CruiseControlTopicStatus == banzaiv1beta1.CruiseControlTopicReady {
+				gracefulActionState.CruiseControlState = banzaiv1beta1.GracefulUpscaleRequired
+			}
+			statusErr = k8sutil.UpdateBrokerStatus(r.Client, []string{brokerID}, r.KafkaCluster, k8sutil.SetGracefulActionState(gracefulActionState), log)
+			if statusErr != nil {
+				return errorfactory.New(errorfactory.StatusUpdateError{}, statusErr, "could not update broker graceful action state")
+			}
+		}
+	}
+
+	log.Info("resource created")
 	return nil
 }
 
@@ -1773,31 +1723,19 @@ func (r *Reconciler) isPodTainted(log logr.Logger, pod *corev1.Pod) bool {
 	return selector.Matches(labels.Set(pod.Labels))
 }
 
-//nolint:funlen
+// reconcileKafkaPvc creates and updates the PVCs of the brokers, and starts what Cruise Control has to do for added and
+// removed disks. It returns whether the reconcile has to wait for a disk operation.
 func (r *Reconciler) reconcileKafkaPvc(ctx context.Context, log logr.Logger, brokersDesiredPvcs map[string][]*corev1.PersistentVolumeClaim) (bool, error) {
 	brokersVolumesState := make(map[string]map[string]banzaiv1beta1.VolumeState)
-	var brokersWithNewVolumeState []string
 	waitForDiskRemovalToFinish := false
-	desiredType := reflect.TypeOf(&corev1.PersistentVolumeClaim{})
-	log = log.WithValues("kind", desiredType)
+	log = log.WithValues("kind", pvcType)
 
 	for _, brokerId := range slices.Sorted(maps.Keys(brokersDesiredPvcs)) {
 		desiredPvcs := brokersDesiredPvcs[brokerId]
-		pvcList := &corev1.PersistentVolumeClaimList{}
-
-		matchingLabels := client.MatchingLabels(
-			apiutil.MergeLabels(
-				apiutil.LabelsForKafka(r.KafkaCluster.Name),
-				map[string]string{banzaiv1beta1.BrokerIdLabelKey: brokerId},
-			),
-		)
-
-		err := r.List(ctx, pvcList,
-			client.InNamespace(r.KafkaCluster.GetNamespace()), matchingLabels)
+		pvcs, err := brokerDataPVCs(ctx, r.Client, r.KafkaCluster, brokerId)
 		if err != nil {
-			return false, errorfactory.New(errorfactory.APIFailure{}, err, "getting resource failed", "kind", desiredType)
+			return false, errorfactory.New(errorfactory.APIFailure{}, err, "getting resource failed", "kind", pvcType)
 		}
-		pvcList.Items = kafkautils.FilterClusterDataPVCs(pvcList.Items, r.KafkaCluster)
 
 		isController, err := r.isController(util.ConvertStringToInt32(brokerId))
 		if err != nil {
@@ -1810,96 +1748,31 @@ func (r *Reconciler) reconcileKafkaPvc(ctx context.Context, log logr.Logger, bro
 			}
 			// changing the controller's mount path leads to a new disk being added and the controller in an unrecoverable state
 			// due to the new disk not being initialized for kafka.  we want to avoid this situation.
-			if len(pvcList.Items) == 1 && pvcList.Items[0].Annotations[kafkautils.MountPathAnnotationKey] != desiredPvcs[0].Annotations[kafkautils.MountPathAnnotationKey] {
+			if len(pvcs) == 1 && mountPathOf(&pvcs[0]) != mountPathOf(desiredPvcs[0]) {
 				return false, errors.New("controller broker volume mount path cannot be changed")
 			}
 		}
 
 		// Handle disk removal
-		brokerVolumesState, wait, err := r.handleDiskRemoval(ctx, pvcList.Items, desiredPvcs, brokerId, log)
+		brokerVolumesState, wait, err := r.handleDiskRemoval(ctx, pvcs, desiredPvcs, brokerId, log)
 		if err != nil {
 			return false, err
 		}
 		waitForDiskRemovalToFinish = waitForDiskRemovalToFinish || wait
 
 		for _, desiredPvc := range desiredPvcs {
-			currentPvc := desiredPvc.DeepCopy()
-			log.V(1).Info("searching with label because name is empty")
-
-			err := r.List(ctx, pvcList,
-				client.InNamespace(r.KafkaCluster.GetNamespace()), matchingLabels)
-			if err != nil {
-				return false, errorfactory.New(errorfactory.APIFailure{}, err, "getting resource failed", "kind", desiredType)
-			}
-			pvcList.Items = kafkautils.FilterClusterDataPVCs(pvcList.Items, r.KafkaCluster)
-
-			mountPath := currentPvc.Annotations[kafkautils.MountPathAnnotationKey]
-			alreadyCreated := false
-			for _, pvc := range pvcList.Items {
-				if mountPath == pvc.Annotations[kafkautils.MountPathAnnotationKey] {
-					currentPvc = pvc.DeepCopy()
-					alreadyCreated = true
-					// Checking pvc state, if bounded, so the broker has already restarted and the CC GracefulDiskRebalance has not happened yet,
-					// then we make it happening with status update.
-					// If disk removal was set, and the disk was added back, we also need to mark the volume for rebalance
-					volumeState, found := r.KafkaCluster.Status.BrokersState[brokerId].GracefulActionState.VolumeStates[mountPath]
-					if currentPvc.Status.Phase == corev1.ClaimBound &&
-						(!found || isDiskRemovalState(volumeState.CruiseControlVolumeState)) {
-						// Stop the removal first: a failure keeps the reference for the next attempt.
-						if found {
-							if err := r.stopDiskRemoval(ctx, brokerId, mountPath, volumeState.CruiseControlOperationReference); err != nil {
-								return false, err
-							}
-						}
-						brokerVolumesState[mountPath] = banzaiv1beta1.VolumeState{CruiseControlVolumeState: banzaiv1beta1.GracefulDiskRebalanceRequired}
-					}
-					break
-				}
-			}
-
-			if !alreadyCreated {
-				if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPvc); err != nil {
-					return false, errors.WrapIf(err, "could not apply last state to annotation")
-				}
-				if err := r.Create(ctx, desiredPvc); err != nil {
-					return false, errorfactory.New(errorfactory.APIFailure{}, err, "creating resource failed", "kind", desiredType)
-				}
-				log.Info("resource created")
-				continue
-			}
-
-			// Compute desire state (only patchable fields) before checking if the object needs to be updated.
-			resReq := desiredPvc.Spec.Resources.Requests
-			labels := desiredPvc.Labels
-			desiredPvc = currentPvc.DeepCopy()
-			desiredPvc.Spec.Resources.Requests = resReq
-			desiredPvc.Labels = labels
-
-			if k8sutil.CheckIfObjectUpdated(log, desiredType, currentPvc, desiredPvc) {
-				if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPvc); err != nil {
-					return false, errors.WrapIf(err, "could not apply last state to annotation")
-				}
-
-				if isDesiredStorageValueInvalid(desiredPvc, currentPvc) {
-					return false, errorfactory.New(errorfactory.InternalError{}, errors.New("could not modify pvc size"),
-						"one can not reduce the size of a PVC", "kind", desiredType)
-				}
-
-				if err := r.Update(ctx, desiredPvc); err != nil {
-					return false, errorfactory.New(errorfactory.APIFailure{}, err, "updating resource failed", "kind", desiredType)
-				}
-				log.Info("resource updated", "name", desiredPvc.Name)
+			if err := r.reconcileBrokerPvc(ctx, log, brokerId, desiredPvc, brokerVolumesState); err != nil {
+				return false, err
 			}
 		}
 
 		if len(brokerVolumesState) > 0 {
-			brokersWithNewVolumeState = append(brokersWithNewVolumeState, brokerId)
 			brokersVolumesState[brokerId] = brokerVolumesState
 		}
 	}
 
 	if len(brokersVolumesState) > 0 {
-		err := k8sutil.UpdateBrokerStatus(r.Client, brokersWithNewVolumeState, r.KafkaCluster, k8sutil.SetVolumeStates(brokersVolumesState), log)
+		err := k8sutil.UpdateBrokerStatus(r.Client, slices.Sorted(maps.Keys(brokersVolumesState)), r.KafkaCluster, k8sutil.SetVolumeStates(brokersVolumesState), log)
 		if err != nil {
 			return false, err
 		}
@@ -1912,6 +1785,78 @@ func (r *Reconciler) reconcileKafkaPvc(ctx context.Context, log logr.Logger, bro
 	return waitForDiskRemovalToFinish, nil
 }
 
+var pvcType = reflect.TypeFor[*corev1.PersistentVolumeClaim]()
+
+func mountPathOf(pvc *corev1.PersistentVolumeClaim) string {
+	return pvc.Annotations[kafkautils.MountPathAnnotationKey]
+}
+
+// brokerDataPVCs returns the PVCs with the data of the broker.
+func brokerDataPVCs(ctx context.Context, c client.Reader, cluster *banzaiv1beta1.KafkaCluster, brokerID string) ([]corev1.PersistentVolumeClaim, error) {
+	pvcs := &corev1.PersistentVolumeClaimList{}
+	if err := c.List(ctx, pvcs, client.InNamespace(cluster.Namespace),
+		client.MatchingLabels(kafkautils.LabelsForBrokerID(cluster.Name, brokerID))); err != nil {
+		return nil, err
+	}
+	return kafkautils.FilterClusterDataPVCs(pvcs.Items, cluster), nil
+}
+
+// reconcileBrokerPvc creates the PVC of a disk, or updates its size and labels. It adds a disk that needs a rebalance to
+// volumeStates.
+func (r *Reconciler) reconcileBrokerPvc(ctx context.Context, log logr.Logger, brokerID string,
+	desiredPvc *corev1.PersistentVolumeClaim, volumeStates map[string]banzaiv1beta1.VolumeState) error {
+	mountPath := mountPathOf(desiredPvc)
+	pvcs, err := brokerDataPVCs(ctx, r.Client, r.KafkaCluster, brokerID)
+	if err != nil {
+		return errorfactory.New(errorfactory.APIFailure{}, err, "getting resource failed", "kind", pvcType)
+	}
+	existing := slices.IndexFunc(pvcs, func(pvc corev1.PersistentVolumeClaim) bool { return mountPathOf(&pvc) == mountPath })
+	if existing < 0 {
+		if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(desiredPvc); err != nil {
+			return errors.WrapIf(err, "could not apply last state to annotation")
+		}
+		if err := r.Create(ctx, desiredPvc); err != nil {
+			return errorfactory.New(errorfactory.APIFailure{}, err, "creating resource failed", "kind", pvcType)
+		}
+		log.Info("resource created")
+		return nil
+	}
+	currentPvc := &pvcs[existing]
+
+	// A bound PVC without a volume state is a new disk that the broker uses since its restart, so Cruise Control has to
+	// move replicas to it. A disk that was to be removed and is in the spec again needs the same.
+	volumeState, found := r.KafkaCluster.Status.BrokersState[brokerID].GracefulActionState.VolumeStates[mountPath]
+	if currentPvc.Status.Phase == corev1.ClaimBound && (!found || isDiskRemovalState(volumeState.CruiseControlVolumeState)) {
+		// Stop the removal first: a failure keeps the reference for the next attempt.
+		if found {
+			if err := r.stopDiskRemoval(ctx, brokerID, mountPath, volumeState.CruiseControlOperationReference); err != nil {
+				return err
+			}
+		}
+		volumeStates[mountPath] = banzaiv1beta1.VolumeState{CruiseControlVolumeState: banzaiv1beta1.GracefulDiskRebalanceRequired}
+	}
+
+	// Only the size and the labels of a PVC can change.
+	updatedPvc := currentPvc.DeepCopy()
+	updatedPvc.Spec.Resources.Requests = desiredPvc.Spec.Resources.Requests
+	updatedPvc.Labels = desiredPvc.Labels
+	if !k8sutil.CheckIfObjectUpdated(log, pvcType, currentPvc, updatedPvc) {
+		return nil
+	}
+	if err := patch.DefaultAnnotator.SetLastAppliedAnnotation(updatedPvc); err != nil {
+		return errors.WrapIf(err, "could not apply last state to annotation")
+	}
+	if isDesiredStorageValueInvalid(updatedPvc, currentPvc) {
+		return errorfactory.New(errorfactory.InternalError{}, errors.New("could not modify pvc size"),
+			"one can not reduce the size of a PVC", "kind", pvcType)
+	}
+	if err := r.Update(ctx, updatedPvc); err != nil {
+		return errorfactory.New(errorfactory.APIFailure{}, err, "updating resource failed", "kind", pvcType)
+	}
+	log.Info("resource updated", "name", updatedPvc.Name)
+	return nil
+}
+
 // handleDiskRemoval handles the PVCs of a broker whose disks left the spec. It returns the volume states to record, and
 // whether the reconcile has to wait for a disk operation.
 func (r *Reconciler) handleDiskRemoval(ctx context.Context, pvcs []corev1.PersistentVolumeClaim,
@@ -1920,23 +1865,11 @@ func (r *Reconciler) handleDiskRemoval(ctx context.Context, pvcs []corev1.Persis
 	waitForDiskRemovalToFinish := false
 	for i := range pvcs {
 		pvc := &pvcs[i]
-		foundInDesired := false
-		existingMountPath := pvc.Annotations[kafkautils.MountPathAnnotationKey]
-
-		for _, desiredPvc := range desiredPvcs {
-			desiredMountPath := desiredPvc.Annotations[kafkautils.MountPathAnnotationKey]
-
-			if existingMountPath == desiredMountPath {
-				foundInDesired = true
-				break
-			}
-		}
-
-		if foundInDesired {
+		mountPathToRemove := mountPathOf(pvc)
+		if slices.ContainsFunc(desiredPvcs, func(desired *corev1.PersistentVolumeClaim) bool { return mountPathOf(desired) == mountPathToRemove }) {
 			continue
 		}
 
-		mountPathToRemove := existingMountPath
 		if state, ok := r.KafkaCluster.Status.BrokersState[brokerId].GracefulActionState.VolumeStates[mountPathToRemove]; ok && pvc.DeletionTimestamp != nil {
 			// The PVC was deleted by hand. A disk that the broker can still read is drained first.
 			alive, err := r.checks().isDiskAlive(ctx, brokerId, mountPathToRemove)
@@ -2086,24 +2019,24 @@ func (r *Reconciler) getBrokerHost(log logr.Logger, defaultHost string, broker b
 			}
 		}
 
-		if externalIP, ok := bConfig.NodePortExternalIP[eListener.Name]; ok && externalIP != "" {
+		externalIP := bConfig.NodePortExternalIP[eListener.Name]
+		if externalIP != "" {
 			// https://kubernetes.io/docs/concepts/services-networking/service/#external-ips
 			// if specific external IP is set for the NodePort service incoming traffic will be received on Service port
 			// and not nodeport
 			portNumber = eListener.ContainerPort
 		}
-		if brokerHost == "" {
-			if bConfig.NodePortExternalIP[eListener.Name] == "" {
-				brokerHost, err = r.getK8sAssignedNodeAddress(broker.Id, string(bConfig.NodePortNodeAddressType))
-				if err != nil {
-					log.Error(err, fmt.Sprintf("could not get the (%s) address of the broker's (ID: %d) node for external listener (%s) configuration",
-						bConfig.NodePortNodeAddressType, broker.Id, eListener.Name))
-				}
-			} else {
-				brokerHost = bConfig.NodePortExternalIP[eListener.Name]
-			}
-		} else {
+		switch {
+		case brokerHost != "":
 			brokerHost = fmt.Sprintf("%s-%d-%s.%s%s", r.KafkaCluster.Name, broker.Id, eListener.Name, r.KafkaCluster.Namespace, brokerHost)
+		case externalIP != "":
+			brokerHost = externalIP
+		default:
+			brokerHost, err = r.getK8sAssignedNodeAddress(broker.Id, string(bConfig.NodePortNodeAddressType))
+			if err != nil {
+				log.Error(err, fmt.Sprintf("could not get the (%s) address of the broker's (ID: %d) node for external listener (%s) configuration",
+					bConfig.NodePortNodeAddressType, broker.Id, eListener.Name))
+			}
 		}
 	case corev1.ServiceTypeClusterIP:
 		brokerHost = iConfig.ContourIngressConfig.GetBrokerFqdn(broker.Id)
@@ -2162,7 +2095,7 @@ func (r *Reconciler) ingressListenerStatuses(log logr.Logger, eListener banzaiv1
 	host := iConfig.HostnameOverride
 
 	if accessMethod := eListener.GetAccessMethod(); accessMethod != corev1.ServiceTypeNodePort {
-		service, err := getServiceFromExternalListener(r.Client, r.KafkaCluster, eListener.Name, iConfigName)
+		service, err := getServiceFromExternalListener(r.Client, r.KafkaCluster, eListener, iConfigName)
 		if err != nil {
 			return nil, nil, errors.WrapIfWithDetails(err, "could not get service corresponding to the external listener", "externalListenerName", eListener.Name)
 		}
@@ -2235,8 +2168,7 @@ func (r *Reconciler) getK8sAssignedNodeAddress(brokerId int32, nodeAddressType s
 	podList := &corev1.PodList{}
 	if err := r.List(context.TODO(), podList,
 		client.InNamespace(r.KafkaCluster.Namespace),
-		client.MatchingLabels(apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name), map[string]string{banzaiv1beta1.BrokerIdLabelKey: strconv.Itoa(int(brokerId))})),
-	); err != nil {
+		client.MatchingLabels(kafkautils.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(brokerId))))); err != nil {
 		return "", err
 	}
 
@@ -2520,34 +2452,20 @@ func (r *Reconciler) getBrokerAz(pod *corev1.Pod, kafkaBrokerAvailabilityZoneMap
 	return kafkaBrokerAvailabilityZoneMap[int32(brokerId)], nil
 }
 
-func getServiceFromExternalListener(client client.Client, cluster *banzaiv1beta1.KafkaCluster,
-	eListenerName string, ingressConfigName string) (*corev1.Service, error) {
-	foundLBService := &corev1.Service{}
-	var iControllerServiceName string
-	switch cluster.Spec.GetIngressController() {
-	case envoyutils.IngressControllerName:
-		if ingressConfigName == util.IngressConfigGlobalName {
-			iControllerServiceName = fmt.Sprintf(envoyutils.EnvoyServiceName, eListenerName, cluster.GetName())
-			iControllerServiceName = strings.ReplaceAll(iControllerServiceName, "_", "-")
-		} else {
-			iControllerServiceName = fmt.Sprintf(envoyutils.EnvoyServiceNameWithScope, eListenerName, ingressConfigName, cluster.GetName())
-			iControllerServiceName = strings.ReplaceAll(iControllerServiceName, "_", "-")
-		}
-	case contourutils.IngressControllerName:
-		if ingressConfigName == util.IngressConfigGlobalName {
-			iControllerServiceName = fmt.Sprintf(contourutils.ContourServiceName, eListenerName, cluster.GetName())
-			iControllerServiceName = strings.ReplaceAll(iControllerServiceName, "_", "-")
-		} else {
-			iControllerServiceName = fmt.Sprintf(contourutils.ContourServiceNameWithScope, eListenerName, ingressConfigName, cluster.GetName())
-			iControllerServiceName = strings.ReplaceAll(iControllerServiceName, "_", "-")
-		}
+// getServiceFromExternalListener returns the service of the ingress that serves the external listener.
+func getServiceFromExternalListener(c client.Client, cluster *banzaiv1beta1.KafkaCluster,
+	eListener banzaiv1beta1.ExternalListenerConfig, ingressConfigName string) (*corev1.Service, error) {
+	format, scopedFormat := envoyutils.EnvoyServiceName, envoyutils.EnvoyServiceNameWithScope
+	if cluster.Spec.GetIngressController() == contourutils.IngressControllerName {
+		format, scopedFormat = contourutils.ContourServiceName, contourutils.ContourServiceNameWithScope
 	}
+	name := util.GenerateEnvoyResourceName(format, scopedFormat, eListener, ingressConfigName, cluster.GetName())
 
-	err := client.Get(context.TODO(), types.NamespacedName{Name: iControllerServiceName, Namespace: cluster.GetNamespace()}, foundLBService)
-	if err != nil {
-		return nil, errors.WrapIfWithDetails(err, "could not get LoadBalancer service", "serviceName", iControllerServiceName)
+	service := &corev1.Service{}
+	if err := c.Get(context.TODO(), types.NamespacedName{Name: name, Namespace: cluster.GetNamespace()}, service); err != nil {
+		return nil, errors.WrapIfWithDetails(err, "could not get LoadBalancer service", "serviceName", name)
 	}
-	return foundLBService, nil
+	return service, nil
 }
 
 func isUnfinishedDownscale(ccState banzaiv1beta1.CruiseControlState) bool {
@@ -2583,72 +2501,60 @@ func firstBrokerOutsideSpec(runningBrokers map[string]struct{}, reorderedBrokers
 //   - prioritize missing, failed, and never-started Pending broker pods ahead of stopped-helper pods and healthy brokers so recovery runs before rolling-upgrade checks
 func reorderBrokers(runningBrokers, brokerPodsForRecoveryCheck, stoppedHelperBrokerPods, boundPersistentVolumeClaims map[string]struct{}, desiredBrokers []banzaiv1beta1.Broker, brokersState map[string]banzaiv1beta1.BrokerState, controllerBrokerID int32,
 	brokerOnlyNodes map[string]bool, log logr.Logger) []banzaiv1beta1.Broker {
-	brokersReconcilePriority := make(map[string]brokerReconcilePriority, len(desiredBrokers))
-	missingBrokerDownScaleRunning := make(map[string]struct{})
 	desiredBrokerIDs := util.SpecBrokerIDs(desiredBrokers)
+	reorderedBrokers := slices.Clone(desiredBrokers)
+	leavingBrokers := make(map[string]bool)
 	// Include a broker removed from spec if its downscale has not completed and its pod is missing
 	// or queued for a recovery check (failed or never-started Pending, including while starting).
 	for id, brokerState := range brokersState {
-		if _, inSpec := desiredBrokerIDs[id]; inSpec {
-			continue
-		}
 		_, running := runningBrokers[id]
 		_, needsRecoveryCheck := brokerPodsForRecoveryCheck[id]
-		_, pvcPresent := boundPersistentVolumeClaims[id]
-		if (!running || needsRecoveryCheck) && isUnfinishedDownscale(brokerState.GracefulActionState.CruiseControlState) {
-			log.Info("broker pod is missing or needs a recovery check for incomplete downscale operation", banzaiv1beta1.BrokerIdLabelKey, id)
-			if pvcPresent {
-				unfinishedBroker, err := util.GetBrokerFromBrokerConfigurationBackup(brokerState.ConfigurationBackup)
-				if err != nil {
-					log.Error(err, "unable to restore broker configuration from configuration backup", banzaiv1beta1.BrokerIdLabelKey, id)
-					continue
-				}
-				if needsRecoveryCheck {
-					log.Info("checking broker pod for recovery to continue downscale operation", banzaiv1beta1.BrokerIdLabelKey, id)
-				} else {
-					log.Info("re-creating broker pod to continue downscale operation", banzaiv1beta1.BrokerIdLabelKey, id)
-				}
-				missingBrokerDownScaleRunning[id] = struct{}{}
-				desiredBrokers = append(desiredBrokers, unfinishedBroker)
-			} else {
-				log.Info("pvc is missing, unable to reconstruct broker pod for incomplete downscale", banzaiv1beta1.BrokerIdLabelKey, id)
-			}
+		if desiredBrokerIDs[id] || running && !needsRecoveryCheck || !isUnfinishedDownscale(brokerState.GracefulActionState.CruiseControlState) {
+			continue
 		}
+		log.Info("broker pod is missing or needs a recovery check for incomplete downscale operation", banzaiv1beta1.BrokerIdLabelKey, id)
+		if _, pvcPresent := boundPersistentVolumeClaims[id]; !pvcPresent {
+			log.Info("pvc is missing, unable to reconstruct broker pod for incomplete downscale", banzaiv1beta1.BrokerIdLabelKey, id)
+			continue
+		}
+		leavingBroker, err := util.GetBrokerFromBrokerConfigurationBackup(brokerState.ConfigurationBackup)
+		if err != nil {
+			log.Error(err, "unable to restore broker configuration from configuration backup", banzaiv1beta1.BrokerIdLabelKey, id)
+			continue
+		}
+		leavingBrokers[id] = true
+		reorderedBrokers = append(reorderedBrokers, leavingBroker)
 	}
 
-	for _, b := range desiredBrokers {
-		brokerID := fmt.Sprintf("%d", b.Id)
-		brokersReconcilePriority[brokerID] = nonControllerBrokerReconcilePriority
-
-		if _, ok := missingBrokerDownScaleRunning[brokerID]; ok {
-			brokersReconcilePriority[brokerID] = missingBrokerDownScaleRunningPriority
-		} else if _, ok := brokersState[brokerID]; !ok {
-			brokersReconcilePriority[brokerID] = newBrokerReconcilePriority
-		} else if _, ok := runningBrokers[brokerID]; !ok {
-			brokersReconcilePriority[brokerID] = missingBrokerReconcilePriority
-		} else if _, ok := brokerPodsForRecoveryCheck[brokerID]; ok {
-			brokersReconcilePriority[brokerID] = recoveryBrokerPodReconcilePriority
-		} else if _, ok := stoppedHelperBrokerPods[brokerID]; ok {
-			brokersReconcilePriority[brokerID] = stoppedHelperBrokerPodReconcilePriority
-		} else if b.Id == controllerBrokerID {
-			brokersReconcilePriority[brokerID] = controllerBrokerReconcilePriority
-		} else if brokerOnlyNodes[brokerID] {
-			brokersReconcilePriority[brokerID] = brokerOnlyReconcilePriority
+	has := func(brokers map[string]struct{}, id string) bool {
+		_, ok := brokers[id]
+		return ok
+	}
+	priority := func(broker banzaiv1beta1.Broker) brokerReconcilePriority {
+		id := strconv.Itoa(int(broker.Id))
+		_, hasState := brokersState[id]
+		switch {
+		case leavingBrokers[id]:
+			return missingBrokerDownScaleRunningPriority
+		case !hasState:
+			return newBrokerReconcilePriority
+		case !has(runningBrokers, id):
+			return missingBrokerReconcilePriority
+		case has(brokerPodsForRecoveryCheck, id):
+			return recoveryBrokerPodReconcilePriority
+		case has(stoppedHelperBrokerPods, id):
+			return stoppedHelperBrokerPodReconcilePriority
+		case broker.Id == controllerBrokerID:
+			return controllerBrokerReconcilePriority
+		case brokerOnlyNodes[id]:
+			return brokerOnlyReconcilePriority
+		default:
+			return nonControllerBrokerReconcilePriority
 		}
 	}
-
-	reorderedBrokers := make([]banzaiv1beta1.Broker, 0, len(desiredBrokers))
-	// copy desiredBrokers from KafkaCluster CR for ordering
-	reorderedBrokers = append(reorderedBrokers, desiredBrokers...)
-
-	// sort brokers by weight
-	sort.SliceStable(reorderedBrokers, func(i, j int) bool {
-		brokerID1 := fmt.Sprintf("%d", reorderedBrokers[i].Id)
-		brokerID2 := fmt.Sprintf("%d", reorderedBrokers[j].Id)
-
-		return brokersReconcilePriority[brokerID1] < brokersReconcilePriority[brokerID2]
+	slices.SortStableFunc(reorderedBrokers, func(a, b banzaiv1beta1.Broker) int {
+		return cmp.Compare(priority(a), priority(b))
 	})
-
 	return reorderedBrokers
 }
 

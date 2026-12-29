@@ -382,15 +382,8 @@ func newAdminGateListener(adminPort int32) (*envoylistener.Listener, error) {
 	}
 
 	return &envoylistener.Listener{
-		Name: adminGateName,
-		Address: &envoycore.Address{
-			Address: &envoycore.Address_SocketAddress{
-				SocketAddress: &envoycore.SocketAddress{
-					Address:       bindAddressAny,
-					PortSpecifier: &envoycore.SocketAddress_PortValue{PortValue: uint32(adminPort)},
-				},
-			},
-		},
+		Name:    adminGateName,
+		Address: socketAddress(bindAddressAny, uint32(adminPort)),
 		FilterChains: []*envoylistener.FilterChain{{
 			Filters: []*envoylistener.Filter{{
 				Name:       wellknown.HTTPConnectionManager,
@@ -423,7 +416,7 @@ func (r *Reconciler) configMap(log logr.Logger, extListener v1beta1.ExternalList
 	eListenerLabelName := util.ConstructEListenerLabelName(ingressConfigName, extListener.Name)
 
 	var configMapName = util.GenerateEnvoyResourceName(envoyutils.EnvoyVolumeAndConfigName, envoyutils.EnvoyVolumeAndConfigNameWithScope,
-		extListener, ingressConfig, ingressConfigName, r.KafkaCluster.GetName())
+		extListener, ingressConfigName, r.KafkaCluster.GetName())
 
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: templates.ObjectMeta(
@@ -441,15 +434,6 @@ func generateAddressValue(kc *v1beta1.KafkaCluster, brokerId int) string {
 	}
 	//ClusterIP services are in use
 	return fmt.Sprintf("%s-%d.%s.svc.%s", kc.Name, brokerId, kc.Namespace, kc.Spec.GetKubernetesClusterDomain())
-}
-
-func generateAnyCastAddressValue(kc *v1beta1.KafkaCluster) string {
-	if kc.Spec.HeadlessServiceEnabled {
-		return fmt.Sprintf("%s-headless.%s.svc.%s", kc.GetName(), kc.GetNamespace(), kc.Spec.GetKubernetesClusterDomain())
-	}
-	//ClusterIP services are in use
-	return fmt.Sprintf(
-		kafkautils.AllBrokerServiceTemplate+".%s.svc.%s", kc.GetName(), kc.GetNamespace(), kc.Spec.GetKubernetesClusterDomain())
 }
 
 func generateEnvoyHealthCheckListener(ingressConfig v1beta1.IngressConfig, log logr.Logger) *envoylistener.Listener {
@@ -555,16 +539,7 @@ func generateEnvoyHealthCheckListener(ingressConfig v1beta1.IngressConfig, log l
 		return nil
 	}
 	return &envoylistener.Listener{
-		Address: &envoycore.Address{
-			Address: &envoycore.Address_SocketAddress{
-				SocketAddress: &envoycore.SocketAddress{
-					Address: bindAddressAny,
-					PortSpecifier: &envoycore.SocketAddress_PortValue{
-						PortValue: uint32(ingressConfig.EnvoyConfig.GetEnvoyHealthCheckPort()),
-					},
-				},
-			},
-		},
+		Address: socketAddress(bindAddressAny, uint32(ingressConfig.EnvoyConfig.GetEnvoyHealthCheckPort())),
 		FilterChains: []*envoylistener.FilterChain{
 			{
 				Filters: []*envoylistener.Filter{
@@ -610,33 +585,17 @@ func GenerateEnvoyTLSFilterChain(tcpProxy *envoytcpproxy.TcpProxy, brokerFqdn st
 		return nil, err
 	}
 
-	pbstTcpProxy, err := anypb.New(tcpProxy)
+	filterChain, err := GenerateEnvoyFilterChain(tcpProxy, log)
 	if err != nil {
-		log.Error(err, "could not marshall envoy tcp_proxy config")
 		return nil, err
 	}
-
-	brokerTcpProxyFilter := &envoylistener.Filter{
-		Name: wellknown.TCPProxy,
-		ConfigType: &envoylistener.Filter_TypedConfig{
-			TypedConfig: pbstTcpProxy,
-		},
+	filterChain.FilterChainMatch = &envoylistener.FilterChainMatch{
+		ServerNames:       []string{brokerFqdn},
+		TransportProtocol: "tls",
 	}
-
-	filterChain := &envoylistener.FilterChain{
-		FilterChainMatch: &envoylistener.FilterChainMatch{
-			ServerNames:       []string{brokerFqdn},
-			TransportProtocol: "tls",
-		},
-		TransportSocket: &envoycore.TransportSocket{
-			Name: "envoy.transport_sockets.tls",
-			ConfigType: &envoycore.TransportSocket_TypedConfig{
-				TypedConfig: pbTlsContext,
-			},
-		},
-		Filters: []*envoylistener.Filter{
-			brokerTcpProxyFilter,
-		},
+	filterChain.TransportSocket = &envoycore.TransportSocket{
+		Name:       "envoy.transport_sockets.tls",
+		ConfigType: &envoycore.TransportSocket_TypedConfig{TypedConfig: pbTlsContext},
 	}
 	return filterChain, nil
 }
@@ -647,20 +606,77 @@ func GenerateEnvoyFilterChain(tcpProxy *envoytcpproxy.TcpProxy, log logr.Logger)
 		log.Error(err, "could not marshall envoy tcp_proxy config")
 		return nil, err
 	}
+	return &envoylistener.FilterChain{
+		Filters: []*envoylistener.Filter{{
+			Name:       wellknown.TCPProxy,
+			ConfigType: &envoylistener.Filter_TypedConfig{TypedConfig: pbstTcpProxy},
+		}},
+	}, nil
+}
 
-	brokerTcpProxyFilter := &envoylistener.Filter{
-		Name: wellknown.TCPProxy,
-		ConfigType: &envoylistener.Filter_TypedConfig{
-			TypedConfig: pbstTcpProxy,
-		},
+// kafkaFilterChain returns the filter chain that sends connections to a cluster of Envoy: to one broker, or to all. With
+// TLS, the host name that the client asks for selects the chain.
+func kafkaFilterChain(name, statPrefix, cluster, hostname string, elistener v1beta1.ExternalListenerConfig, log logr.Logger) (*envoylistener.FilterChain, error) {
+	tcpProxy := &envoytcpproxy.TcpProxy{
+		StatPrefix:         statPrefix,
+		MaxConnectAttempts: wrapperspb.UInt32(2),
+		IdleTimeout:        &durationpb.Duration{Seconds: 560},
+		ClusterSpecifier:   &envoytcpproxy.TcpProxy_Cluster{Cluster: cluster},
 	}
-
-	filterChain := &envoylistener.FilterChain{
-		Filters: []*envoylistener.Filter{
-			brokerTcpProxyFilter,
-		},
+	if err := attachAccessLogSampler(tcpProxy, name, accessLogRuntimeKeyBroker); err != nil {
+		return nil, err
 	}
+	var filterChain *envoylistener.FilterChain
+	var err error
+	if elistener.TLSEnabled() {
+		filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, hostname, log)
+	} else {
+		filterChain, err = GenerateEnvoyFilterChain(tcpProxy, log)
+	}
+	if err != nil {
+		return nil, err
+	}
+	filterChain.Name = name
 	return filterChain, nil
+}
+
+// kafkaCluster returns a cluster of Envoy with one address, which can stand for many brokers.
+func kafkaCluster(name string, endpoint *envoyendpoint.Endpoint) *envoycluster.Cluster {
+	return &envoycluster.Cluster{
+		Name:                      name,
+		ConnectTimeout:            &durationpb.Duration{Seconds: 1},
+		UpstreamConnectionOptions: &envoycluster.UpstreamConnectionOptions{TcpKeepalive: getTcpKeepalive()},
+		ClusterDiscoveryType:      &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STRICT_DNS},
+		LbPolicy:                  envoycluster.Cluster_ROUND_ROBIN,
+		// disable circuit breaking:
+		// https://www.envoyproxy.io/docs/envoy/latest/faq/load_balancing/disable_circuit_breaking
+		CircuitBreakers: &envoycluster.CircuitBreakers{Thresholds: []*envoycluster.CircuitBreakers_Thresholds{
+			unlimitedThresholds(envoycore.RoutingPriority_DEFAULT), unlimitedThresholds(envoycore.RoutingPriority_HIGH),
+		}},
+		LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
+			ClusterName: name,
+			Endpoints: []*envoyendpoint.LocalityLbEndpoints{{
+				LbEndpoints: []*envoyendpoint.LbEndpoint{{HostIdentifier: &envoyendpoint.LbEndpoint_Endpoint{Endpoint: endpoint}}},
+			}},
+		},
+	}
+}
+
+func unlimitedThresholds(priority envoycore.RoutingPriority) *envoycluster.CircuitBreakers_Thresholds {
+	return &envoycluster.CircuitBreakers_Thresholds{
+		Priority:           priority,
+		MaxConnections:     wrapperspb.UInt32(1_000_000_000),
+		MaxPendingRequests: wrapperspb.UInt32(1_000_000_000),
+		MaxRequests:        wrapperspb.UInt32(1_000_000_000),
+		MaxRetries:         wrapperspb.UInt32(1_000_000_000),
+	}
+}
+
+func socketAddress(address string, port uint32) *envoycore.Address {
+	return &envoycore.Address{Address: &envoycore.Address_SocketAddress{SocketAddress: &envoycore.SocketAddress{
+		Address:       address,
+		PortSpecifier: &envoycore.SocketAddress_PortValue{PortValue: port},
+	}}}
 }
 
 // GenerateEnvoyConfig generate envoy configuration file
@@ -670,154 +686,43 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 
 	var listeners []*envoylistener.Listener
 	var clusters []*envoycluster.Cluster
-	var filterChain *envoylistener.FilterChain
-	var err error
 
 	tempListeners := make(map[int32][]*envoylistener.FilterChain)
 
-	for _, brokerId := range util.GetBrokerIdsFromStatusAndSpec(kc.Status.BrokersState, kc.Spec.Brokers, log) {
-		brokerConfig, err := kafkautils.GatherBrokerConfigIfAvailable(kc.Spec, brokerId)
+	for _, id := range util.GetBrokerIdsFromStatusAndSpec(kc.Status.BrokersState, kc.Spec.Brokers, log) {
+		if id < 0 || id > math.MaxInt32 {
+			log.Error(fmt.Errorf("broker ID %d out of valid range for int32 conversion", id), "Invalid broker ID detected in envoy config")
+			continue
+		}
+		brokerId := int32(id)
+		brokerConfig, err := kafkautils.GatherBrokerConfigIfAvailable(kc.Spec, id)
 		if err != nil {
 			log.Error(err, "could not determine brokerConfig")
 			continue
 		}
-		if util.ShouldIncludeBroker(brokerConfig, kc.Status, brokerId, defaultIngressConfigName, ingressConfigName) {
-			// TCP_Proxy filter configuration
-			tcpProxy := &envoytcpproxy.TcpProxy{
-				StatPrefix:         fmt.Sprintf("broker_tcp-%d", brokerId),
-				MaxConnectAttempts: &wrapperspb.UInt32Value{Value: 2},
-				IdleTimeout:        &durationpb.Duration{Seconds: 560},
-				ClusterSpecifier: &envoytcpproxy.TcpProxy_Cluster{
-					Cluster: fmt.Sprintf("broker-%d", brokerId),
-				},
-			}
-
-			brokerChainName := brokerFilterChainName(brokerId)
-			if err := attachAccessLogSampler(tcpProxy, brokerChainName, accessLogRuntimeKeyBroker); err != nil {
-				log.Error(err, "Unable to generate broker envoy access log")
+		if util.ShouldIncludeBroker(brokerConfig, kc.Status, id, defaultIngressConfigName, ingressConfigName) {
+			clusterName := fmt.Sprintf("broker-%d", brokerId)
+			filterChain, err := kafkaFilterChain(brokerFilterChainName(id), fmt.Sprintf("broker_tcp-%d", brokerId), clusterName,
+				ingressConfig.EnvoyConfig.GetBrokerHostname(brokerId), elistener, log)
+			if err != nil {
+				log.Error(err, "Unable to generate broker envoy filter chain")
 				return ""
 			}
-
-			if elistener.TLSEnabled() {
-				filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, func() string {
-					// Broker IDs are always within valid range for int32 conversion
-					if brokerId < 0 || brokerId > math.MaxInt32 {
-						// This should never happen as broker IDs are small positive integers
-						log.Error(fmt.Errorf("broker ID %d out of valid range for int32 conversion", brokerId), "Invalid broker ID detected in envoy TLS filter chain")
-						return ""
-					}
-					return ingressConfig.EnvoyConfig.GetBrokerHostname(int32(brokerId))
-				}(), log)
-				if err != nil {
-					log.Error(err, "Unable to generate broker envoy tls filter chain")
-					return ""
-				}
-			} else {
-				filterChain, err = GenerateEnvoyFilterChain(tcpProxy, log)
-				if err != nil {
-					log.Error(err, "Unable to generate broker envoy filter chain")
-					return ""
-				}
-			}
-
-			filterChain.Name = brokerChainName
-
-			brokerPort := func() int32 {
-				// Broker IDs are always within valid range for int32 conversion
-				if brokerId < 0 || brokerId > math.MaxInt32 {
-					// This should never happen as broker IDs are small positive integers
-					log.Error(fmt.Errorf("broker ID %d out of valid range for int32 conversion", brokerId), "Invalid broker ID detected in envoy broker port assignment")
-					return 0
-				}
-				return elistener.GetBrokerPort(int32(brokerId))
-			}()
+			brokerPort := elistener.GetBrokerPort(brokerId)
 			tempListeners[brokerPort] = append(tempListeners[brokerPort], filterChain)
 
-			clusters = append(clusters, &envoycluster.Cluster{
-				Name:           fmt.Sprintf("broker-%d", brokerId),
-				ConnectTimeout: &durationpb.Duration{Seconds: 1},
-				UpstreamConnectionOptions: &envoycluster.UpstreamConnectionOptions{
-					TcpKeepalive: getTcpKeepalive(),
-				},
-				ClusterDiscoveryType: &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STRICT_DNS},
-				LbPolicy:             envoycluster.Cluster_ROUND_ROBIN,
-				// disable circuit breaking:
-				// https://www.envoyproxy.io/docs/envoy/latest/faq/load_balancing/disable_circuit_breaking
-				CircuitBreakers: &envoycluster.CircuitBreakers{
-					Thresholds: []*envoycluster.CircuitBreakers_Thresholds{
-						{
-							Priority:           envoycore.RoutingPriority_DEFAULT,
-							MaxConnections:     &wrapperspb.UInt32Value{Value: 1_000_000_000},
-							MaxPendingRequests: &wrapperspb.UInt32Value{Value: 1_000_000_000},
-							MaxRequests:        &wrapperspb.UInt32Value{Value: 1_000_000_000},
-							MaxRetries:         &wrapperspb.UInt32Value{Value: 1_000_000_000},
-						},
-						{
-							Priority:           envoycore.RoutingPriority_HIGH,
-							MaxConnections:     &wrapperspb.UInt32Value{Value: 1_000_000_000},
-							MaxPendingRequests: &wrapperspb.UInt32Value{Value: 1_000_000_000},
-							MaxRequests:        &wrapperspb.UInt32Value{Value: 1_000_000_000},
-							MaxRetries:         &wrapperspb.UInt32Value{Value: 1_000_000_000},
-						},
-					},
-				},
-				LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
-					ClusterName: fmt.Sprintf("broker-%d", brokerId),
-					Endpoints: []*envoyendpoint.LocalityLbEndpoints{{
-						LbEndpoints: []*envoyendpoint.LbEndpoint{{
-							HostIdentifier: &envoyendpoint.LbEndpoint_Endpoint{
-								Endpoint: &envoyendpoint.Endpoint{
-									Address: &envoycore.Address{
-										Address: &envoycore.Address_SocketAddress{
-											SocketAddress: &envoycore.SocketAddress{
-												Protocol: envoycore.SocketAddress_TCP,
-												Address:  generateAddressValue(kc, brokerId),
-												PortSpecifier: &envoycore.SocketAddress_PortValue{
-													PortValue: uint32(elistener.ContainerPort),
-												},
-											},
-										},
-									},
-								},
-							},
-						}},
-					}},
-				},
-			})
+			clusters = append(clusters, kafkaCluster(clusterName, &envoyendpoint.Endpoint{
+				Address: socketAddress(generateAddressValue(kc, id), uint32(elistener.ContainerPort)),
+			}))
 		}
 	}
 
-	// TCP_Proxy filter configuration
-	tcpProxy := &envoytcpproxy.TcpProxy{
-		StatPrefix:         envoyutils.AllBrokerEnvoyConfigName,
-		IdleTimeout:        &durationpb.Duration{Seconds: 560},
-		MaxConnectAttempts: &wrapperspb.UInt32Value{Value: 2},
-		ClusterSpecifier: &envoytcpproxy.TcpProxy_Cluster{
-			Cluster: envoyutils.AllBrokerEnvoyConfigName,
-		},
-	}
-
-	if err := attachAccessLogSampler(tcpProxy, anycastFilterChainName, accessLogRuntimeKeyBroker); err != nil {
-		log.Error(err, "Unable to generate anycast envoy access log")
+	filterChain, err := kafkaFilterChain(anycastFilterChainName, envoyutils.AllBrokerEnvoyConfigName, envoyutils.AllBrokerEnvoyConfigName,
+		ingressConfig.HostnameOverride, elistener, log)
+	if err != nil {
+		log.Error(err, "Unable to generate anycast envoy filter chain")
 		return ""
 	}
-
-	// Create TLS anycast broker listener
-	if elistener.TLSEnabled() {
-		filterChain, err = GenerateEnvoyTLSFilterChain(tcpProxy, ingressConfig.HostnameOverride, log)
-		if err != nil {
-			log.Error(err, "Unable to generate anycast envoy tls filter chain")
-			return ""
-		}
-	} else {
-		filterChain, err = GenerateEnvoyFilterChain(tcpProxy, log)
-		if err != nil {
-			log.Error(err, "Unable to generate anycast envoy filter chain")
-			return ""
-		}
-	}
-
-	filterChain.Name = anycastFilterChainName
 
 	tempListeners[elistener.GetAnyCastPort()] = append(tempListeners[elistener.GetAnyCastPort()], filterChain)
 
@@ -844,16 +749,7 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 
 	for _, p := range ports {
 		newListener := &envoylistener.Listener{
-			Address: &envoycore.Address{
-				Address: &envoycore.Address_SocketAddress{
-					SocketAddress: &envoycore.SocketAddress{
-						Address: bindAddressAny,
-						PortSpecifier: &envoycore.SocketAddress_PortValue{
-							PortValue: uint32(p),
-						},
-					},
-				},
-			},
+			Address:       socketAddress(bindAddressAny, uint32(p)),
 			FilterChains:  tempListeners[int32(p)],
 			SocketOptions: getKeepAliveSocketOptions(),
 		}
@@ -901,78 +797,25 @@ func GenerateEnvoyConfig(kc *v1beta1.KafkaCluster, elistener v1beta1.ExternalLis
 		clusters = append(clusters, newBlackholeCluster())
 	}
 
-	clusters = append(clusters, &envoycluster.Cluster{
-		Name:           envoyutils.AllBrokerEnvoyConfigName,
-		ConnectTimeout: &durationpb.Duration{Seconds: 1},
-		UpstreamConnectionOptions: &envoycluster.UpstreamConnectionOptions{
-			TcpKeepalive: getTcpKeepalive(),
-		},
-		IgnoreHealthOnHostRemoval: true,
-		HealthChecks: []*envoycore.HealthCheck{
-			{
-				Interval:           &durationpb.Duration{Seconds: 5},
-				Timeout:            &durationpb.Duration{Seconds: 1},
-				NoTrafficInterval:  &durationpb.Duration{Seconds: 5},
-				UnhealthyInterval:  &durationpb.Duration{Seconds: 2},
-				IntervalJitter:     &durationpb.Duration{Seconds: 1},
-				UnhealthyThreshold: wrapperspb.UInt32(2),
-				HealthyThreshold:   wrapperspb.UInt32(1),
-				EventLogPath:       "/dev/stdout",
-				HealthChecker: &envoycore.HealthCheck_HttpHealthCheck_{
-					HttpHealthCheck: &envoycore.HealthCheck_HttpHealthCheck{
-						Path: kafka.MetricsHealthCheck,
-					},
-				},
-			},
-		},
-		ClusterDiscoveryType: &envoycluster.Cluster_Type{Type: envoycluster.Cluster_STRICT_DNS},
-		LbPolicy:             envoycluster.Cluster_ROUND_ROBIN,
-		// disable circuit breakingL:
-		// https://www.envoyproxy.io/docs/envoy/latest/faq/load_balancing/disable_circuit_breaking
-		CircuitBreakers: &envoycluster.CircuitBreakers{
-			Thresholds: []*envoycluster.CircuitBreakers_Thresholds{
-				{
-					Priority:           envoycore.RoutingPriority_DEFAULT,
-					MaxConnections:     &wrapperspb.UInt32Value{Value: 1_000_000_000},
-					MaxPendingRequests: &wrapperspb.UInt32Value{Value: 1_000_000_000},
-					MaxRequests:        &wrapperspb.UInt32Value{Value: 1_000_000_000},
-					MaxRetries:         &wrapperspb.UInt32Value{Value: 1_000_000_000},
-				},
-				{
-					Priority:           envoycore.RoutingPriority_HIGH,
-					MaxConnections:     &wrapperspb.UInt32Value{Value: 1_000_000_000},
-					MaxPendingRequests: &wrapperspb.UInt32Value{Value: 1_000_000_000},
-					MaxRequests:        &wrapperspb.UInt32Value{Value: 1_000_000_000},
-					MaxRetries:         &wrapperspb.UInt32Value{Value: 1_000_000_000},
-				},
-			},
-		},
-		LoadAssignment: &envoyendpoint.ClusterLoadAssignment{
-			ClusterName: envoyutils.AllBrokerEnvoyConfigName,
-			Endpoints: []*envoyendpoint.LocalityLbEndpoints{{
-				LbEndpoints: []*envoyendpoint.LbEndpoint{{
-					HostIdentifier: &envoyendpoint.LbEndpoint_Endpoint{
-						Endpoint: &envoyendpoint.Endpoint{
-							HealthCheckConfig: &envoyendpoint.Endpoint_HealthCheckConfig{
-								PortValue: uint32(kafka.MetricsPort),
-							},
-							Address: &envoycore.Address{
-								Address: &envoycore.Address_SocketAddress{
-									SocketAddress: &envoycore.SocketAddress{
-										Protocol: envoycore.SocketAddress_TCP,
-										Address:  generateAnyCastAddressValue(kc),
-										PortSpecifier: &envoycore.SocketAddress_PortValue{
-											PortValue: uint32(elistener.ContainerPort),
-										},
-									},
-								},
-							},
-						},
-					},
-				}},
-			}},
-		},
+	allBrokers := kafkaCluster(envoyutils.AllBrokerEnvoyConfigName, &envoyendpoint.Endpoint{
+		HealthCheckConfig: &envoyendpoint.Endpoint_HealthCheckConfig{PortValue: uint32(kafka.MetricsPort)},
+		Address:           socketAddress(kafkautils.GetClusterServiceFqdn(kc), uint32(elistener.ContainerPort)),
 	})
+	allBrokers.IgnoreHealthOnHostRemoval = true
+	allBrokers.HealthChecks = []*envoycore.HealthCheck{{
+		Interval:           &durationpb.Duration{Seconds: 5},
+		Timeout:            &durationpb.Duration{Seconds: 1},
+		NoTrafficInterval:  &durationpb.Duration{Seconds: 5},
+		UnhealthyInterval:  &durationpb.Duration{Seconds: 2},
+		IntervalJitter:     &durationpb.Duration{Seconds: 1},
+		UnhealthyThreshold: wrapperspb.UInt32(2),
+		HealthyThreshold:   wrapperspb.UInt32(1),
+		EventLogPath:       "/dev/stdout",
+		HealthChecker: &envoycore.HealthCheck_HttpHealthCheck_{
+			HttpHealthCheck: &envoycore.HealthCheck_HttpHealthCheck{Path: kafka.MetricsHealthCheck},
+		},
+	}}
+	clusters = append(clusters, allBrokers)
 
 	clusters = append(clusters, newAdminCluster())
 

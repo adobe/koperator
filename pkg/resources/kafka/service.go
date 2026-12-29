@@ -16,7 +16,7 @@ package kafka
 
 import (
 	"context"
-	"fmt"
+	"strconv"
 
 	"emperror.dev/errors"
 	corev1 "k8s.io/api/core/v1"
@@ -29,6 +29,7 @@ import (
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/resources/templates"
 	"github.com/banzaicloud/koperator/pkg/util"
+	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
 )
 
 // publishNotReadyBrokers updates the Services that an older operator version created without publishNotReadyAddresses,
@@ -55,7 +56,7 @@ func (r *Reconciler) publishNotReadyBrokers(ctx context.Context, recoveryOnly bo
 	return nil
 }
 
-func (r *Reconciler) service(id int32, _ *v1beta1.BrokerConfig) *corev1.Service {
+func (r *Reconciler) service(id int32) *corev1.Service {
 	var usedPorts []corev1.ServicePort
 	// Append internal listener ports
 	usedPorts = append(usedPorts,
@@ -76,16 +77,13 @@ func (r *Reconciler) service(id int32, _ *v1beta1.BrokerConfig) *corev1.Service 
 
 	svc := &corev1.Service{
 		ObjectMeta: templates.ObjectMetaWithAnnotations(brokerHostName(r.KafkaCluster.Name, id),
-			apiutil.MergeLabels(
-				apiutil.LabelsForKafka(r.KafkaCluster.Name),
-				map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", id)},
-			),
+			kafkautils.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(id))),
 			r.KafkaCluster.Spec.ListenersConfig.GetServiceAnnotations(),
 			r.KafkaCluster),
 		Spec: corev1.ServiceSpec{
 			Type:                     corev1.ServiceTypeClusterIP,
 			SessionAffinity:          corev1.ServiceAffinityNone,
-			Selector:                 apiutil.MergeLabels(apiutil.LabelsForKafka(r.KafkaCluster.Name), map[string]string{v1beta1.BrokerIdLabelKey: fmt.Sprintf("%d", id)}),
+			Selector:                 kafkautils.LabelsForBrokerID(r.KafkaCluster.Name, strconv.Itoa(int(id))),
 			Ports:                    usedPorts,
 			PublishNotReadyAddresses: true,
 		},

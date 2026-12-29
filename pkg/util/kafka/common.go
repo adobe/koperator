@@ -182,6 +182,11 @@ func GetClusterServiceFqdn(cluster *v1beta1.KafkaCluster) string {
 		GetClusterServiceDomainName(cluster))
 }
 
+// LabelsForBrokerID returns the labels of the objects of one broker.
+func LabelsForBrokerID(clusterName, brokerID string) map[string]string {
+	return apiutil.MergeLabels(apiutil.LabelsForKafka(clusterName), map[string]string{v1beta1.BrokerIdLabelKey: brokerID})
+}
+
 // BrokerSelectorLabels returns the labels that select the pods that accept client connections. In KRaft mode this leaves
 // out the pods that are only controllers.
 func BrokerSelectorLabels(cluster *v1beta1.KafkaCluster) map[string]string {
