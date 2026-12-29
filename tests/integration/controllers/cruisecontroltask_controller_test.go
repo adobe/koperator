@@ -102,7 +102,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	When("new storage is added", Serial, func() {
 
 		JustBeforeEach(func(ctx SpecContext) {
-			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{mountPath}))
+			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{scale.LogDirOfMountPath(mountPath)}))
 
 			err := retry.RetryOnConflict(util.DefaultBackOffForConflict, func() error {
 				if err := k8sClient.Get(ctx, types.NamespacedName{
@@ -161,7 +161,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	})
 	When("new storage is added but there is a not JBOD capacityConfig for that", Serial, func() {
 		JustBeforeEach(func(ctx SpecContext) {
-			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{mountPath}))
+			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{scale.LogDirOfMountPath(mountPath)}))
 			err := k8sClient.Get(ctx, types.NamespacedName{
 				Name:      kafkaCluster.Name,
 				Namespace: kafkaCluster.Namespace,
@@ -241,7 +241,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	})
 	When("new storage is added and one broker is JBOD and another is not JBOD", Serial, func() {
 		JustBeforeEach(func(ctx SpecContext) {
-			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{mountPath}))
+			kafkaClusterCCReconciler.ScaleFactory = newScaleFactoryForCluster(kafkaCluster, getScaleMockCCTask2([]string{scale.LogDirOfMountPath(mountPath)}))
 			err := k8sClient.Get(ctx, types.NamespacedName{
 				Name:      kafkaCluster.Name,
 				Namespace: kafkaCluster.Namespace,

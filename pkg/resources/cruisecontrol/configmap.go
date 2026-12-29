@@ -445,7 +445,8 @@ func generateBrokerDisks(brokerState v1beta1.Broker, kafkaClusterSpec v1beta1.Ka
 		log.V(1).Info(fmt.Sprintf("broker log.dir %s size in MB: %d", path, size), v1beta1.BrokerIdLabelKey, brokerState.Id)
 
 		if size < MinLogDirSizeInMB {
-			return nil, errors.Errorf("broker log.dir %s size is %dMB which is less than the minimum %dMB",
+			return nil, errors.Errorf("broker log.dir %s size is %dMB which is less than the minimum %dMB: set the storage request of "+
+				"its pvcSpec or its emptyDir.sizeLimit, or add the broker to cruiseControlConfig.capacityConfig",
 				path, size, MinLogDirSizeInMB)
 		}
 
@@ -542,12 +543,17 @@ func parseCapacityConfigBrokerCapacities(oldCapacityConfig string, log logr.Logg
 	return capacitiesByBroker, nil
 }
 
+// parseMountPathWithSize returns the size of the storage in MB, or 0 if it has none: the size limit of an emptyDir is
+// optional.
 func parseMountPathWithSize(storage v1beta1.StorageConfig) int64 {
 	var q *resource.Quantity
 	if storage.PvcSpec != nil {
 		q = util.QuantityPointer(storage.PvcSpec.Resources.Requests["storage"])
 	} else if storage.EmptyDir != nil {
 		q = storage.EmptyDir.SizeLimit
+	}
+	if q == nil {
+		return 0
 	}
 
 	var tmpDec = inf.NewDec(0, 0)

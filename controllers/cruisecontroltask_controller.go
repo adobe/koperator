@@ -387,16 +387,9 @@ func checkBrokerLogDirsAvailability(ctx context.Context, scaler scale.CruiseCont
 
 	unavailableBrokerIDs = make([]string, 0)
 	for _, task := range tasksAndStates.GetActiveTasksByOp(banzaiv1alpha1.OperationRebalance) {
-		found := false
-		if onlineDirs, ok := logDirsByBroker[task.BrokerID][scale.LogDirStateOnline]; ok {
-			for _, dir := range onlineDirs {
-				if strings.HasPrefix(strings.TrimSpace(dir), strings.TrimSpace(task.Volume)) {
-					found = true
-				}
-			}
-			if !found {
-				unavailableBrokerIDs = append(unavailableBrokerIDs, task.BrokerID)
-			}
+		onlineDirs, ok := logDirsByBroker[task.BrokerID][scale.LogDirStateOnline]
+		if ok && !slices.Contains(onlineDirs, scale.LogDirOfMountPath(task.Volume)) {
+			unavailableBrokerIDs = append(unavailableBrokerIDs, task.BrokerID)
 		}
 	}
 	return unavailableBrokerIDs, nil
