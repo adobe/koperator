@@ -8,6 +8,8 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-29
+
 Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which Helm does not upgrade: see
 [Upgrading the chart](https://github.com/adobe/koperator/blob/main/charts/kafka-operator/README.md#upgrading-the-chart).
 
@@ -111,6 +113,7 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
   `cruise.control.metrics.topic.min.insync.replicas`, it now also changes an existing topic: do not set it to 2 if the
   topic has only two replicas (#454).
 - Samples detect uneven replica and disk load (`ReplicaDistributionGoal`, `DiskUsageDistributionGoal`) (#435).
+- Upgrading from 0.34.0 can restart the brokers, one at a time: the generated pod definition and broker configuration changed.
 
 ### Deprecated
 
@@ -193,4 +196,5 @@ Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which
 
 - Broker configuration and `Secret` contents are no longer written to debug and error logs.
 
-[Unreleased]: https://github.com/adobe/koperator/compare/0.34.0...HEAD
+[Unreleased]: https://github.com/adobe/koperator/compare/0.35.0...HEAD
+[0.35.0]: https://github.com/adobe/koperator/compare/0.34.0...0.35.0
