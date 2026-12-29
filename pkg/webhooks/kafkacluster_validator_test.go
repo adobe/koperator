@@ -253,6 +253,59 @@ func TestCheckExternalListenerStartingPort(t *testing.T) {
 						"test-external2", int32(8081), int32(8080), int32(29092), []int32{11})),
 			),
 		},
+		{
+			testName: "valid config: starting ports that are not added to the broker IDs",
+			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
+				Brokers: []v1beta1.Broker{{Id: 0}, {Id: 1}, {Id: 2}},
+				ListenersConfig: v1beta1.ListenersConfig{
+					ExternalListeners: []v1beta1.ExternalListenerConfig{
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "node-ports-chosen-by-kubernetes"},
+							AccessMethod:         corev1.ServiceTypeNodePort,
+							ExternalStartingPort: 0,
+						},
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "envoy-with-tls"},
+							AccessMethod:         corev1.ServiceTypeLoadBalancer,
+							ExternalStartingPort: -1,
+						},
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "contour-with-tls"},
+							AccessMethod:         corev1.ServiceTypeClusterIP,
+							ExternalStartingPort: -1,
+						},
+					},
+				},
+			},
+			expected: nil,
+		},
+		{
+			testName: "invalid config: 0 without NodePort, and -1 with NodePort",
+			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
+				Brokers: []v1beta1.Broker{{Id: 0}, {Id: 1}, {Id: 2}},
+				ListenersConfig: v1beta1.ListenersConfig{
+					ExternalListeners: []v1beta1.ExternalListenerConfig{
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "test-external1"},
+							ExternalStartingPort: 0,
+						},
+						{
+							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "test-external2"},
+							AccessMethod:         corev1.ServiceTypeNodePort,
+							ExternalStartingPort: -1,
+						},
+					},
+				},
+			},
+			expected: append(field.ErrorList{},
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(0).Child("externalStartingPort"), int32(0),
+					invalidExternalListenerStartingPortErrMsg+": "+fmt.Sprintf("ExternalListener '%s' would generate external access port numbers (externalStartingPort + Broker ID) that are out of range (not between 1 and 65535) for brokers %v",
+						"test-external1", []int32{0})),
+				field.Invalid(field.NewPath("spec").Child("listenersConfig").Child("externalListeners").Index(1).Child("externalStartingPort"), int32(-1),
+					invalidExternalListenerStartingPortErrMsg+": "+fmt.Sprintf("ExternalListener '%s' would generate external access port numbers (externalStartingPort + Broker ID) that are out of range (not between 1 and 65535) for brokers %v",
+						"test-external2", []int32{0, 1})),
+			),
+		},
 	}
 
 	for _, testCase := range testCases {

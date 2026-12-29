@@ -8,6 +8,11 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ## [Unreleased]
 
+### Fixed
+
+- With `webhook.enabled=true`, the webhook no longer rejects `externalStartingPort: 0` with `NodePort`, where Kubernetes
+  chooses the ports, and `externalStartingPort: -1`, which turns on TLS for Envoy and Contour (#463).
+
 ## [0.35.0] - 2026-12-29
 
 Before you upgrade, read the **Breaking:** entries and apply the new CRDs, which Helm does not upgrade: see
