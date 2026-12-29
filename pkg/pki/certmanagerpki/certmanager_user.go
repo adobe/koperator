@@ -46,12 +46,12 @@ func (c *certManager) FinalizeUserCertificate(_ context.Context, _ *v1alpha1.Kaf
 // ReconcileUserCertificate ensures a certificate/secret combination using cert-manager
 func (c *certManager) ReconcileUserCertificate(
 	ctx context.Context, user *v1alpha1.KafkaUser, scheme *runtime.Scheme, clusterDomain string) (*pkicommon.UserCertificate, error) {
-	var err error
 	var secret *corev1.Secret
 	// See if we have an existing certificate for this user already
-	_, err = c.getUserCertificate(ctx, user)
+	existing, err := c.getUserCertificate(ctx, user)
 
-	if err != nil && apierrors.IsNotFound(err) {
+	switch {
+	case apierrors.IsNotFound(err):
 		// the certificate does not exist, let's make one
 		// check if jks is required and create password for it
 		if user.Spec.IncludeJKS {
@@ -63,9 +63,13 @@ func (c *certManager) ReconcileUserCertificate(
 		if err = c.client.Create(ctx, cert); err != nil {
 			return nil, errorfactory.New(errorfactory.APIFailure{}, err, "could not create user certificate")
 		}
-	} else if err != nil {
+	case err != nil:
 		// API failure, requeue
 		return nil, errorfactory.New(errorfactory.APIFailure{}, err, "failed looking up user certificate")
+	case user.Spec.IncludeJKS && (existing.Spec.Keystores == nil || existing.Spec.Keystores.JKS == nil):
+		if err := c.addJKSKeystore(ctx, user, existing); err != nil {
+			return nil, err
+		}
 	}
 
 	// Get the secret created from the certificate
@@ -107,10 +111,63 @@ func (c *certManager) injectJKSPassword(ctx context.Context, user *v1alpha1.Kafk
 	if err != nil {
 		return errorfactory.New(errorfactory.InternalError{}, err, "could not inject secret with jks password")
 	}
-	if err = c.client.Create(ctx, secret); err != nil {
+	err = c.client.Create(ctx, secret)
+	if apierrors.IsAlreadyExists(err) {
+		// An earlier try may have ended after this step, or the Certificate was deleted. The Secret of anybody else stays as
+		// it is.
+		existing, getErr := c.readUserSecret(ctx, user)
+		if getErr != nil {
+			return getErr
+		}
+		owners := existing.OwnerReferences
+		if len(owners) == 1 && owners[0].UID == user.UID {
+			return c.ensureJKSPassword(ctx, existing)
+		}
+	}
+	if err != nil {
 		return errorfactory.New(errorfactory.APIFailure{}, err, "could not create secret with jks password")
 	}
 
+	return nil
+}
+
+// addJKSKeystore asks for a JKS keystore in the secret of a certificate that was created without one. cert-manager adds it
+// without a new certificate, and needs the password in the secret for that.
+func (c *certManager) addJKSKeystore(ctx context.Context, user *v1alpha1.KafkaUser, cert *certv1.Certificate) error {
+	if cert.Spec.SecretName != user.Spec.SecretName {
+		// The other Secret can belong to anybody.
+		return errorfactory.New(errorfactory.ResourceNotReady{}, errors.New("secretName changed after the certificate was created"),
+			"could not add jks keystore to user certificate", "secret of the certificate", cert.Spec.SecretName)
+	}
+	secret, err := c.readUserSecret(ctx, user)
+	if err != nil {
+		return err
+	}
+	if err := c.ensureJKSPassword(ctx, secret); err != nil {
+		return err
+	}
+	if cert.Spec.Keystores == nil {
+		cert.Spec.Keystores = &certv1.CertificateKeystores{}
+	}
+	cert.Spec.Keystores.JKS = jksKeystore(user)
+	if err := c.client.Update(ctx, cert); err != nil {
+		return errorfactory.New(errorfactory.APIFailure{}, err, "could not add jks keystore to user certificate")
+	}
+	return nil
+}
+
+// ensureJKSPassword adds a password to an existing secret that has none.
+func (c *certManager) ensureJKSPassword(ctx context.Context, secret *corev1.Secret) error {
+	if len(secret.Data[v1alpha1.PasswordKey]) > 0 {
+		return nil
+	}
+	withPassword, err := certutil.EnsureSecretPassJKS(secret)
+	if err != nil {
+		return errorfactory.New(errorfactory.InternalError{}, err, "could not inject secret with jks password")
+	}
+	if err := c.client.Update(ctx, withPassword); err != nil {
+		return errorfactory.New(errorfactory.APIFailure{}, err, "could not add jks password to user secret")
+	}
 	return nil
 }
 
@@ -121,30 +178,31 @@ func (c *certManager) getUserCertificate(ctx context.Context, user *v1alpha1.Kaf
 	return cert, err
 }
 
-// getUserSecret fetches the secret created from a cert-manager Certificate for a user
-func (c *certManager) getUserSecret(ctx context.Context, user *v1alpha1.KafkaUser) (*corev1.Secret, error) {
+func (c *certManager) readUserSecret(ctx context.Context, user *v1alpha1.KafkaUser) (*corev1.Secret, error) {
 	secret := &corev1.Secret{}
 	err := c.client.Get(ctx, types.NamespacedName{Name: user.Spec.SecretName, Namespace: user.Namespace}, secret)
+	if apierrors.IsNotFound(err) {
+		return nil, errorfactory.New(errorfactory.ResourceNotReady{}, err, "user secret not ready")
+	}
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return secret, errorfactory.New(errorfactory.ResourceNotReady{}, err, "user secret not ready")
-		}
-		return secret, errorfactory.New(errorfactory.APIFailure{}, err, "failed to get user secret")
+		return nil, errorfactory.New(errorfactory.APIFailure{}, err, "failed to get user secret")
 	}
-	if user.Spec.IncludeJKS {
-		if len(secret.Data) != 6 {
-			return secret, errorfactory.New(errorfactory.ResourceNotReady{}, err, "user secret not populated yet")
-		}
-	} else {
-		if len(secret.Data) != 3 {
-			return secret, errorfactory.New(errorfactory.ResourceNotReady{}, err, "user secret not populated yet")
-		}
-	}
+	return secret, nil
+}
 
-	for _, v := range secret.Data {
-		if len(v) == 0 {
-			return secret, errorfactory.New(errorfactory.ResourceNotReady{},
-				errors.New("not all secret value populated"), "secret is not ready")
+// getUserSecret fetches the secret created from a cert-manager Certificate for a user
+func (c *certManager) getUserSecret(ctx context.Context, user *v1alpha1.KafkaUser) (*corev1.Secret, error) {
+	secret, err := c.readUserSecret(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{v1alpha1.CoreCACertKey, corev1.TLSCertKey, corev1.TLSPrivateKeyKey}
+	if user.Spec.IncludeJKS {
+		keys = append(keys, v1alpha1.TLSJKSKeyStore, v1alpha1.TLSJKSTrustStore, v1alpha1.PasswordKey)
+	}
+	for _, key := range keys {
+		if len(secret.Data[key]) == 0 {
+			return secret, errorfactory.New(errorfactory.ResourceNotReady{}, errors.New("user secret not populated yet"), "secret is not ready", "key", key)
 		}
 	}
 
@@ -174,22 +232,23 @@ func (c *certManager) clusterCertificateForUser(
 		},
 	}
 	if user.Spec.IncludeJKS {
-		cert.Spec.Keystores = &certv1.CertificateKeystores{
-			JKS: &certv1.JKSKeystore{
-				Create: true,
-				PasswordSecretRef: certmeta.SecretKeySelector{
-					LocalObjectReference: certmeta.LocalObjectReference{
-						Name: user.Spec.SecretName,
-					},
-					Key: v1alpha1.PasswordKey,
-				},
-			},
-		}
+		cert.Spec.Keystores = &certv1.CertificateKeystores{JKS: jksKeystore(user)}
 	}
 	if len(user.Spec.DNSNames) > 0 {
 		cert.Spec.DNSNames = user.Spec.DNSNames
 	}
 	return cert
+}
+
+// jksKeystore describes a JKS keystore in the secret of the user, with the password from the same secret.
+func jksKeystore(user *v1alpha1.KafkaUser) *certv1.JKSKeystore {
+	return &certv1.JKSKeystore{
+		Create: true,
+		PasswordSecretRef: certmeta.SecretKeySelector{
+			LocalObjectReference: certmeta.LocalObjectReference{Name: user.Spec.SecretName},
+			Key:                  v1alpha1.PasswordKey,
+		},
+	}
 }
 
 // getCA returns the CA name/kind/group for the KafkaCluster

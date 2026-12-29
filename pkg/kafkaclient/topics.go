@@ -22,6 +22,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
@@ -191,26 +192,31 @@ func (k *kafkaClient) GetTopic(ctx context.Context, topicName string) (*TopicDet
 
 // DescribeTopic is used during status syncs to retrieve topic metadata
 func (k *kafkaClient) DescribeTopic(topic string) (*TopicMetadata, error) {
+	meta, err := k.topicMetadata(topic)
+	if err != nil {
+		return nil, err
+	}
+	result := TopicMetadata{Name: topic, IsInternal: meta.IsInternal}
+	for _, p := range meta.Partitions {
+		result.Partitions = append(result.Partitions, PartitionMetadata{
+			ID: p.Partition, Leader: p.Leader, Replicas: p.Replicas, InSyncReplicas: p.ISR, OfflineReplicas: p.OfflineReplicas,
+		})
+	}
+	return &result, nil
+}
+
+// topicMetadata returns what Kafka knows about the topic, or kerr.UnknownTopicOrPartition if there is no such topic.
+func (k *kafkaClient) topicMetadata(topic string) (*kmsg.MetadataResponseTopic, error) {
 	ctx, cancel := k.requestContext()
 	defer cancel()
 	metadata, err := topicMetadataRequest(topic).RequestWith(ctx, k.client)
 	if err != nil {
 		return nil, err
 	}
-	for _, meta := range metadata.Topics {
-		if meta.Topic == nil || *meta.Topic != topic {
-			continue
+	for i := range metadata.Topics {
+		if meta := &metadata.Topics[i]; meta.Topic != nil && *meta.Topic == topic {
+			return meta, kerr.ErrorForCode(meta.ErrorCode)
 		}
-		if err := kerr.ErrorForCode(meta.ErrorCode); err != nil {
-			return nil, err
-		}
-		result := TopicMetadata{Name: topic, IsInternal: meta.IsInternal}
-		for _, p := range meta.Partitions {
-			result.Partitions = append(result.Partitions, PartitionMetadata{
-				ID: p.Partition, Leader: p.Leader, Replicas: p.Replicas, InSyncReplicas: p.ISR, OfflineReplicas: p.OfflineReplicas,
-			})
-		}
-		return &result, nil
 	}
 	return nil, kerr.UnknownTopicOrPartition
 }
@@ -229,31 +235,34 @@ func (k *kafkaClient) CreateTopic(opts *CreateTopicOptions) error {
 	return nil
 }
 
+// topicDeletionWait limits how long DeleteTopic waits, so that a topic that does not go away blocks no worker.
+const topicDeletionWait = 30 * time.Second
+
 // DeleteTopic deletes a topic - when wait is specified, the method will not
 // return until the topic doesn't appear in the cluster topic list.
 func (k *kafkaClient) DeleteTopic(topicName string, wait bool) error {
 	ctx, cancel := k.requestContext()
-	_, err := k.admin.DeleteTopic(ctx, topicName)
+	deleted, err := k.admin.DeleteTopic(ctx, topicName)
 	cancel()
-	if err != nil {
+	if err != nil || !wait {
 		return err
 	}
-	// TODO (tinyzimmer): Check here if we actually support topic deletion
-	if wait {
-		ticker := time.NewTicker(1 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			_, err := k.DescribeTopic(topicName)
-			if errors.Is(err, kerr.UnknownTopicOrPartition) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			log.Info(fmt.Sprintf("Topic %s still going down for deletion", topicName))
+	for range int(topicDeletionWait / time.Second) {
+		time.Sleep(time.Second)
+		meta, err := k.topicMetadata(topicName)
+		if errors.Is(err, kerr.UnknownTopicOrPartition) {
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		// A client can create a topic with the same name at once. Kafka before 2.8 has no topic IDs.
+		if unknown := (kadm.TopicID{}); deleted.ID != unknown && meta.TopicID != unknown && deleted.ID != meta.TopicID {
+			return nil
+		}
+		log.Info(fmt.Sprintf("Topic %s still going down for deletion", topicName))
 	}
-	return nil
+	return fmt.Errorf("topic %s is still there %s after its deletion", topicName, topicDeletionWait)
 }
 
 // EnsurePartitionCount will check if a partition increase is requested and apply

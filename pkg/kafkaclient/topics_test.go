@@ -18,10 +18,13 @@ package kafkaclient
 import (
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
@@ -222,4 +225,40 @@ func TestDeleteTopicWithoutWaiting(t *testing.T) {
 	require.NoError(t, client.DeleteTopic(topic, false))
 	require.Equal(t, int32(1), deletes.Load())
 	require.Zero(t, polls.Load())
+}
+
+// A producer can create the topic again at once, with auto.create.topics.enable=true. The old topic is gone then too.
+func TestDeleteTopicThatIsCreatedAgain(t *testing.T) {
+	const topic = "test-topic"
+	synctest.Test(t, func(t *testing.T) {
+		_, client, dial := newTimedKafka(t, 5, kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
+		created := make(chan struct{})
+		go func() {
+			defer close(created)
+			for client.CreateTopic(&CreateTopicOptions{Name: topic, Partitions: 1, ReplicationFactor: 1}) != nil {
+				time.Sleep(100 * time.Millisecond)
+			}
+		}()
+		require.NoError(t, client.DeleteTopic(topic, true))
+		<-created
+	})
+}
+
+// A topic can stay in the metadata for long, for example while a broker with a replica is down. The worker must not
+// wait for it: the next reconcile tries again.
+func TestDeleteTopicStopsWaiting(t *testing.T) {
+	const topic = "test-topic"
+	synctest.Test(t, func(t *testing.T) {
+		cluster, client, dial := newTimedKafka(t, 5, kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
+		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
+		cluster.ControlKey(int16(kmsg.DeleteTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
+			resp := req.ResponseKind().(*kmsg.DeleteTopicsResponse)
+			resp.Topics = []kmsg.DeleteTopicsResponseTopic{{Topic: kmsg.StringPtr(topic)}}
+			return resp, nil, true
+		})
+		start := time.Now()
+		require.ErrorContains(t, client.DeleteTopic(topic, true), "is still there")
+		require.LessOrEqual(t, time.Since(start), time.Minute)
+	})
 }
