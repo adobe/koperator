@@ -3,8 +3,6 @@ title: Kubernetes Cluster Setup
 weight: 20
 ---
 
-# Kubernetes Cluster Setup
-
 In this section, you'll create a multi-node Kubernetes cluster using kind (Kubernetes in Docker) that simulates a production-like environment with multiple availability zones.
 
 ## Cluster Architecture
@@ -19,6 +17,14 @@ This setup allows us to demonstrate:
 - Rack awareness for Kafka brokers
 - High availability configurations
 - Realistic failure scenarios
+
+## Raise the File Watcher Limit (Colima)
+
+If you use Colima, raise this limit in its VM first. All seven nodes share it, and if it is too low, the kubelet can fail with `inotify_init: too many open files`. Replace `default` with the name of your Colima profile, and run the command again after a restart of the VM.
+
+```bash
+colima ssh --profile default -- sudo sysctl -w fs.inotify.max_user_instances=1024
+```
 
 ## Create Cluster Configuration
 
@@ -36,12 +42,8 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
-    kubeadmConfigPatches:
-    - |
-      kind: InitConfiguration
-      nodeRegistration:
-        kubeletExtraArgs:
-          node-labels: "ingress-ready=true"
+    labels:
+      ingress-ready: "true"
   - role: worker
   - role: worker
   - role: worker
@@ -60,7 +62,7 @@ Now create the kind cluster:
 kind create cluster \
   --name kafka \
   --config ~/.kind/kind-config.yaml \
-  --image kindest/node:v1.37.0
+  --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
 # Wait for cluster to be ready
 echo "Waiting for cluster to be ready..."
@@ -188,6 +190,30 @@ kubectl config current-context
 kubectl get namespaces
 ```
 
+## Enforce PVC Sizes
+
+By default, kind ignores the size of a PVC, so one broker can fill the whole Docker disk. The file `storage-size-limits.yaml` changes the `standard` StorageClass, so that each new volume stops at its size. A full volume then fails with `No space left on device`, as on a real disk.
+
+Do this before you create any PVC, because existing volumes do not change:
+
+```bash
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+
+kubectl --context kind-kafka apply -f storage-size-limits.yaml
+
+# The helper pod is privileged, which the provisioner must allow.
+# This also loads the new configuration.
+kubectl --context kind-kafka -n local-path-storage set env \
+  deployment/local-path-provisioner ALLOW_UNSAFE_HELPER_POD_TEMPLATE=true
+kubectl --context kind-kafka -n local-path-storage rollout status \
+  deployment/local-path-provisioner --timeout=120s
+
+# Test it: a PVC of 64 MiB must stop at its size
+tests/test_pvc_size_limit.sh kind-kafka
+```
+
+An existing PVC cannot grow in kind. To use larger volumes for Kafka, change `storage` before you create the Kafka cluster.
+
 ## Cluster Resource Verification
 
 Check the cluster's available resources:
@@ -246,7 +272,7 @@ kind delete cluster --name kafka
 docker system df
 
 # Retry cluster creation
-kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.37.0
+kind create cluster --name kafka --config ~/.kind/kind-config.yaml --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 ```
 
 ### Node Not Ready

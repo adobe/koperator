@@ -3,8 +3,6 @@ title: Disaster Recovery Scenarios
 weight: 70
 ---
 
-# Disaster Recovery Scenarios
-
 In this section, you'll test various failure scenarios to understand how the Koperator handles disasters and recovers from failures. The commands use the `kafka` namespace that you set in the previous section.
 
 ## Overview
@@ -165,6 +163,13 @@ kubectl run kafka-test-after-deletion --rm -i --tty=true \
 ```
 
 **Expected result**: The operator creates a new pod with the same PVC, and the cluster works.
+
+The smoke test can do the same check for you. It deletes the pod of one broker, and then checks the storage, the replicas, and the records:
+
+```bash
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+python3 -B tests/smoke_kafka.py --replace-broker
+```
 
 ## 4. Node Failure Simulation
 

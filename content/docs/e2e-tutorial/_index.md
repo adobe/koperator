@@ -4,7 +4,7 @@ shorttitle: E2E Tutorial
 weight: 990
 ---
 
-Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch.
+Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch. The manifests and the tests come from [k8s-kafka-the-hard-way](https://github.com/amuraru/k8s-kafka-the-hard-way), which you clone in the first section.
 
 ## What You'll Learn
 
@@ -52,43 +52,7 @@ This tutorial is organized into the following sections:
 
 By the end of this tutorial, you'll have deployed the following architecture:
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Kubernetes Cluster (kind)                    │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   Control Plane │  │    Worker AZ1   │  │    Worker AZ2   │  │
-│  │                 │  │                 │  │                 │  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   Worker AZ3    │  │   Worker AZ1    │  │   Worker AZ2    │  │
-│  │                 │  │                 │  │                 │  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
-├─────────────────────────────────────────────────────────────────┤
-│                        Applications                             │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   Kafka Cluster │  │   ZooKeeper     │  │   Monitoring    │  │
-│  │   (6 brokers)   │  │   (3 nodes)     │  │   Stack         │  │
-│  │                 │  │                 │  │                 │  │
-│  │  ┌─────────────┐│  │  ┌─────────────┐│  │  ┌─────────────┐│  │
-│  │  │ Broker 101  ││  │  │    ZK-0     ││  │  │ Prometheus  ││  │
-│  │  │ Broker 102  ││  │  │    ZK-1     ││  │  │ Grafana     ││  │
-│  │  │ Broker 201  ││  │  │    ZK-2     ││  │  │ AlertMgr    ││  │
-│  │  │ Broker 202  ││  │  └─────────────┘│  │  └─────────────┘│  │
-│  │  │ Broker 301  ││  └─────────────────┘  └─────────────────┘  │
-│  │  │ Broker 302  ││                                            │
-│  │  └─────────────┘│                                            │
-│  └─────────────────┘                                            │
-├─────────────────────────────────────────────────────────────────┤
-│                      Infrastructure                             │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   cert-manager  │  │   Koperator     │  │   Cruise        │  │
-│  │                 │  │                 │  │   Control       │  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-```
+![Kafka on kind: client traffic, replication across zones, ZooKeeper metadata, and the metrics and alert paths through Prometheus, Grafana, Alertmanager, and Koperator](architecture.svg)
 
 ## Key Features Demonstrated
 

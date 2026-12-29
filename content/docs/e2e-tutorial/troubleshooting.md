@@ -3,8 +3,6 @@ title: Troubleshooting Guide
 weight: 80
 ---
 
-# Troubleshooting Guide
-
 This section provides comprehensive troubleshooting guidance for common issues you might encounter during the Kafka deployment and operation. It includes diagnostic commands, common error patterns, and resolution strategies.
 
 ## Overview
@@ -269,15 +267,16 @@ kubectl get pvc | grep kafka
 ```bash
 # 1. If the storage class supports expansion, increase the size of the volumes
 #    in the storageConfigs of the KafkaCluster. The operator changes the PVCs.
+#    The storage of kind does not support this.
 kubectl edit kafkacluster kafka
 
-# 2. Configure log retention
+# 2. Keep the data for a shorter time, for example one day
 kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
       "default": {
-        "config": "log.retention.ms=604800000\nlog.segment.bytes=1073741824\n"
+        "config": "log.retention.ms=86400000\nlog.segment.bytes=536870912\n"
       }
     }
   }
@@ -304,26 +303,10 @@ curl -s localhost:9020/metrics | head -10
 
 **Solutions:**
 ```bash
-# 1. Recreate ServiceMonitor
-kubectl delete servicemonitor kafka-servicemonitor -n kafka
-kubectl apply -n kafka -f - <<EOF
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: kafka-servicemonitor
-  namespace: kafka
-  labels:
-    app: kafka
-    release: monitoring
-spec:
-  selector:
-    matchLabels:
-      app: kafka
-  endpoints:
-  - port: metrics
-    interval: 30s
-    path: /metrics
-EOF
+# 1. Recreate the ServiceMonitors
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+kubectl apply -n kafka -f kafkacluster-prometheus-monitoring.yaml
+kubectl apply -n zookeeper -f zookeeper-prometheus-monitoring.yaml
 
 # 2. Check Prometheus configuration
 kubectl get prometheus -n default -o yaml | grep -A 10 serviceMonitorSelector
@@ -349,8 +332,9 @@ kubectl logs -n default -l app.kubernetes.io/name=grafana
 kubectl rollout restart deployment monitoring-grafana -n default
 
 # 2. Recreate dashboard ConfigMap
-kubectl delete configmap kafka-looking-glass-dashboard -n default
-# Then recreate using the configuration from the deployment section
+kubectl delete configmap prometheus-grafana-kafka -n default
+kubectl apply --server-side -n default \
+  -f $TUTORIAL_DIR/k8s-kafka-the-hard-way/grafana-dashboard.yaml
 ```
 
 ## 6. Operator Issues
@@ -442,8 +426,8 @@ function start_monitoring() {
     echo "AlertManager: http://localhost:9093"
     
     # Cruise Control
-    kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 8090:8090 &
-    echo "Cruise Control: http://localhost:8090"
+    kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 18090:8090 &
+    echo "Cruise Control: http://localhost:18090"
     
     echo "All monitoring tools are now accessible!"
 }

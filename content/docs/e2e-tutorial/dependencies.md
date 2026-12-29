@@ -3,8 +3,6 @@ title: Dependencies Installation
 weight: 30
 ---
 
-# Dependencies Installation
-
 Before installing the Koperator, we need to set up several dependencies that are required for a complete Kafka deployment. This section covers the installation of cert-manager, ZooKeeper operator, and Prometheus operator.
 
 ## Overview
@@ -25,17 +23,17 @@ First, install the Custom Resource Definitions:
 
 ```bash
 # Install cert-manager CRDs
-kubectl create --validate=false -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.crds.yaml
+kubectl apply --server-side -f https://github.com/cert-manager/cert-manager/releases/download/v1.22.0/cert-manager.crds.yaml
 ```
 
 **Expected output:**
 ```
-customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
-customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io created
-customresourcedefinition.apiextensions.k8s.io/challenges.acme.cert-manager.io created
-customresourcedefinition.apiextensions.k8s.io/clusterissuers.cert-manager.io created
-customresourcedefinition.apiextensions.k8s.io/issuers.cert-manager.io created
-customresourcedefinition.apiextensions.k8s.io/orders.acme.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/challenges.acme.cert-manager.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterissuers.cert-manager.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/issuers.cert-manager.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/orders.acme.cert-manager.io serverside-applied
 ```
 
 ### Create cert-manager Namespace
@@ -55,7 +53,7 @@ helm repo update
 # Install cert-manager
 helm install cert-manager cert-manager/cert-manager \
   --namespace cert-manager \
-  --version v1.21.3
+  --version v1.22.0
 
 # Wait for cert-manager to be ready
 kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=300s
@@ -91,7 +89,7 @@ The ZooKeeper operator manages ZooKeeper clusters required by Kafka.
 ```bash
 helm install zookeeper-operator \
   oci://ghcr.io/adobe/helm-charts/zookeeper-operator \
-  --version 0.2.15-adobe-20261118 \
+  --version 0.2.15-adobe-20261228 \
   --namespace=zookeeper \
   --create-namespace
 
@@ -113,6 +111,9 @@ metadata:
   namespace: zookeeper
 spec:
   replicas: 3
+  image:
+    repository: ghcr.io/adobe/zookeeper-operator/zookeeper
+    tag: 3.9.7-0.2.15-adobe-20261228
   config:
     initLimit: 10
     tickTime: 2000
@@ -127,7 +128,7 @@ spec:
       - ReadWriteOnce
       resources:
         requests:
-          storage: 20Gi
+          storage: 1Gi
 EOF
 ```
 
@@ -162,14 +163,18 @@ helm repo add prometheus-community https://prometheus-community.github.io/helm-c
 helm repo update
 
 # Install kube-prometheus-stack (includes Prometheus, Grafana, and AlertManager)
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
 helm install monitoring \
   --namespace=default \
   prometheus-community/kube-prometheus-stack \
-  --version 96.10.0
+  --version 96.11.1 \
+  -f monitoring-values.yaml
 
 # Wait for monitoring stack to be ready
 kubectl wait --for=condition=Available deployment --all -n default --timeout=600s
 ```
+
+The file `monitoring-values.yaml` runs Grafana on `kafka-worker4`, and sends scaling alerts to Koperator. This tutorial creates no scaling alerts. To use them, see [Broker autoscaling]({{< relref "/docs/autoscale.md" >}}).
 
 ### Verify Prometheus Installation
 

@@ -3,8 +3,6 @@ title: Koperator Installation
 weight: 40
 ---
 
-# Koperator Installation
-
 In this section, you'll install the Koperator (formerly BanzaiCloud Kafka Operator), which will manage your Kafka clusters on Kubernetes. The installation process involves installing Custom Resource Definitions (CRDs) and the operator itself.
 
 ## Overview

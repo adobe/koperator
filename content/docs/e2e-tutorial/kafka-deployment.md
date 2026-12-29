@@ -3,8 +3,6 @@ title: Kafka Cluster Deployment
 weight: 50
 ---
 
-# Kafka Cluster Deployment
-
 In this section, you will deploy a demonstration Kafka cluster with monitoring,
 alerting, and dashboards. It uses simulated availability zones and plaintext
 listeners. Do not use this configuration unchanged in production.
@@ -14,7 +12,7 @@ listeners. Do not use this configuration unchanged in production.
 We'll deploy:
 
 1. **A 6-broker Kafka cluster** distributed across 3 availability zones
-2. **Prometheus monitoring** with ServiceMonitor resources
+2. **Prometheus monitoring** with ServiceMonitor resources and KMinion
 3. **Prometheus rules** for diagnostic alerts
 4. **Grafana dashboard** for Kafka metrics visualization
 5. **Cruise Control** for cluster management and rebalancing
@@ -23,11 +21,9 @@ We'll deploy:
 
 ### Create Kafka Cluster Configuration
 
-Create the `KafkaCluster` resource:
+Create the `KafkaCluster` resource. It uses Kafka 3.9, because this tutorial runs Kafka with ZooKeeper, and Kafka 4 supports only [KRaft mode]({{< relref "/docs/kraft.md" >}}).
 
 ```bash
-cd $TUTORIAL_DIR
-
 # Create the KafkaCluster resource
 kubectl create -n kafka -f - <<EOF
 apiVersion: kafka.banzaicloud.io/v1beta1
@@ -48,6 +44,7 @@ spec:
     cruise.control.metrics.topic.replication.factor=2
     cruise.control.metrics.topic.min.insync.replicas=1
     default.replication.factor=2
+    log.segment.bytes=536870912
     min.insync.replicas=1
     num.partitions=3
     offsets.topic.replication.factor=2
@@ -68,7 +65,7 @@ spec:
               - ReadWriteOnce
             resources:
               requests:
-                storage: 10Gi
+                storage: 1Gi
       serviceAccountName: "default"
       resourceRequirements:
         limits:
@@ -206,49 +203,33 @@ pod/kafka-cruisecontrol-xyz789          1/1     Running   0          6m
 
 ## 2. Configure Monitoring
 
-### Create Prometheus ServiceMonitor
+### Create the ServiceMonitors
 
-Create monitoring configuration for Prometheus to scrape Kafka metrics:
+The ServiceMonitors tell Prometheus to collect the metrics of Kafka, Cruise Control, and ZooKeeper. They also add labels such as `kafka_cr` and `brokerId`, which the dashboard needs:
 
 ```bash
-# Create a ServiceMonitor for Kafka metrics.
-kubectl apply -n kafka -f - <<EOF
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: kafka-servicemonitor
-  namespace: kafka
-  labels:
-    app: kafka
-    release: monitoring
-spec:
-  selector:
-    matchLabels:
-      app: kafka
-      kafka_cr: kafka
-  endpoints:
-  - port: metrics
-    interval: 30s
-    path: /metrics
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: kafka-cruisecontrol-servicemonitor
-  namespace: kafka
-  labels:
-    app: cruisecontrol
-    release: monitoring
-spec:
-  selector:
-    matchLabels:
-      app: cruisecontrol
-      kafka_cr: kafka
-  endpoints:
-  - port: metrics
-    interval: 30s
-    path: /metrics
-EOF
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+
+kubectl apply -n kafka -f kafkacluster-prometheus-monitoring.yaml
+kubectl apply -n zookeeper -f zookeeper-prometheus-monitoring.yaml
+```
+
+### Install KMinion {#kminion}
+
+[Adobe KMinion](https://github.com/adobe/kminion) reads the lag of consumer groups and the size of topics from the Kafka API. The dashboard uses its metrics. Install it when all brokers are ready:
+
+```bash
+helm install kminion oci://ghcr.io/adobe/helm-charts/kminion \
+  --namespace kafka \
+  --version 2.4.2-adobe-20261212 \
+  -f kminion-values.yaml \
+  --wait --timeout 180s
+```
+
+After about a minute, Prometheus shows `1` for `kminion_exporter_up`:
+
+```bash
+kubectl get --raw '/api/v1/namespaces/default/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=kminion_exporter_up' | jq .
 ```
 
 ### Create AlertManager Rules
@@ -263,7 +244,7 @@ kubectl apply -n kafka -f - <<EOF
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
-  name: kafka-alerts
+  name: kafka-diagnostic-alerts
   namespace: kafka
   labels:
     app: kafka
@@ -312,15 +293,14 @@ EOF
 
 ## 3. Load Grafana Dashboard
 
-The [Kafka Looking Glass dashboard]({{< relref "/docs/monitoring/grafana-dashboards" >}}) shows the health and the performance of the cluster. Load it into a `ConfigMap`, which Grafana finds by its label:
+The Kafka Looking Glass dashboard shows the health and the performance of the cluster. Load it as a `ConfigMap`, which Grafana finds by its label:
 
 ```bash
-curl -LO https://opensource.adobe.com/koperator/docs/monitoring/grafana-dashboards/kafka-looking-glass.json
-
-kubectl create configmap kafka-looking-glass-dashboard -n default \
-  --from-file=kafka-looking-glass.json
-kubectl label configmap kafka-looking-glass-dashboard -n default grafana_dashboard=1
+cd $TUTORIAL_DIR/k8s-kafka-the-hard-way
+kubectl apply --server-side -n default -f grafana-dashboard.yaml
 ```
+
+The panels for Envoy and some other optional components show `Not configured`, because this tutorial does not install them. For other clusters, see [Grafana dashboards]({{< relref "/docs/monitoring/grafana-dashboards" >}}).
 
 ## 4. Verify Deployment
 
@@ -341,10 +321,10 @@ kubectl get pv,pvc -n kafka
 
 ```bash
 # Port forward to Cruise Control (in a separate terminal)
-kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 8090:8090 &
+kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 18090:8090 &
 
 # Check Cruise Control status (optional)
-curl -s 'http://localhost:8090/kafkacruisecontrol/state?json=true' | jq .
+curl -s 'http://localhost:18090/kafkacruisecontrol/state?json=true' | jq .
 ```
 
 ### Verify Monitoring Integration
