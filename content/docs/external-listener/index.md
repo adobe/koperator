@@ -37,14 +37,8 @@ listenersConfig:
       externalStartingPort: 19090
       containerPort: 9094
       # anyCastPort sets which port clients can use to reach all the brokers of the Kafka cluster, default is 29092
-      # valid range: 0 < x < 65536
       # this doesn't have impact if using NodePort to expose the Kafka cluster
-      anyCastPort: 443
-      # ingressControllerTargetPort sets which port the ingress controller uses to handle the external client traffic through the "anyCastPort", default is 29092
-      # valid range: 1023 < x < 65536
-      # this doesn't have impact if using NodePort to expose the Kafka cluster
-      # if specified, the ingressControllerTargetPort cannot collide with the reserved envoy ports (if using envoy) and the external broker port numbers
-      ingressControllerTargetPort: 3000
+      anyCastPort: 9097
     - type: "plaintext"
       name: "external2"
       externalStartingPort: 19090
@@ -58,7 +52,9 @@ To configure an external listener that uses the LoadBalancer access method, comp
 1. Edit the `KafkaCluster` custom resource.
 1. Add an `externalListeners` section under `listenersConfig`. The following example creates a Load Balancer for the external listener, `external1`. Each broker in the cluster receives a dedicated port number on the Load Balancer which is computed as *broker port number = externalStartingPort + broker id*. This will be registered in each broker's config as `advertised.listeners=EXTERNAL1://<loadbalancer-public-ip>:<broker port number>`.
 
-    > Note: Envoy uses two more container ports: 8080 for the health check (`envoyConfig.healthCheckPort`) and 8081 for the admin port (`envoyConfig.adminPort`). The external broker port numbers (externalStartingPort + broker id) cannot collide with them.
+    > Note: Envoy uses two more container ports: 8080 for the health check (`envoyConfig.healthCheckPort`) and 8081 for the admin port (`envoyConfig.adminPort`). The `anyCastPort` and the external broker port numbers (externalStartingPort + broker id) cannot collide with them.
+
+    > Note: Envoy listens on the `anyCastPort` itself. Use a port of 1024 or higher, because some container runtimes do not let Envoy open a lower one. `ingressControllerTargetPort` is deprecated and has no effect: remove it from your manifests.
 
     ```yaml
     listenersConfig:
@@ -69,12 +65,7 @@ To configure an external listener that uses the LoadBalancer access method, comp
           containerPort: 9094
           accessMethod: LoadBalancer
           # anyCastPort sets which port clients can use to reach all the brokers of the Kafka cluster, default is 29092
-          # valid range: 0 < x < 65536
-          anyCastPort: 443
-          # ingressControllerTargetPort sets which port the ingress controller uses to handle the external client traffic through the "anyCastPort", default is 29092
-          # valid range: 1023 < x < 65536
-          # if specified, the ingressControllerTargetPort cannot collide with the reserved envoy ports (if using envoy) and the external broker port numbers
-          ingressControllerTargetPort: 3000
+          anyCastPort: 9097
     ```
 
 1. Set the ingress controller. The ingress controllers that are currently supported for load balancing are:
@@ -106,6 +97,36 @@ To configure an external listener that uses the LoadBalancer access method, comp
       spec:
         ingressController: "envoy"
       ```
+
+      To encrypt the connections between the clients and Envoy with TLS, set `externalStartingPort` to `-1`. All brokers then share the `anyCastPort`, and Envoy finds the broker by the host name that the client connects to:
+
+      ```yaml
+      spec:
+        ingressController: "envoy"
+        envoyConfig:
+          # The host name of each broker. Koperator replaces %id with the broker id.
+          brokerHostnameTemplate: kafka-%id.example.com
+        listenersConfig:
+          externalListeners:
+            - name: "external1"
+              type: "plaintext"
+              accessMethod: LoadBalancer
+              # -1 turns on TLS in Envoy
+              externalStartingPort: -1
+              containerPort: 9094
+              anyCastPort: 9097
+              # The host name that clients use to reach all the brokers
+              hostnameOverride: kafka.example.com
+              # The certificate of Envoy
+              tlsSecretName: envoy-certificate
+      ```
+
+      This example needs:
+
+      - a `Secret` with the name `envoy-certificate` in the namespace of the `KafkaCluster`, with the keys `tls.crt` and `tls.key`. The certificate must be valid for `kafka.example.com` and for the host name of each broker, for example `kafka-0.example.com`.
+      - DNS records that lead all these host names to the load balancer of Envoy.
+
+      Envoy decrypts the traffic. With `type: "plaintext"`, the connections between Envoy and the brokers are not encrypted.
 
     - To use Contour, set the `ingressController` field to `contour`. Contour is an Envoy-based ingress controller that exposes brokers through Contour resources and uses the `ClusterIP` access method. Per-listener Contour settings (such as the TLS secret and broker hostname template) are configured through the `contourIngressConfig` field.
 
