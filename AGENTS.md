@@ -515,7 +515,11 @@ adds an entry under `[Unreleased]` in the same PR. Release and upgrade notes go 
 documentation goes to the `gh-pages` branch. Only what a contributor needs next to the code stays in `docs/`.
 
 - Use only the groups Added, Changed, Deprecated, Removed, Fixed and Security, in this order, and only where needed.
-- Breaking entries come first in their group and start with `**Breaking:**`.
+- Start each new entry with the component that it affects, in brackets: `- (kafka) A rolling restart no longer ...`. Use
+  one of `alerts`, `chart`, `cruisecontrol`, `ingress` (Envoy, Istio, Contour, NodePort), `kafka` (brokers and controllers),
+  `kafkatopic`, `kafkauser`, `operator` (what fits no other one), `pki`, `samples` and `webhook`. For two components,
+  name the one where the user notices the change. Do not rewrite older entries for this.
+- Breaking entries come first in their group and start with `**Breaking:**`, before the component.
 - Write for a person who upgrades: what changed, and what they must do. One to three lines, with PR or issue numbers.
 - Leave out tests, CI and refactoring, and fixes of bugs that never were in a release.
 - Do not add a version heading: `scripts/bump-release-version.sh` makes it at release time.

@@ -23,7 +23,7 @@ previous="${2:?$usage}"
 what="${3:?$usage}"
 changelog="${4:-CHANGELOG.md}"
 
-start="- Upgrading from ${previous} can restart the brokers"
+start="- (kafka) Upgrading from ${previous} can restart the brokers"
 if grep -qF -- "$start" "$changelog"; then
   exit 0
 fi
