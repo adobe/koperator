@@ -163,22 +163,13 @@ func newListenerSecurityProtocolMap(s string) listenerSecurityProtocolMap {
 }
 
 const (
-	// BrokerHostnameTemplate defines the hostname template for Kafka brokers in the following format:
-	// 	<KAFKA_CLUSTER_NAME>-<BROKER_ID>
-	BrokerHostnameTemplate = "%s-%d"
-	// BrokerHostnameTemplate defines the domain template for Kafka brokers in the following format:
+	// ServiceDomainNameTemplate defines the domain template for Kafka brokers in the following format:
 	// 	<K8S_NAMESPACE>.svc.<K8S_CLUSTER_DOMAIN>
 	ServiceDomainNameTemplate = "%s.svc.%s"
 )
 
 func GetClusterServiceDomainName(cluster *v1beta1.KafkaCluster) string {
 	return fmt.Sprintf(ServiceDomainNameTemplate, cluster.Namespace, cluster.Spec.GetKubernetesClusterDomain())
-}
-
-func GetBrokerServiceFqdn(cluster *v1beta1.KafkaCluster, broker *v1beta1.Broker) string {
-	hostname := fmt.Sprintf(BrokerHostnameTemplate, cluster.Name, broker.Id)
-	svcDomainName := GetClusterServiceDomainName(cluster)
-	return fmt.Sprintf("%s.%s", hostname, svcDomainName)
 }
 
 func GetClusterServiceFqdn(cluster *v1beta1.KafkaCluster) string {

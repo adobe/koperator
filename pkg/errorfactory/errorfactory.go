@@ -61,11 +61,6 @@ type TopicNotFound struct{ error }
 
 func (e TopicNotFound) Unwrap() error { return e.error }
 
-// GracefulUpscaleFailed states that the operator failed to update the cluster gracefully
-type GracefulUpscaleFailed struct{ error }
-
-func (e GracefulUpscaleFailed) Unwrap() error { return e.error }
-
 // TooManyResources states that too many resource found
 type TooManyResources struct{ error }
 
@@ -95,16 +90,6 @@ func (e CruiseControlNotReady) Unwrap() error { return e.error }
 type CruiseControlTaskRunning struct{ error }
 
 func (e CruiseControlTaskRunning) Unwrap() error { return e.error }
-
-// CruiseControlTaskRunning states that CC task timed out
-type CruiseControlTaskTimeout struct{ error }
-
-func (e CruiseControlTaskTimeout) Unwrap() error { return e.error }
-
-// CruiseControlTaskFailure states that CC task was not found (CC restart?) or failed
-type CruiseControlTaskFailure struct{ error }
-
-func (e CruiseControlTaskFailure) Unwrap() error { return e.error }
 
 // PerBrokerConfigNotReady states that per-broker configurations has been updated for a broker
 type PerBrokerConfigNotReady struct{ error }
@@ -140,50 +125,14 @@ func (e BrokerRecoveryBackoff) Error() string {
 
 func (e BrokerRecoveryBackoff) Unwrap() error { return e.Err }
 
-// New creates a new error factory error
-func New(t interface{}, err error, msg string, wrapArgs ...interface{}) error {
-	wrapped := errors.WrapIfWithDetails(err, msg, wrapArgs...)
-	switch t.(type) {
-	case ResourceNotReady:
-		return ResourceNotReady{wrapped}
-	case APIFailure:
-		return APIFailure{wrapped}
-	case StatusUpdateError:
-		return StatusUpdateError{wrapped}
-	case BrokersUnreachable:
-		return BrokersUnreachable{wrapped}
-	case BrokersNotReady:
-		return BrokersNotReady{wrapped}
-	case BrokersRequestError:
-		return BrokersRequestError{wrapped}
-	case GracefulUpscaleFailed:
-		return GracefulUpscaleFailed{wrapped}
-	case TopicNotFound:
-		return TopicNotFound{wrapped}
-	case CreateTopicError:
-		return CreateTopicError{wrapped}
-	case TooManyResources:
-		return TooManyResources{wrapped}
-	case InternalError:
-		return InternalError{wrapped}
-	case FatalReconcileError:
-		return FatalReconcileError{wrapped}
-	case ReconcileRollingUpgrade:
-		return ReconcileRollingUpgrade{wrapped}
-	case CruiseControlNotReady:
-		return CruiseControlNotReady{wrapped}
-	case CruiseControlTaskRunning:
-		return CruiseControlTaskRunning{wrapped}
-	case CruiseControlTaskTimeout:
-		return CruiseControlTaskTimeout{wrapped}
-	case CruiseControlTaskFailure:
-		return CruiseControlTaskFailure{wrapped}
-	case PerBrokerConfigNotReady:
-		return PerBrokerConfigNotReady{wrapped}
-	case LoadBalancerIPNotReady:
-		return LoadBalancerIPNotReady{wrapped}
-	case NodeAccessForbidden:
-		return NodeAccessForbidden{wrapped}
-	}
-	return wrapped
+// kind is any of the error types above that only wrap an error.
+type kind interface {
+	~struct{ error }
+	error
+	Unwrap() error
+}
+
+// New wraps err with the message and the details, and marks it with the type of t.
+func New[T kind](_ T, err error, msg string, details ...any) error {
+	return T{errors.WrapIfWithDetails(err, msg, details...)}
 }

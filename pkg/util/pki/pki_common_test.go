@@ -51,33 +51,6 @@ func TestDN(t *testing.T) {
 	}
 }
 
-func TestGetCommonName(t *testing.T) {
-	cluster := &v1beta1.KafkaCluster{}
-	cluster.Name = "test-cluster"
-	cluster.Namespace = "test-namespace"
-
-	cluster.Spec = v1beta1.KafkaClusterSpec{HeadlessServiceEnabled: true}
-	headlessCN := GetCommonName(cluster)
-	expected := "test-cluster-headless.test-namespace.svc.cluster.local"
-	if headlessCN != expected {
-		t.Error("Expected:", expected, "Got:", headlessCN)
-	}
-
-	cluster.Spec = v1beta1.KafkaClusterSpec{HeadlessServiceEnabled: false}
-	allBrokerCN := GetCommonName(cluster)
-	expected = "test-cluster-all-broker.test-namespace.svc.cluster.local"
-	if allBrokerCN != expected {
-		t.Error("Expected:", expected, "Got:", allBrokerCN)
-	}
-
-	cluster.Spec = v1beta1.KafkaClusterSpec{HeadlessServiceEnabled: true, KubernetesClusterDomain: "foo.bar"}
-	kubernetesClusterDomainCN := GetCommonName(cluster)
-	expected = "test-cluster-headless.test-namespace.svc.foo.bar"
-	if kubernetesClusterDomainCN != expected {
-		t.Error("Expected:", expected, "Got:", kubernetesClusterDomainCN)
-	}
-}
-
 func TestLabelsForKafkaPKI(t *testing.T) {
 	expected := map[string]string{
 		v1beta1.AppLabelKey: "kafka",
@@ -143,7 +116,7 @@ func TestBrokerUserForCluster(t *testing.T) {
 	user := BrokerUserForCluster(cluster, make(map[string]v1beta1.ListenerStatusList))
 
 	expected := &v1alpha1.KafkaUser{
-		ObjectMeta: templates.ObjectMeta(GetCommonName(cluster),
+		ObjectMeta: templates.ObjectMeta("test-cluster-all-broker.test-namespace.svc.cluster.local",
 			LabelsForKafkaPKI(cluster.Name, cluster.Namespace), cluster),
 		Spec: v1alpha1.KafkaUserSpec{
 			SecretName: fmt.Sprintf(BrokerServerCertTemplate, cluster.Name),

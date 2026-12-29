@@ -19,7 +19,6 @@ import (
 	"reflect"
 	"testing"
 
-	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
@@ -65,7 +64,7 @@ func TestGetPKIManager(t *testing.T) {
 		t.Error("Expected nil error got:", err)
 	}
 
-	if _, err = mock.ReconcileUserCertificate(ctx, &v1alpha1.KafkaUser{}, scheme.Scheme, "cluster.local"); err != nil {
+	if _, err = mock.ReconcileUserCertificate(ctx, &v1alpha1.KafkaUser{}, "cluster.local"); err != nil {
 		t.Error("Expected nil error got:", err)
 	}
 

@@ -150,7 +150,6 @@ func TestGetCurrentAlerts(t *testing.T) {
 	if alerts1 == nil {
 		t.Error("expected pointer to Singleton after calling GetCurrentAlerts(), not nil")
 	}
-	alerts1.IgnoreCCStatusCheck(true)
 
 	singleAlerts := alerts1
 

@@ -32,7 +32,6 @@ type CurrentAlerts interface {
 	ListAlerts() map[model.Fingerprint]*currentAlertStruct
 	HandleAlert(context.Context, model.Fingerprint, client.Client, int, logr.Logger) (*currentAlertStruct, error)
 	GetRollingUpgradeAlertCount() int
-	IgnoreCCStatusCheck(bool)
 }
 
 // AlertState current alert state
@@ -44,9 +43,8 @@ type AlertState struct {
 }
 
 type currentAlerts struct {
-	lock           sync.Mutex
-	alerts         map[model.Fingerprint]*currentAlertStruct
-	IgnoreCCStatus bool
+	lock   sync.Mutex
+	alerts map[model.Fingerprint]*currentAlertStruct
 }
 
 type currentAlertStruct struct {
@@ -57,10 +55,9 @@ type currentAlertStruct struct {
 }
 
 type examiner struct {
-	Alert          *currentAlertStruct
-	Client         client.Client
-	IgnoreCCStatus bool
-	Log            logr.Logger
+	Alert  *currentAlertStruct
+	Client client.Client
+	Log    logr.Logger
 }
 
 var currAlert *currentAlerts
@@ -103,10 +100,6 @@ func (a *currentAlerts) ListAlerts() map[model.Fingerprint]*currentAlertStruct {
 	return alerts
 }
 
-func (a *currentAlerts) IgnoreCCStatusCheck(c bool) {
-	a.IgnoreCCStatus = c
-}
-
 func (a *currentAlerts) DeleteAlert(alertFp model.Fingerprint) error {
 	a.lock.Lock()
 	defer a.lock.Unlock()
@@ -132,10 +125,9 @@ func (a *currentAlerts) HandleAlert(ctx context.Context, alertFp model.Fingerpri
 	}
 	if !a.alerts[alertFp].Processed {
 		e := &examiner{
-			Alert:          a.alerts[alertFp],
-			Client:         client,
-			IgnoreCCStatus: a.IgnoreCCStatus,
-			Log:            log,
+			Alert:  a.alerts[alertFp],
+			Client: client,
+			Log:    log,
 		}
 		// if alertProcessed is false without an error the alert is skipped because
 		// - cluster is not ready

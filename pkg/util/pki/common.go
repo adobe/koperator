@@ -20,11 +20,11 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -80,7 +80,7 @@ type Manager interface {
 
 	// ReconcileUserCertificate ensures and returns a user certificate - should be idempotent
 	ReconcileUserCertificate(
-		ctx context.Context, user *v1alpha1.KafkaUser, scheme *runtime.Scheme, clusterDomain string) (*UserCertificate, error)
+		ctx context.Context, user *v1alpha1.KafkaUser, clusterDomain string) (*UserCertificate, error)
 
 	// FinalizeUserCertificate removes/revokes a user certificate
 	FinalizeUserCertificate(ctx context.Context, user *v1alpha1.KafkaUser) error
@@ -110,87 +110,32 @@ func (u *UserCertificate) GetDistinguishedName() (string, error) {
 }
 
 // GetInternalDNSNames returns all potential DNS names for a kafka cluster - including brokers
-func GetInternalDNSNames(cluster *v1beta1.KafkaCluster) (dnsNames []string) {
-	dnsNames = make([]string, 0)
-	dnsNames = append(dnsNames, clusterDNSNames(cluster)...)
-	return
-}
-
-// GetCommonName returns the full FQDN for the internal Kafka listener
-func GetCommonName(cluster *v1beta1.KafkaCluster) string {
+func GetInternalDNSNames(cluster *v1beta1.KafkaCluster) []string {
 	if cluster.Spec.HeadlessServiceEnabled {
-		return fmt.Sprintf("%s.%s.svc.%s", fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name), cluster.Namespace, cluster.Spec.GetKubernetesClusterDomain())
-	}
-	return fmt.Sprintf("%s.%s.svc.%s", fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name), cluster.Namespace, cluster.Spec.GetKubernetesClusterDomain())
-}
-
-// clusterDNSNames returns all the possible DNS Names for a Kafka Cluster
-func clusterDNSNames(cluster *v1beta1.KafkaCluster) []string {
-	names := make([]string, 0)
-	if cluster.Spec.HeadlessServiceEnabled {
-		// FQDN
-		names = append(names, fmt.Sprintf("*.%s", GetCommonName(cluster)))
-		names = append(names, GetCommonName(cluster))
-
-		// SVC notation
-		names = append(names,
-			fmt.Sprintf("*.%s.%s.svc", fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name), cluster.Namespace),
-			fmt.Sprintf("%s.%s.svc", fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name), cluster.Namespace),
-		)
-
-		// Namespace notation
-		names = append(names,
-			fmt.Sprintf("*.%s.%s", fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name), cluster.Namespace),
-			fmt.Sprintf("%s.%s", fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name), cluster.Namespace),
-		)
-
-		// service name only
-		names = append(names,
-			fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name))
-
-		// Controller headless service, used as controller.quorum.bootstrap.servers and by the
+		// The controller service is used as controller.quorum.bootstrap.servers and by the
 		// per-pod controller listener addresses.
-		controllerHeadless := fmt.Sprintf(kafka.HeadlessControllerServiceTemplate, cluster.Name)
-		names = append(names,
-			fmt.Sprintf("*.%s.%s.svc.%s", controllerHeadless, cluster.Namespace, cluster.Spec.GetKubernetesClusterDomain()),
-			fmt.Sprintf("%s.%s.svc.%s", controllerHeadless, cluster.Namespace, cluster.Spec.GetKubernetesClusterDomain()),
-			fmt.Sprintf("*.%s.%s.svc", controllerHeadless, cluster.Namespace),
-			fmt.Sprintf("%s.%s.svc", controllerHeadless, cluster.Namespace),
-			fmt.Sprintf("*.%s.%s", controllerHeadless, cluster.Namespace),
-			fmt.Sprintf("%s.%s", controllerHeadless, cluster.Namespace),
-			controllerHeadless,
-		)
-	} else {
-		// FQDN
-		names = append(names, fmt.Sprintf("*.%s", GetCommonName(cluster)))
-		names = append(names, GetCommonName(cluster))
-
-		// SVC notation
-		names = append(names,
-			fmt.Sprintf("*.%s.%s.svc", fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name), cluster.Namespace),
-			fmt.Sprintf("%s.%s.svc", fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name), cluster.Namespace),
-		)
-
-		// Per Broker notation
-		for _, broker := range cluster.Spec.Brokers {
-			names = append(names,
-				fmt.Sprintf("%s-%d.%s.svc.%s", cluster.Name, broker.Id, cluster.Namespace, cluster.Spec.GetKubernetesClusterDomain()),
-				fmt.Sprintf("%s-%d.%s.svc", cluster.Name, broker.Id, cluster.Namespace),
-				fmt.Sprintf("*.%s-%d.%s", cluster.Name, broker.Id, cluster.Namespace),
-			)
-		}
-
-		// Namespace notation
-		names = append(names,
-			fmt.Sprintf("*.%s.%s", fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name), cluster.Namespace),
-			fmt.Sprintf("%s.%s", fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name), cluster.Namespace),
-		)
-
-		// service name only
-		names = append(names,
-			fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name))
+		return append(serviceDNSNames(cluster, kafka.HeadlessServiceTemplate),
+			serviceDNSNames(cluster, kafka.HeadlessControllerServiceTemplate)...)
 	}
-	return names
+	var brokers []string
+	for _, broker := range cluster.Spec.Brokers {
+		name := fmt.Sprintf("%s-%d.%s", cluster.Name, broker.Id, cluster.Namespace)
+		brokers = append(brokers, name+".svc."+cluster.Spec.GetKubernetesClusterDomain(), name+".svc", "*."+name)
+	}
+	// Another order would change the certificate request: the brokers come after the names with ".svc".
+	return slices.Insert(serviceDNSNames(cluster, kafka.AllBrokerServiceTemplate), 4, brokers...)
+}
+
+func serviceDNSNames(cluster *v1beta1.KafkaCluster, template string) []string {
+	service := fmt.Sprintf(template, cluster.Name)
+	namespaced := service + "." + cluster.Namespace
+	fqdn := service + "." + kafka.GetClusterServiceDomainName(cluster)
+	return []string{
+		"*." + fqdn, fqdn,
+		"*." + namespaced + ".svc", namespaced + ".svc",
+		"*." + namespaced, namespaced,
+		service,
+	}
 }
 
 // LabelsForKafkaPKI returns kubernetes labels for a PKI object
@@ -209,7 +154,7 @@ func BrokerUserForCluster(cluster *v1beta1.KafkaCluster, extListenerStatuses map
 	}
 	additionalHosts = sortAndDedupe(additionalHosts)
 	return &v1alpha1.KafkaUser{
-		ObjectMeta: templates.ObjectMeta(EnsureValidCommonNameLen(GetCommonName(cluster)), LabelsForKafkaPKI(cluster.Name, cluster.Namespace), cluster),
+		ObjectMeta: templates.ObjectMeta(EnsureValidCommonNameLen(kafka.GetClusterServiceFqdn(cluster)), LabelsForKafkaPKI(cluster.Name, cluster.Namespace), cluster),
 		Spec: v1alpha1.KafkaUserSpec{
 			SecretName: fmt.Sprintf(BrokerServerCertTemplate, cluster.Name),
 			DNSNames:   append(GetInternalDNSNames(cluster), additionalHosts...),
@@ -257,8 +202,8 @@ func ControllerUserForCluster(cluster *v1beta1.KafkaCluster) *v1alpha1.KafkaUser
 
 // EnsureControllerReference ensures that a KafkaUser owns a given Secret
 func EnsureControllerReference(ctx context.Context, user *v1alpha1.KafkaUser,
-	secret *corev1.Secret, scheme *runtime.Scheme, client client.Client) error {
-	err := controllerutil.SetControllerReference(user, secret, scheme)
+	secret *corev1.Secret, client client.Client) error {
+	err := controllerutil.SetControllerReference(user, secret, client.Scheme())
 	if err != nil && !k8sutil.IsAlreadyOwnedError(err) {
 		return errorfactory.New(errorfactory.InternalError{}, err, "error checking controller reference on user secret")
 	} else if err == nil {

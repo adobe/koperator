@@ -34,7 +34,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -45,7 +44,7 @@ func (c *certManager) FinalizeUserCertificate(_ context.Context, _ *v1alpha1.Kaf
 
 // ReconcileUserCertificate ensures a certificate/secret combination using cert-manager
 func (c *certManager) ReconcileUserCertificate(
-	ctx context.Context, user *v1alpha1.KafkaUser, scheme *runtime.Scheme, clusterDomain string) (*pkicommon.UserCertificate, error) {
+	ctx context.Context, user *v1alpha1.KafkaUser, clusterDomain string) (*pkicommon.UserCertificate, error) {
 	var secret *corev1.Secret
 	// See if we have an existing certificate for this user already
 	existing, err := c.getUserCertificate(ctx, user)
@@ -79,7 +78,7 @@ func (c *certManager) ReconcileUserCertificate(
 	}
 
 	// Ensure controller reference on user secret
-	if err = pkicommon.EnsureControllerReference(ctx, user, secret, scheme, c.client); err != nil {
+	if err = pkicommon.EnsureControllerReference(ctx, user, secret, c.client); err != nil {
 		return nil, err
 	}
 

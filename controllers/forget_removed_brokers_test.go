@@ -103,7 +103,7 @@ func TestForgetRemovedBrokers(t *testing.T) {
 				scaler.EXPECT().DropRecentlyRemovedBrokers(gomock.Any(), tc.wantDrop).Return(err)
 			}
 			r := &CruiseControlTaskReconciler{
-				Client: kube, DirectClient: kube, Scheme: scheme, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
+				Client: kube, DirectClient: kube, ScaleFactory: scalemocks.NewMockScaleFactory(scaler),
 			}
 
 			// The reconcile itself never fails because of Cruise Control; it only asks to be run again.

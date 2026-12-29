@@ -26,7 +26,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -107,7 +106,7 @@ func TestJKSPasswordSecretHasOwnerWhenCertificateCreateFails(t *testing.T) {
 		},
 	})
 
-	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	_, err = manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 	require.ErrorIs(t, err, writeError)
 	secret := &corev1.Secret{}
 	require.NoError(t, manager.client.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: user.Spec.SecretName}, secret))
@@ -117,7 +116,7 @@ func TestJKSPasswordSecretHasOwnerWhenCertificateCreateFails(t *testing.T) {
 	require.Nil(t, metav1.GetControllerOf(secret), "cert-manager can still set its Certificate as the controller")
 
 	failing = false
-	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	_, err = manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{}, "the next try uses the Secret of the first one")
 	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(user), &certv1.Certificate{}))
 }
@@ -140,7 +139,7 @@ func TestJKSPasswordProvisioningKeepsExistingSharedSecret(t *testing.T) {
 	}
 	require.NoError(t, manager.client.Create(ctx, shared))
 
-	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	_, err = manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 	require.True(t, apierrors.IsAlreadyExists(err), "expected the Secret collision, got %v", err)
 	current := &corev1.Secret{}
 	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(shared), current))
@@ -157,7 +156,7 @@ func TestIncludeJKSCanBeChangedLater(t *testing.T) {
 	user := newMockUser()
 	user.Spec.IncludeJKS = false
 	reconcile := func() error {
-		_, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+		_, err := manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 		return err
 	}
 	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
@@ -198,7 +197,7 @@ func TestIncludeJKSDoesNotChangeAnotherSecret(t *testing.T) {
 	require.NoError(t, err)
 	user := newMockUser()
 	user.Spec.IncludeJKS = false
-	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	_, err = manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{})
 
 	other := &corev1.Secret{
@@ -207,7 +206,7 @@ func TestIncludeJKSDoesNotChangeAnotherSecret(t *testing.T) {
 	}
 	require.NoError(t, manager.client.Create(ctx, other))
 	user.Spec.IncludeJKS, user.Spec.SecretName = true, other.Name
-	_, err = manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+	_, err = manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 	require.ErrorAs(t, err, &errorfactory.ResourceNotReady{})
 	require.NoError(t, manager.client.Get(ctx, client.ObjectKeyFromObject(other), other))
 	require.Equal(t, map[string][]byte{"key": []byte("value")}, other.Data)
@@ -221,7 +220,7 @@ func TestDeletedCertificateWithJKSIsCreatedAgain(t *testing.T) {
 	user.UID = "user"
 	user.Spec.IncludeJKS = true
 	reconcile := func() error {
-		_, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+		_, err := manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 		return err
 	}
 	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
@@ -255,7 +254,7 @@ func TestDeletedCertificateIsCreatedAgainWithJKS(t *testing.T) {
 	user.UID = "user"
 	user.Spec.IncludeJKS = false
 	reconcile := func() error {
-		_, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, "cluster.local")
+		_, err := manager.ReconcileUserCertificate(ctx, user, "cluster.local")
 		return err
 	}
 	require.ErrorAs(t, reconcile(), &errorfactory.ResourceNotReady{})
@@ -286,7 +285,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 	if err := manager.client.Create(context.TODO(), newMockUser()); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
-	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), scheme.Scheme, clusterDomain); err == nil {
+	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), clusterDomain); err == nil {
 		t.Error("Expected resource not ready error, got nil")
 	} else if reflect.TypeOf(err) != reflect.TypeOf(errorfactory.ResourceNotReady{}) {
 		t.Error("Expected resource not ready error, got:", reflect.TypeOf(err))
@@ -297,7 +296,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 	if err := manager.client.Create(context.TODO(), newMockUserSecret()); err != nil {
 		t.Error("could not update test secret")
 	}
-	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), scheme.Scheme, clusterDomain); err != nil {
+	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), clusterDomain); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
 
@@ -311,7 +310,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 		},
 	}
 
-	if _, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, clusterDomain); err != nil {
+	if _, err := manager.ReconcileUserCertificate(ctx, user, clusterDomain); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
 
@@ -319,7 +318,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 	user = newMockUser()
 	user.Spec.ExpirationSeconds = util.Int32Pointer(7200)
 
-	if _, err := manager.ReconcileUserCertificate(ctx, user, scheme.Scheme, clusterDomain); err != nil {
+	if _, err := manager.ReconcileUserCertificate(ctx, user, clusterDomain); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
 
@@ -335,7 +334,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 		manager.clusterCertificateForUser(newMockUser(), clusterDomain)); err != nil {
 		t.Error("Expected no error, got:", err)
 	}
-	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), scheme.Scheme, clusterDomain); err == nil {
+	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), clusterDomain); err == nil {
 		t.Error("Expected  error, got nil")
 	}
 }

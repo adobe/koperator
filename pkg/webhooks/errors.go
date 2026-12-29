@@ -17,7 +17,10 @@ package webhooks
 import (
 	"strings"
 
+	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -26,7 +29,6 @@ const (
 	invalidReplicationFactorErrMsg                 = "replication factor is larger than the number of nodes in the kafka cluster"
 	outOfRangeReplicationFactorErrMsg              = "replication factor must be larger than 0 (or set it to be -1 to use the broker's default)"
 	outOfRangePartitionsErrMsg                     = "number of partitions must be larger than 0 (or set it to be -1 to use the broker's default)"
-	unsupportedRemovingStorageMsg                  = "removing storage from a broker is not supported"
 	invalidExternalListenerStartingPortErrMsg      = "invalid external listener starting port number"
 	invalidContainerPortForIngressControllerErrMsg = "invalid trarget port number for ingress controller deployment"
 
@@ -40,4 +42,13 @@ func IsAdmissionCantConnect(err error) bool {
 
 func IsAdmissionInvalidReplicationFactor(err error) bool {
 	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), invalidReplicationFactorErrMsg)
+}
+
+// rejection returns the answer of the webhook for an object with these errors, or nil if there are none.
+func rejection(log logr.Logger, obj client.Object, errs field.ErrorList) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	log.Info("rejected", "name", obj.GetName(), "namespace", obj.GetNamespace(), "invalid field(s)", errs.ToAggregate().Error())
+	return apierrors.NewInvalid(obj.GetObjectKind().GroupVersionKind().GroupKind(), obj.GetName(), errs)
 }

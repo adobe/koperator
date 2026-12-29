@@ -19,20 +19,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	apiutil "github.com/banzaicloud/koperator/api/util"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -71,7 +68,6 @@ type KafkaTopicReconciler struct {
 	// that reads objects from the cache and writes to the apiserver
 	Client       client.Client
 	DirectClient client.Reader
-	Scheme       *runtime.Scheme
 	Namespaces   []string
 }
 
@@ -107,7 +103,7 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 	}
 	// For a KRaft-only cluster, label before contacting Kafka so teardown finds the topic also when brokers are down.
 	if isKRaftOnly(cluster) && isTopicManagedByKoperator(instance) {
-		if instance, err = r.ensureClusterLabel(ctx, cluster, instance); err != nil {
+		if err = ensureClusterLabel(ctx, r.Client, cluster, instance); err != nil {
 			return requeueWithError(reqLogger, "failed to ensure kafkacluster label on topic", err)
 		}
 	}
@@ -180,15 +176,14 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 	}
 
 	// ensure kafkaCluster label
-	if instance, err = r.ensureClusterLabel(ctx, cluster, instance); err != nil {
+	if err = ensureClusterLabel(ctx, r.Client, cluster, instance); err != nil {
 		return requeueWithError(reqLogger, "failed to ensure kafkacluster label on topic", err)
 	}
 
 	// ensure a finalizer for cleanup on deletion
-	if !apiutil.StringSliceContains(instance.GetFinalizers(), topicFinalizer) {
+	if controllerutil.AddFinalizer(instance, topicFinalizer) {
 		reqLogger.Info("Adding Finalizer for the KafkaTopic")
-		instance.SetFinalizers(append(instance.GetFinalizers(), topicFinalizer))
-		if instance, err = r.updateAndFetchLatest(ctx, instance); err != nil {
+		if err = r.Client.Update(ctx, instance); err != nil {
 			return requeueWithError(reqLogger, "failed to add Finalizer to KafkaTopic", err)
 		}
 	}
@@ -206,29 +201,10 @@ func (r *KafkaTopicReconciler) Reconcile(ctx context.Context, request reconcile.
 	return reconciled()
 }
 
-func (r *KafkaTopicReconciler) ensureClusterLabel(ctx context.Context, cluster *v1beta1.KafkaCluster, topic *v1alpha1.KafkaTopic) (*v1alpha1.KafkaTopic, error) {
-	labels := applyClusterRefLabel(cluster, topic.GetLabels())
-	if !reflect.DeepEqual(labels, topic.GetLabels()) {
-		topic.SetLabels(labels)
-		return r.updateAndFetchLatest(ctx, topic)
-	}
-	return topic, nil
-}
-
-func (r *KafkaTopicReconciler) updateAndFetchLatest(ctx context.Context, topic *v1alpha1.KafkaTopic) (*v1alpha1.KafkaTopic, error) {
-	typeMeta := topic.TypeMeta
-	err := r.Client.Update(ctx, topic)
-	if err != nil {
-		return nil, err
-	}
-	topic.TypeMeta = typeMeta
-	return topic, nil
-}
-
 func (r *KafkaTopicReconciler) checkFinalizers(ctx context.Context, topic *v1alpha1.KafkaTopic) (reconcile.Result, error) {
 	reqLogger := logr.FromContextOrDiscard(ctx)
 	reqLogger.Info("Kafka topic is marked for deletion")
-	if !apiutil.StringSliceContains(topic.GetFinalizers(), topicFinalizer) {
+	if !controllerutil.ContainsFinalizer(topic, topicFinalizer) {
 		return reconciled()
 	}
 
@@ -274,9 +250,8 @@ func (r *KafkaTopicReconciler) clusterForTopicDeletion(ctx context.Context, topi
 }
 
 func (r *KafkaTopicReconciler) removeFinalizer(ctx context.Context, topic *v1alpha1.KafkaTopic) error {
-	topic.SetFinalizers(util.StringSliceRemove(topic.GetFinalizers(), topicFinalizer))
-	_, err := r.updateAndFetchLatest(ctx, topic)
-	return err
+	controllerutil.RemoveFinalizer(topic, topicFinalizer)
+	return r.Client.Update(ctx, topic)
 }
 
 func (r *KafkaTopicReconciler) finalizeKafkaTopic(ctx context.Context, broker kafkaclient.KafkaClient, topic *v1alpha1.KafkaTopic) error {
@@ -285,7 +260,7 @@ func (r *KafkaTopicReconciler) finalizeKafkaTopic(ctx context.Context, broker ka
 		return err
 	}
 	if exists != nil {
-		// DeleteTopic with wait to make sure it goes down fully in case of cluster
+		// DeleteTopic waits, to make sure it goes down fully in case of cluster
 		// deletion.
 		if err = broker.DeleteTopic(topic.Spec.Name); err != nil {
 			return err

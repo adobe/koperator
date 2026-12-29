@@ -335,83 +335,41 @@ func UpdateListenerStatuses(ctx context.Context, c client.Client, cluster *banza
 	return nil
 }
 
+// CreateInternalListenerStatuses returns the addresses of the internal listeners, and those of the controller listeners.
 func CreateInternalListenerStatuses(kafkaCluster *banzaicloudv1beta1.KafkaCluster, externalListenerStatus map[string]banzaicloudv1beta1.ListenerStatusList) (map[string]banzaicloudv1beta1.ListenerStatusList, map[string]banzaicloudv1beta1.ListenerStatusList, error) {
 	intListenerStatuses := make(map[string]banzaicloudv1beta1.ListenerStatusList, len(kafkaCluster.Spec.ListenersConfig.InternalListeners))
 	controllerIntListenerStatuses := make(map[string]banzaicloudv1beta1.ListenerStatusList)
 
-	internalAddress := clientutil.GenerateKafkaAddressWithoutPort(kafkaCluster)
 	for _, iListener := range kafkaCluster.Spec.ListenersConfig.InternalListeners {
-		listenerStatusList := banzaicloudv1beta1.ListenerStatusList{}
-
 		// add headless or any broker address
 		name := "any-broker"
 		if kafkaCluster.Spec.HeadlessServiceEnabled {
 			name = "headless"
 		}
-
-		address := fmt.Sprintf("%s:%d", internalAddress, iListener.ContainerPort)
-
-		// used the controller headless address when KRaft is enabled and this listener is for controllers
+		host := kafka.GetClusterServiceFqdn(kafkaCluster)
 		if iListener.UsedForControllerCommunication {
-			address = fmt.Sprintf("%s:%d", clientutil.GenerateKafkaControllerAddressWithoutPort(kafkaCluster), iListener.ContainerPort)
+			host = clientutil.GenerateKafkaControllerAddressWithoutPort(kafkaCluster)
 		}
-
-		listenerStatusList = append(listenerStatusList, banzaicloudv1beta1.ListenerStatus{
+		listenerStatusList := banzaicloudv1beta1.ListenerStatusList{{
 			Name:    name,
-			Address: address,
-		})
+			Address: fmt.Sprintf("%s:%d", host, iListener.ContainerPort),
+		}}
 
 		// add addresses per broker
 		for _, broker := range kafkaCluster.Spec.Brokers {
-			if kafkaCluster.Spec.KRaftMode {
-				// for KRaft mode, skip when listener is used for interbroker communication and is not a broker role
-				if iListener.UsedForInnerBrokerCommunication {
-					brokerConfig, err := broker.GetBrokerConfig(kafkaCluster.Spec)
-					if err != nil {
-						return nil, nil, err
-					}
-					if !brokerConfig.IsBrokerNode() {
-						continue
-					}
-				}
-
-				// for KRaft mode, skip when listener is used for controller communication and is not a controller role
-				if iListener.UsedForControllerCommunication {
-					brokerConfig, err := broker.GetBrokerConfig(kafkaCluster.Spec)
-					if err != nil {
-						return nil, nil, err
-					}
-					if !brokerConfig.IsControllerNode() {
-						continue
-					}
-				}
+			brokerConfig, err := broker.GetBrokerConfig(kafkaCluster.Spec)
+			if err != nil {
+				return nil, nil, err
 			}
-
-			var address = ""
-			if iListener.ExternalListenerForHostname != "" && iListener.InternalStartingPort > 0 {
-				if eListenerStatus, ok := externalListenerStatus[iListener.ExternalListenerForHostname]; ok {
-					address = fmt.Sprintf("%s:%d", getHostnameForBrokerId(eListenerStatus, broker.Id),
-						iListener.InternalStartingPort+broker.Id)
-				}
+			// In KRaft mode, only the brokers and only the controllers have the listener for their own communication.
+			if kafkaCluster.Spec.KRaftMode &&
+				(iListener.UsedForInnerBrokerCommunication && !brokerConfig.IsBrokerNode() ||
+					iListener.UsedForControllerCommunication && !brokerConfig.IsControllerNode()) {
+				continue
 			}
-
-			if address == "" {
-				if kafkaCluster.Spec.HeadlessServiceEnabled {
-					headlessSvcNameFormat := "%s-%d." + kafka.HeadlessServiceTemplate + ".%s.svc.%s:%d"
-					if kafkaCluster.Spec.KRaftMode && iListener.UsedForControllerCommunication {
-						headlessSvcNameFormat = "%s-%d." + kafka.HeadlessControllerServiceTemplate + ".%s.svc.%s:%d"
-					}
-					address = fmt.Sprintf(headlessSvcNameFormat, kafkaCluster.Name, broker.Id, kafkaCluster.Name,
-						kafkaCluster.Namespace, kafkaCluster.Spec.GetKubernetesClusterDomain(), iListener.ContainerPort)
-				} else {
-					address = fmt.Sprintf("%s-%d.%s.svc.%s:%d", kafkaCluster.Name, broker.Id, kafkaCluster.Namespace,
-						kafkaCluster.Spec.GetKubernetesClusterDomain(), iListener.ContainerPort)
-				}
-			}
-
 			listenerStatusList = append(listenerStatusList, banzaicloudv1beta1.ListenerStatus{
 				Name:    fmt.Sprintf("broker-%d", broker.Id),
-				Address: address,
+				Address: internalListenerAddress(kafkaCluster, iListener, broker.Id, externalListenerStatus),
 			})
 		}
 
@@ -423,6 +381,23 @@ func CreateInternalListenerStatuses(kafkaCluster *banzaicloudv1beta1.KafkaCluste
 	}
 
 	return intListenerStatuses, controllerIntListenerStatuses, nil
+}
+
+// internalListenerAddress returns the address of one broker for an internal listener. That is the hostname of an
+// external listener if the internal one asks for it, and otherwise the name of the broker in the Kubernetes cluster.
+func internalListenerAddress(kafkaCluster *banzaicloudv1beta1.KafkaCluster, iListener banzaicloudv1beta1.InternalListenerConfig,
+	brokerID int32, externalListenerStatus map[string]banzaicloudv1beta1.ListenerStatusList) string {
+	if statuses, ok := externalListenerStatus[iListener.ExternalListenerForHostname]; ok && iListener.InternalStartingPort > 0 {
+		return fmt.Sprintf("%s:%d", getHostnameForBrokerId(statuses, brokerID), iListener.InternalStartingPort+brokerID)
+	}
+	domain := kafka.GetClusterServiceDomainName(kafkaCluster)
+	if kafkaCluster.Spec.HeadlessServiceEnabled {
+		domain = kafka.GetClusterServiceFqdn(kafkaCluster)
+		if iListener.UsedForControllerCommunication {
+			domain = clientutil.GenerateKafkaControllerAddressWithoutPort(kafkaCluster)
+		}
+	}
+	return fmt.Sprintf("%s-%d.%s:%d", kafkaCluster.Name, brokerID, domain, iListener.ContainerPort)
 }
 
 func getHostnameForBrokerId(eListenerStatusList banzaicloudv1beta1.ListenerStatusList, brokerId int32) string {

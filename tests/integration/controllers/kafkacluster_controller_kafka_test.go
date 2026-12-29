@@ -31,7 +31,7 @@ import (
 
 	"github.com/banzaicloud/koperator/api/assets"
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/resources/kafkamonitoring"
+	"github.com/banzaicloud/koperator/pkg/resources/monitoring"
 	"github.com/banzaicloud/koperator/pkg/util"
 )
 
@@ -529,7 +529,7 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 	}))
 
 	Expect(container.VolumeMounts[7]).To(Equal(corev1.VolumeMount{
-		Name:      fmt.Sprintf(kafkamonitoring.BrokerJmxTemplate, kafkaCluster.Name),
+		Name:      fmt.Sprintf(monitoring.BrokerJmxTemplate, kafkaCluster.Name),
 		MountPath: "/etc/jmx-exporter/",
 	}))
 	Expect(container.VolumeMounts[8]).To(Equal(corev1.VolumeMount{
@@ -593,10 +593,10 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 	)
 	Expect(pod.Spec.Volumes[7]).To(Equal(
 		corev1.Volume{
-			Name: fmt.Sprintf(kafkamonitoring.BrokerJmxTemplate, kafkaCluster.Name),
+			Name: fmt.Sprintf(monitoring.BrokerJmxTemplate, kafkaCluster.Name),
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(kafkamonitoring.BrokerJmxTemplate, kafkaCluster.Name)},
+					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(monitoring.BrokerJmxTemplate, kafkaCluster.Name)},
 					DefaultMode:          util.Int32Pointer(0644),
 				},
 			},

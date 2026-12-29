@@ -60,41 +60,14 @@ func getContainerPortForInnerCom(internalListeners []v1beta1.InternalListenerCon
 	return 0
 }
 
-func GenerateKafkaAddressWithoutPort(cluster *v1beta1.KafkaCluster) string {
-	if cluster.Spec.HeadlessServiceEnabled {
-		return fmt.Sprintf("%s.%s.svc.%s",
-			fmt.Sprintf(kafka.HeadlessServiceTemplate, cluster.Name),
-			cluster.Namespace,
-			cluster.Spec.GetKubernetesClusterDomain(),
-		)
-	}
-	return fmt.Sprintf("%s.%s.svc.%s",
-		fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name),
-		cluster.Namespace,
-		cluster.Spec.GetKubernetesClusterDomain(),
-	)
-}
-
 func GenerateKafkaControllerAddressWithoutPort(cluster *v1beta1.KafkaCluster) string {
-	if cluster.Spec.HeadlessServiceEnabled {
-		serviceTemplate := kafka.HeadlessServiceTemplate
-		if cluster.Spec.KRaftMode {
-			serviceTemplate = kafka.HeadlessControllerServiceTemplate
-		}
-		return fmt.Sprintf("%s.%s.svc.%s",
-			fmt.Sprintf(serviceTemplate, cluster.Name),
-			cluster.Namespace,
-			cluster.Spec.GetKubernetesClusterDomain(),
-		)
+	if cluster.Spec.HeadlessServiceEnabled && cluster.Spec.KRaftMode {
+		return fmt.Sprintf(kafka.HeadlessControllerServiceTemplate, cluster.Name) + "." + kafka.GetClusterServiceDomainName(cluster)
 	}
-	return fmt.Sprintf("%s.%s.svc.%s",
-		fmt.Sprintf(kafka.AllBrokerServiceTemplate, cluster.Name),
-		cluster.Namespace,
-		cluster.Spec.GetKubernetesClusterDomain(),
-	)
+	return kafka.GetClusterServiceFqdn(cluster)
 }
 
 func GenerateKafkaAddress(cluster *v1beta1.KafkaCluster) string {
-	return fmt.Sprintf("%s:%d", GenerateKafkaAddressWithoutPort(cluster), getContainerPortForInnerCom(
+	return fmt.Sprintf("%s:%d", kafka.GetClusterServiceFqdn(cluster), getContainerPortForInnerCom(
 		cluster.Spec.ListenersConfig.InternalListeners, cluster.Spec.ListenersConfig.ExternalListeners))
 }

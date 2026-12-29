@@ -250,39 +250,6 @@ func TestGetClusterServiceDomainName(t *testing.T) {
 	})
 }
 
-func TestGetBrokerServiceFqdn(t *testing.T) {
-	broker := &v1beta1.Broker{
-		Id:                1,
-		BrokerConfigGroup: defaultBrokerConfigGroup,
-	}
-
-	t.Run("Without cluster domain override", func(t *testing.T) {
-		cluster := MinimalKafkaCluster.DeepCopy()
-		cluster.Name = "kafka-cluster"
-		cluster.Namespace = "kafka-ns"
-		cluster.Spec.KubernetesClusterDomain = ""
-		fqdn := GetBrokerServiceFqdn(cluster, broker)
-		expectedFqdn := "kafka-cluster-1.kafka-ns.svc.cluster.local"
-
-		if fqdn != expectedFqdn {
-			t.Errorf("Mismatch in broker service fqdn. Expected: %v, got %v", expectedFqdn, fqdn)
-		}
-	})
-
-	t.Run("With cluster domain override", func(t *testing.T) {
-		cluster := MinimalKafkaCluster.DeepCopy()
-		cluster.Name = "kafka-cluster1"
-		cluster.Namespace = "kafka-ns2"
-		cluster.Spec.KubernetesClusterDomain = kubernetesClusterDomain
-		fqdn := GetBrokerServiceFqdn(cluster, broker)
-		expectedFqdn := "kafka-cluster1-1.kafka-ns2.svc.foo.bar"
-
-		if fqdn != expectedFqdn {
-			t.Errorf("Mismatch in broker service fqdn. Expected: %v, got %v", expectedFqdn, fqdn)
-		}
-	})
-}
-
 func TestGetBootstrapServersService(t *testing.T) {
 	t.Run("Without headless service and cluster domain override", func(t *testing.T) {
 		cluster := MinimalKafkaCluster.DeepCopy()

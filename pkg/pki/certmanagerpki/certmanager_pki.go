@@ -24,7 +24,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -106,7 +105,7 @@ func (c *certManager) ReconcilePKI(ctx context.Context, extListenerStatuses map[
 	return nil
 }
 
-func (c *certManager) kafkapki(ctx context.Context, extListenerStatuses map[string]v1beta1.ListenerStatusList) ([]runtime.Object, error) {
+func (c *certManager) kafkapki(ctx context.Context, extListenerStatuses map[string]v1beta1.ListenerStatusList) ([]client.Object, error) {
 	sslConfig := c.cluster.Spec.ListenersConfig.SSLSecrets
 	if sslConfig.Create {
 		if sslConfig.IssuerRef == nil {
@@ -117,9 +116,9 @@ func (c *certManager) kafkapki(ctx context.Context, extListenerStatuses map[stri
 	return userProvidedCAforPKICertManager(ctx, c.client, c.cluster, extListenerStatuses)
 }
 
-func userProvidedIssuerforPKICertManager(cluster *v1beta1.KafkaCluster, extListenerStatuses map[string]v1beta1.ListenerStatusList) []runtime.Object {
+func userProvidedIssuerforPKICertManager(cluster *v1beta1.KafkaCluster, extListenerStatuses map[string]v1beta1.ListenerStatusList) []client.Object {
 	// No need to generate self-signed certs and issuers because the issuer is provided by user
-	return []runtime.Object{
+	return []client.Object{
 		// Broker "user"
 		pkicommon.BrokerUserForCluster(cluster, extListenerStatuses),
 		// Operator user
@@ -127,8 +126,8 @@ func userProvidedIssuerforPKICertManager(cluster *v1beta1.KafkaCluster, extListe
 	}
 }
 
-func generatedCAForPKICertManager(cluster *v1beta1.KafkaCluster, extListenerStatuses map[string]v1beta1.ListenerStatusList) []runtime.Object {
-	return []runtime.Object{
+func generatedCAForPKICertManager(cluster *v1beta1.KafkaCluster, extListenerStatuses map[string]v1beta1.ListenerStatusList) []client.Object {
+	return []client.Object{
 		// A self-signer for the CA Certificate
 		selfSignerForCluster(cluster),
 		// The CA Certificate
@@ -144,14 +143,14 @@ func generatedCAForPKICertManager(cluster *v1beta1.KafkaCluster, extListenerStat
 }
 
 func userProvidedCAforPKICertManager(
-	ctx context.Context, client client.Client,
-	cluster *v1beta1.KafkaCluster, extListenerStatuses map[string]v1beta1.ListenerStatusList) ([]runtime.Object, error) {
+	ctx context.Context, c client.Client,
+	cluster *v1beta1.KafkaCluster, extListenerStatuses map[string]v1beta1.ListenerStatusList) ([]client.Object, error) {
 	// If we aren't creating the secrets we need a cluster issuer made from the provided secret
-	caSecret, err := caSecretForProvidedCert(ctx, client, cluster)
+	caSecret, err := caSecretForProvidedCert(ctx, c, cluster)
 	if err != nil {
 		return nil, err
 	}
-	return []runtime.Object{
+	return []client.Object{
 		caSecret,
 		mainIssuerForCluster(cluster),
 		// The client/peer certificates in the secret will still work, however are not actually used.
