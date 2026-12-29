@@ -3,8 +3,6 @@ title: Disaster Recovery Scenarios
 weight: 70
 ---
 
-# Disaster Recovery Scenarios
-
 In this section, you'll test various failure scenarios to understand how the Koperator handles disasters and recovers from failures. The commands use the `kafka` namespace that you set in the previous section.
 
 ## Overview
@@ -27,7 +25,16 @@ Before starting disaster recovery tests, ensure you have:
 kubectl get kafkacluster kafka -n kafka
 kubectl get pods -n kafka -l app=kafka
 
-# Create a test topic with data
+# Create a test topic
+kubectl run kafka-create-dr --rm -i --tty=true \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
+  --restart=Never \
+  -- /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server kafka-headless:29092 \
+  --topic disaster-recovery-test \
+  --create --partitions 3 --replication-factor 3
+
+# Write data to it
 kubectl run kafka-producer-dr --rm -i \
   --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
@@ -166,6 +173,13 @@ kubectl run kafka-test-after-deletion --rm -i --tty=true \
 
 **Expected result**: The operator creates a new pod with the same PVC, and the cluster works.
 
+The smoke test can do the same check for you. It deletes the pod of one broker, and then checks the storage, the replicas, and the records:
+
+```bash
+cd $TUTORIAL_FILES
+python3 -B tests/smoke_kafka.py --replace-broker
+```
+
 ## 4. Node Failure Simulation
 
 ### Cordon and Drain a Node
@@ -193,7 +207,7 @@ kubectl drain $NODE_WITH_KAFKA --ignore-daemonsets --delete-emptydir-data --forc
 kubectl get pods -n kafka -l app=kafka -o wide
 ```
 
-In this tutorial, the new pod cannot start on another node. The cluster has one broker on each worker node (`oneBrokerPerNode: true`), and the storage of kind is local to a node. With network storage and a free node in the same zone, the pod starts there. The other brokers continue to serve the data.
+In this tutorial, the new pod cannot start on another node. The storage of kind is local to a node, so the pod must run on the node of its PVC. With network storage and a free node in the same zone, the pod starts there. The other brokers continue to serve the data.
 
 ### Restore Node
 
@@ -231,7 +245,16 @@ done
 ### Test Data Persistence Across Multiple Failures
 
 ```bash
-# Create test data
+# Create a test topic
+kubectl run kafka-create-persistence --rm -i --tty=true \
+  --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
+  --restart=Never \
+  -- /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server kafka-headless:29092 \
+  --topic persistence-test \
+  --create --partitions 3 --replication-factor 3
+
+# Write data to it
 kubectl run kafka-persistence-test --rm -i \
   --image=ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1 \
   --restart=Never \
@@ -353,7 +376,7 @@ timeout 30 kubectl run kafka-zk-test --rm -i --tty=true \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
   --topic zk-failure-test \
-  --create --partitions 3 --replication-factor 2 || echo "Topic creation failed as expected"
+  --create --partitions 3 --replication-factor 3 || echo "Topic creation failed as expected"
 
 # Test existing topic access (should still work)
 kubectl run kafka-existing-test --rm -i --tty=true \
@@ -382,7 +405,7 @@ kubectl run kafka-zk-recovery --rm -i --tty=true \
   -- /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server kafka-headless:29092 \
   --topic zk-recovery-test \
-  --create --partitions 3 --replication-factor 2
+  --create --partitions 3 --replication-factor 3
 ```
 
 **Expected result**: Clients can still use the existing topics while ZooKeeper is degraded, and you can create topics again after ZooKeeper recovers.
@@ -421,4 +444,4 @@ rm -f /tmp/kafka-pods-initial.yaml /tmp/kafka-pvc-initial.yaml
 
 ## Next Steps
 
-Continue to the [Troubleshooting]({{< relref "troubleshooting.md" >}}) section to learn about common issues and debugging techniques.
+Continue to the optional section [Scale with Alerts]({{< relref "autoscaling.md" >}}), or go to [Troubleshooting]({{< relref "troubleshooting.md" >}}).

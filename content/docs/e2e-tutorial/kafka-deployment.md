@@ -3,8 +3,6 @@ title: Kafka Cluster Deployment
 weight: 50
 ---
 
-# Kafka Cluster Deployment
-
 In this section, you will deploy a demonstration Kafka cluster with monitoring,
 alerting, and dashboards. It uses simulated availability zones and plaintext
 listeners. Do not use this configuration unchanged in production.
@@ -14,163 +12,20 @@ listeners. Do not use this configuration unchanged in production.
 We'll deploy:
 
 1. **A 6-broker Kafka cluster** distributed across 3 availability zones
-2. **Prometheus monitoring** with ServiceMonitor resources
+2. **Prometheus monitoring** with ServiceMonitor resources and KMinion
 3. **Prometheus rules** for diagnostic alerts
 4. **Grafana dashboard** for Kafka metrics visualization
 5. **Cruise Control** for cluster management and rebalancing
 
 ## 1. Deploy Kafka Cluster
 
-### Create Kafka Cluster Configuration
+### Create the Kafka Cluster
 
-Create the `KafkaCluster` resource:
+Create the `KafkaCluster` resource with [simplekafkacluster.yaml](https://github.com/adobe/koperator/blob/gh-pages/content/docs/e2e-tutorial/files/simplekafkacluster.yaml). It has six brokers in three groups, one group for each zone. It uses Kafka 3.9, because this tutorial runs Kafka with ZooKeeper, and Kafka 4 supports only [KRaft mode]({{< relref "/docs/kraft.md" >}}).
 
 ```bash
-cd $TUTORIAL_DIR
-
-# Create the KafkaCluster resource
-kubectl create -n kafka -f - <<EOF
-apiVersion: kafka.banzaicloud.io/v1beta1
-kind: KafkaCluster
-metadata:
-  name: kafka
-  namespace: kafka
-spec:
-  headlessServiceEnabled: true
-  oneBrokerPerNode: true
-  clusterImage: "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1"
-  zkAddresses:
-    - "zk-client.zookeeper:2181"
-  readOnlyConfig: |
-    auto.create.topics.enable=true
-    cruise.control.metrics.topic.auto.create=true
-    cruise.control.metrics.topic.num.partitions=1
-    cruise.control.metrics.topic.replication.factor=2
-    cruise.control.metrics.topic.min.insync.replicas=1
-    default.replication.factor=2
-    min.insync.replicas=1
-    num.partitions=3
-    offsets.topic.replication.factor=2
-    transaction.state.log.replication.factor=2
-    transaction.state.log.min.isr=1
-  rackAwareness:
-    labels:
-      - "topology.kubernetes.io/zone"
-  brokerConfigGroups:
-    default:
-      brokerAnnotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9020"
-      storageConfigs:
-        - mountPath: "/kafka-logs"
-          pvcSpec:
-            accessModes:
-              - ReadWriteOnce
-            resources:
-              requests:
-                storage: 10Gi
-      serviceAccountName: "default"
-      resourceRequirements:
-        limits:
-          cpu: "2"
-          memory: "4Gi"
-        requests:
-          cpu: "1"
-          memory: "2Gi"
-  brokers:
-    - id: 101
-      brokerConfigGroup: "default"
-    - id: 102
-      brokerConfigGroup: "default"
-    - id: 201
-      brokerConfigGroup: "default"
-    - id: 202
-      brokerConfigGroup: "default"
-    - id: 301
-      brokerConfigGroup: "default"
-    - id: 302
-      brokerConfigGroup: "default"
-  rollingUpgradeConfig:
-    failureThreshold: 1
-  listenersConfig:
-    internalListeners:
-      - name: internal
-        type: plaintext
-        containerPort: 29092
-        usedForInnerBrokerCommunication: true
-  cruiseControlConfig:
-    config: |
-      metadata.max.age.ms=60000
-      client.id=kafka-cruise-control
-      send.buffer.bytes=131072
-      receive.buffer.bytes=131072
-      request.timeout.ms=30000
-      num.metric.fetchers=1
-      metric.sampler.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.CruiseControlMetricsReporterSampler
-      sample.store.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.KafkaSampleStore
-      partition.metric.sample.store.topic=__KafkaCruiseControlPartitionMetricSamples
-      broker.metric.sample.store.topic=__KafkaCruiseControlModelTrainingSamples
-      sample.store.topic.replication.factor=2
-      sample.store.topic.min.insync.replicas=1
-      num.sample.loading.threads=8
-      metric.sampler.partition.assignor.class=com.linkedin.kafka.cruisecontrol.monitor.sampling.DefaultMetricSamplerPartitionAssignor
-      metric.sampling.interval.ms=120000
-      partition.metrics.window.ms=300000
-      num.partition.metrics.windows=1
-      min.samples.per.partition.metrics.window=1
-      broker.metrics.window.ms=300000
-      num.broker.metrics.windows=20
-      min.samples.per.broker.metrics.window=1
-      capacity.config.file=config/capacity.json
-      default.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PotentialNwOutGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.TopicReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderBytesInDistributionGoal
-      goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PotentialNwOutGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuUsageDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.TopicReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.LeaderBytesInDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.PreferredLeaderElectionGoal
-      hard.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal
-      min.valid.partition.ratio=0.95
-      cpu.balance.threshold=1.1
-      disk.balance.threshold=1.1
-      network.inbound.balance.threshold=1.1
-      network.outbound.balance.threshold=1.1
-      replica.count.balance.threshold=1.1
-      cpu.capacity.threshold=0.8
-      disk.capacity.threshold=0.8
-      network.inbound.capacity.threshold=0.8
-      network.outbound.capacity.threshold=0.8
-      cpu.low.utilization.threshold=0.0
-      disk.low.utilization.threshold=0.0
-      network.inbound.low.utilization.threshold=0.0
-      network.outbound.low.utilization.threshold=0.0
-      metric.anomaly.percentile.upper.threshold=90.0
-      metric.anomaly.percentile.lower.threshold=10.0
-      proposal.expiration.ms=60000
-      max.replicas.per.broker=10000
-      num.proposal.precompute.threads=1
-      num.concurrent.partition.movements.per.broker=10
-      execution.progress.check.interval.ms=10000
-      anomaly.notifier.class=com.linkedin.kafka.cruisecontrol.detector.notifier.SelfHealingNotifier
-      metric.anomaly.finder.class=com.linkedin.kafka.cruisecontrol.detector.KafkaMetricAnomalyFinder
-      anomaly.detection.interval.ms=10000
-      anomaly.detection.goals=com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkInboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.NetworkOutboundCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.CpuCapacityGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaDistributionGoal,com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal
-      metric.anomaly.analyzer.metrics=BROKER_PRODUCE_LOCAL_TIME_MS_MAX,BROKER_PRODUCE_LOCAL_TIME_MS_MEAN,BROKER_CONSUMER_FETCH_LOCAL_TIME_MS_MAX,BROKER_CONSUMER_FETCH_LOCAL_TIME_MS_MEAN,BROKER_FOLLOWER_FETCH_LOCAL_TIME_MS_MAX,BROKER_FOLLOWER_FETCH_LOCAL_TIME_MS_MEAN,BROKER_LOG_FLUSH_TIME_MS_MAX,BROKER_LOG_FLUSH_TIME_MS_MEAN
-      self.healing.enabled=true
-      self.healing.broker.failure.enabled=true
-      self.healing.goal.violation.enabled=true
-      self.healing.metric.anomaly.enabled=true
-      webserver.http.port=8090
-      webserver.http.address=0.0.0.0
-      webserver.http.cors.enabled=false
-      webserver.http.cors.origin=http://localhost:8090/
-      webserver.http.cors.allowmethods=OPTIONS,GET,POST
-      webserver.http.cors.exposeheaders=User-Task-ID
-      webserver.api.urlprefix=/kafkacruisecontrol/*
-      webserver.ui.diskpath=./cruise-control-ui/dist/
-      webserver.ui.urlprefix=/*
-      webserver.request.maxBlockTimeMs=10000
-      webserver.session.maxExpiryTimeMs=60000
-      webserver.session.path=/
-      webserver.accesslog.enabled=true
-      webserver.accesslog.path=access.log
-      webserver.accesslog.retention.days=14
-EOF
+cd $TUTORIAL_FILES
+kubectl create -n kafka -f simplekafkacluster.yaml
 ```
 
 ### Monitor Cluster Deployment
@@ -206,49 +61,33 @@ pod/kafka-cruisecontrol-xyz789          1/1     Running   0          6m
 
 ## 2. Configure Monitoring
 
-### Create Prometheus ServiceMonitor
+### Create the ServiceMonitors
 
-Create monitoring configuration for Prometheus to scrape Kafka metrics:
+The ServiceMonitors tell Prometheus to collect the metrics of Kafka, Cruise Control, and ZooKeeper. They also add labels such as `kafka_cr` and `brokerId`, which the dashboard needs:
 
 ```bash
-# Create a ServiceMonitor for Kafka metrics.
-kubectl apply -n kafka -f - <<EOF
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: kafka-servicemonitor
-  namespace: kafka
-  labels:
-    app: kafka
-    release: monitoring
-spec:
-  selector:
-    matchLabels:
-      app: kafka
-      kafka_cr: kafka
-  endpoints:
-  - port: metrics
-    interval: 30s
-    path: /metrics
----
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: kafka-cruisecontrol-servicemonitor
-  namespace: kafka
-  labels:
-    app: cruisecontrol
-    release: monitoring
-spec:
-  selector:
-    matchLabels:
-      app: cruisecontrol
-      kafka_cr: kafka
-  endpoints:
-  - port: metrics
-    interval: 30s
-    path: /metrics
-EOF
+cd $TUTORIAL_FILES
+
+kubectl apply -n kafka -f kafkacluster-prometheus-monitoring.yaml
+kubectl apply -n zookeeper -f zookeeper-prometheus-monitoring.yaml
+```
+
+### Install KMinion {#kminion}
+
+[Adobe KMinion](https://github.com/adobe/kminion) reads the lag of consumer groups and the size of topics from the Kafka API. The dashboard uses its metrics. Install it when all brokers are ready:
+
+```bash
+helm install kminion oci://ghcr.io/adobe/helm-charts/kminion \
+  --namespace kafka \
+  --version 2.4.2-adobe-20261212 \
+  -f kminion-values.yaml \
+  --wait --timeout 180s
+```
+
+After about a minute, Prometheus shows `1` for `kminion_exporter_up`:
+
+```bash
+kubectl get --raw '/api/v1/namespaces/default/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=kminion_exporter_up' | jq .
 ```
 
 ### Create AlertManager Rules
@@ -263,7 +102,7 @@ kubectl apply -n kafka -f - <<EOF
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
-  name: kafka-alerts
+  name: kafka-diagnostic-alerts
   namespace: kafka
   labels:
     app: kafka
@@ -310,17 +149,22 @@ spec:
 EOF
 ```
 
-## 3. Load Grafana Dashboard
+## 3. Load the Grafana Dashboards
 
-The [Kafka Looking Glass dashboard]({{< relref "/docs/monitoring/grafana-dashboards" >}}) shows the health and the performance of the cluster. Load it into a `ConfigMap`, which Grafana finds by its label:
+Load the [Grafana dashboards]({{< relref "/docs/monitoring/grafana-dashboards" >}}) as a `ConfigMap`, which Grafana finds by its label:
 
 ```bash
-curl -LO https://opensource.adobe.com/koperator/docs/monitoring/grafana-dashboards/kafka-looking-glass.json
-
-kubectl create configmap kafka-looking-glass-dashboard -n default \
-  --from-file=kafka-looking-glass.json
-kubectl label configmap kafka-looking-glass-dashboard -n default grafana_dashboard=1
+cd $TUTORIAL_FILES/../../monitoring/grafana-dashboards
+kubectl create configmap kafka-dashboards -n default \
+  --from-file=kafka-looking-glass.json \
+  --from-file=kafka-topic.json \
+  --from-file=kafka-consumers.json
+kubectl label configmap kafka-dashboards -n default grafana_dashboard=1
 ```
+
+- Kafka Looking Glass shows the health and the performance of the cluster. The panels for Envoy and an authorizer show `Not configured`, because this tutorial does not install them.
+- Kafka Topic shows one topic in detail.
+- Kafka Consumers shows the lag and the rate of a consumer group. It stays empty until a group reads messages.
 
 ## 4. Verify Deployment
 
@@ -341,10 +185,10 @@ kubectl get pv,pvc -n kafka
 
 ```bash
 # Port forward to Cruise Control (in a separate terminal)
-kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 8090:8090 &
+kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 18090:8090 &
 
 # Check Cruise Control status (optional)
-curl -s 'http://localhost:8090/kafkacruisecontrol/state?json=true' | jq .
+curl -s 'http://localhost:18090/kafkacruisecontrol/state?json=true' | jq .
 ```
 
 ### Verify Monitoring Integration

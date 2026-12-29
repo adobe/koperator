@@ -4,7 +4,7 @@ shorttitle: E2E Tutorial
 weight: 990
 ---
 
-Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch.
+Inspired by Kelsey Hightower's [kubernetes-the-hard-way](https://github.com/kelseyhightower/kubernetes-the-hard-way), this comprehensive tutorial walks you through setting up a complete Kafka environment on Kubernetes using the Koperator from scratch. The manifests and the tests are in [e2e-tutorial/files](https://github.com/adobe/koperator/tree/gh-pages/content/docs/e2e-tutorial/files), which you download in the first section.
 
 ## What You'll Learn
 
@@ -46,49 +46,14 @@ This tutorial is organized into the following sections:
 5. **[Kafka Cluster Deployment]({{< relref "kafka-deployment.md" >}})** - Deploy and configure a Kafka cluster with monitoring
 6. **[Testing and Validation]({{< relref "testing.md" >}})** - Create topics, run producers/consumers, and performance tests
 7. **[Disaster Recovery Scenarios]({{< relref "disaster-recovery.md" >}})** - Test failure scenarios and recovery procedures
-8. **[Troubleshooting]({{< relref "troubleshooting.md" >}})** - Common issues and debugging techniques
+8. **[Scale with Alerts]({{< relref "autoscaling.md" >}})** - Let alerts add and remove brokers (optional)
+9. **[Troubleshooting]({{< relref "troubleshooting.md" >}})** - Common issues and debugging techniques
 
 ## Architecture Overview
 
 By the end of this tutorial, you'll have deployed the following architecture:
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Kubernetes Cluster (kind)                    │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   Control Plane │  │    Worker AZ1   │  │    Worker AZ2   │  │
-│  │                 │  │                 │  │                 │  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   Worker AZ3    │  │   Worker AZ1    │  │   Worker AZ2    │  │
-│  │                 │  │                 │  │                 │  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
-├─────────────────────────────────────────────────────────────────┤
-│                        Applications                             │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   Kafka Cluster │  │   ZooKeeper     │  │   Monitoring    │  │
-│  │   (6 brokers)   │  │   (3 nodes)     │  │   Stack         │  │
-│  │                 │  │                 │  │                 │  │
-│  │  ┌─────────────┐│  │  ┌─────────────┐│  │  ┌─────────────┐│  │
-│  │  │ Broker 101  ││  │  │    ZK-0     ││  │  │ Prometheus  ││  │
-│  │  │ Broker 102  ││  │  │    ZK-1     ││  │  │ Grafana     ││  │
-│  │  │ Broker 201  ││  │  │    ZK-2     ││  │  │ AlertMgr    ││  │
-│  │  │ Broker 202  ││  │  └─────────────┘│  │  └─────────────┘│  │
-│  │  │ Broker 301  ││  └─────────────────┘  └─────────────────┘  │
-│  │  │ Broker 302  ││                                            │
-│  │  └─────────────┘│                                            │
-│  └─────────────────┘                                            │
-├─────────────────────────────────────────────────────────────────┤
-│                      Infrastructure                             │
-├─────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  │
-│  │   cert-manager  │  │   Koperator     │  │   Cruise        │  │
-│  │                 │  │                 │  │   Control       │  │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-```
+![Kafka on kind: client traffic, replication across zones, ZooKeeper metadata, and the metrics and alert paths through Prometheus, Grafana, Alertmanager, and Koperator](architecture.svg)
 
 ## Key Features Demonstrated
 
@@ -107,6 +72,8 @@ Plan to spend approximately 2-3 hours completing this tutorial, depending on you
 ## Getting Started
 
 Ready to begin? Start with the [Prerequisites and Setup]({{< relref "prerequisites.md" >}}) section.
+
+To let an AI agent run the tutorial, give it [AGENTS.md](https://github.com/adobe/koperator/blob/gh-pages/content/docs/e2e-tutorial/AGENTS.md).
 
 ---
 

@@ -3,8 +3,6 @@ title: Troubleshooting Guide
 weight: 80
 ---
 
-# Troubleshooting Guide
-
 This section provides comprehensive troubleshooting guidance for common issues you might encounter during the Kafka deployment and operation. It includes diagnostic commands, common error patterns, and resolution strategies.
 
 ## Overview
@@ -217,12 +215,15 @@ kubectl exec -n kafka $BROKER_POD -c kafka -- bash -c 'jstat -gc $(pidof java)'
 
 **Performance Tuning:**
 ```bash
+# The brokers have three groups: rack1, rack2, and rack3. These examples change
+# rack1, so change the other groups in the same way.
+
 # 1. Increase broker resources
 kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
-      "default": {
+      "rack1": {
         "resourceRequirements": {
           "requests": {
             "cpu": "2",
@@ -243,7 +244,7 @@ kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
-      "default": {
+      "rack1": {
         "kafkaHeapOpts": "-Xmx4G -Xms4G"
       }
     }
@@ -258,7 +259,7 @@ kubectl patch kafkacluster kafka --type='merge' -p='
 # Check disk usage in broker pods
 for pod in $(kubectl get pods -l app=kafka -o jsonpath='{.items[*].metadata.name}'); do
   echo "=== $pod ==="
-  kubectl exec $pod -- df -h /kafka-logs
+  kubectl exec $pod -- df -h /kafka-logs1
 done
 
 # Check PVC usage
@@ -269,15 +270,16 @@ kubectl get pvc | grep kafka
 ```bash
 # 1. If the storage class supports expansion, increase the size of the volumes
 #    in the storageConfigs of the KafkaCluster. The operator changes the PVCs.
+#    The storage of kind does not support this.
 kubectl edit kafkacluster kafka
 
-# 2. Configure log retention
+# 2. Keep the data for a shorter time, for example one day. Change rack2 and rack3 too.
 kubectl patch kafkacluster kafka --type='merge' -p='
 {
   "spec": {
     "brokerConfigGroups": {
-      "default": {
-        "config": "log.retention.ms=604800000\nlog.segment.bytes=1073741824\n"
+      "rack1": {
+        "config": "log.retention.ms=86400000\nlog.segment.bytes=536870912\n"
       }
     }
   }
@@ -304,30 +306,16 @@ curl -s localhost:9020/metrics | head -10
 
 **Solutions:**
 ```bash
-# 1. Recreate ServiceMonitor
-kubectl delete servicemonitor kafka-servicemonitor -n kafka
-kubectl apply -n kafka -f - <<EOF
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: kafka-servicemonitor
-  namespace: kafka
-  labels:
-    app: kafka
-    release: monitoring
-spec:
-  selector:
-    matchLabels:
-      app: kafka
-  endpoints:
-  - port: metrics
-    interval: 30s
-    path: /metrics
-EOF
+# 1. Recreate the ServiceMonitors
+cd $TUTORIAL_FILES
+kubectl apply -n kafka -f kafkacluster-prometheus-monitoring.yaml
+kubectl apply -n zookeeper -f zookeeper-prometheus-monitoring.yaml
 
 # 2. Check Prometheus configuration
 kubectl get prometheus -n default -o yaml | grep -A 10 serviceMonitorSelector
 ```
+
+In kind, the targets of the controller manager, the scheduler, etcd, and kube-proxy are always down, because they listen only on the loopback address. Kafka monitoring does not need them.
 
 ### Issue: Grafana Dashboard Not Loading
 
@@ -349,8 +337,8 @@ kubectl logs -n default -l app.kubernetes.io/name=grafana
 kubectl rollout restart deployment monitoring-grafana -n default
 
 # 2. Recreate dashboard ConfigMap
-kubectl delete configmap kafka-looking-glass-dashboard -n default
-# Then recreate using the configuration from the deployment section
+kubectl delete configmap kafka-dashboards -n default
+# Then create it again with the commands from "Load the Grafana Dashboards"
 ```
 
 ## 6. Operator Issues
@@ -387,8 +375,21 @@ kubectl get crd kafkaclusters.kafka.banzaicloud.io -o yaml | grep version
 # Check disk usage
 kubectl exec -n kafka $BROKER_POD -- df -h
 
-# Do not delete files under /kafka-logs by hand: Kafka can lose data or stop.
+# Do not delete files under /kafka-logs1 by hand: Kafka can lose data or stop.
 # Increase the size of the volume or shorten the retention, see "Disk Space Problems".
+```
+
+### Error: "content digest ... not found"
+
+`kind load docker-image` can show this error when Docker tries to export an image for more than one CPU architecture. Pull the image for one architecture only, and load it again:
+
+```bash
+image=ghcr.io/adobe/kminion:2.4.2-adobe-20261212
+platform=linux/arm64  # linux/amd64 for Intel and AMD
+digest=$(docker image inspect --platform "$platform" --format '{{.Descriptor.Digest}}' "$image")
+docker pull --platform "$platform" "${image%:*}@$digest"
+docker tag "${image%:*}@$digest" "$image"
+kind load docker-image --name kafka "$image"
 ```
 
 ### Error: "Connection refused"
@@ -442,8 +443,8 @@ function start_monitoring() {
     echo "AlertManager: http://localhost:9093"
     
     # Cruise Control
-    kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 8090:8090 &
-    echo "Cruise Control: http://localhost:8090"
+    kubectl port-forward -n kafka svc/kafka-cruisecontrol-svc 18090:8090 &
+    echo "Cruise Control: http://localhost:18090"
     
     echo "All monitoring tools are now accessible!"
 }

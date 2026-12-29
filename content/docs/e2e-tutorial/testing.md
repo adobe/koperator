@@ -3,8 +3,6 @@ title: Testing and Validation
 weight: 60
 ---
 
-# Testing and Validation
-
 In this section, you'll thoroughly test your Kafka cluster deployment by creating topics, running producers and consumers, and performing performance tests. This validates that your cluster is working correctly and can handle production workloads.
 
 ## Overview
@@ -73,8 +71,12 @@ kubectl run kafka-topics --rm -i --tty=true \
   --bootstrap-server kafka-headless:29092 \
   --topic perf_topic \
   --replica-assignment 101:201:301,102:202:302,101:201:301,102:202:302,101:201:301,102:202:302,101:201:301,102:202:302,101:201:301,102:202:302,101:201:301,102:202:302 \
+  --config retention.bytes=33554432 \
+  --config segment.bytes=16777216 \
   --create
 ```
+
+The two `--config` lines keep the topic small enough for volumes of 1 GiB. Kafka keeps about 50 MB for each partition, and each broker holds 6 partitions of this topic.
 
 ### Describe the Topic
 
@@ -161,7 +163,7 @@ kubectl delete pod kafka-consumer --ignore-not-found=true
 
 ### Producer Performance Test
 
-Run a high-throughput producer test:
+The test writes 600 MB in 5 minutes, which is 300 MB on each broker. Kafka deletes old data only every 5 minutes, so more data or a higher `--throughput` can fill volumes of 1 GiB. For a bigger test, create the cluster with larger volumes.
 
 ```bash
 # Start producer performance test
@@ -172,8 +174,8 @@ kubectl run kafka-producer-perf \
   --producer-props bootstrap.servers=kafka-headless:29092 acks=all \
   --topic perf_topic \
   --record-size 1000 \
-  --throughput 29000 \
-  --num-records 2110000
+  --throughput 2000 \
+  --num-records 600000
 
 # Show the results
 kubectl logs -f kafka-producer-perf
@@ -181,8 +183,8 @@ kubectl logs -f kafka-producer-perf
 
 **Expected output:**
 ```
-100000 records sent, 28500.0 records/sec (27.18 MB/sec), 2.1 ms avg latency, 45 ms max latency.
-200000 records sent, 29000.0 records/sec (27.66 MB/sec), 1.8 ms avg latency, 38 ms max latency.
+10002 records sent, 2000.0 records/sec (1.91 MB/sec), ... ms avg latency, ... ms max latency.
+10005 records sent, 2000.6 records/sec (1.91 MB/sec), ... ms avg latency, ... ms max latency.
 ...
 ```
 
@@ -287,6 +289,17 @@ You assigned the replicas of `perf_topic` by hand, so this topic shows only that
 
 ## 7. Advanced Testing
 
+### Run the Smoke Test
+
+The smoke test checks the whole path: Koperator creates a topic, 100 records are written and read again, and KMinion reports the right lag. It needs the ServiceMonitors and [KMinion]({{< relref "kafka-deployment.md#kminion" >}}), and removes its own topic, consumer groups, and pod:
+
+```bash
+cd $TUTORIAL_FILES
+python3 -B tests/smoke_kafka.py
+```
+
+If the cluster runs in a Colima profile that is not your current Docker context, set `DOCKER_CONTEXT`, for example `DOCKER_CONTEXT=colima-kafka`.
+
 ### Test Topic Creation via CRD
 
 Create a topic using Kubernetes CRD:
@@ -304,7 +317,7 @@ spec:
     name: kafka
   name: test-topic-crd
   partitions: 6
-  replicationFactor: 2
+  replicationFactor: 3
   config:
     "retention.ms": "604800000"
     "cleanup.policy": "delete"

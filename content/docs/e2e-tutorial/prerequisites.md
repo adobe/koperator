@@ -3,8 +3,6 @@ title: Prerequisites and Setup
 weight: 10
 ---
 
-# Prerequisites and Setup
-
 Before starting this tutorial, you need to install several tools and prepare your development environment. This section will guide you through setting up everything required for the Kafka on Kubernetes deployment.
 
 ## System Requirements
@@ -116,20 +114,23 @@ kubectl version --client
 
 kind is a tool for running local Kubernetes clusters using Docker containers.
 
-#### All Platforms
+#### Linux and macOS
 
 ```bash
-# For Linux
-curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
+# Select the binary for your system: Linux or macOS, Intel or ARM
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  arm64|aarch64) arch=arm64 ;;
+esac
+curl -fLo ./kind "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-${os}-${arch}"
 chmod +x ./kind
 sudo mv ./kind /usr/local/bin/kind
+```
 
-# For macOS
-curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-darwin-amd64
-chmod +x ./kind
-sudo mv ./kind /usr/local/bin/kind
+#### Windows (in PowerShell)
 
-# For Windows (in PowerShell)
+```powershell
 curl.exe -Lo kind-windows-amd64.exe https://kind.sigs.k8s.io/dl/v0.33.0/kind-windows-amd64
 Move-Item .\kind-windows-amd64.exe c:\some-dir-in-your-PATH\kind.exe
 ```
@@ -148,7 +149,7 @@ kind version
 
 ### 4. Helm
 
-Helm is the package manager for Kubernetes.
+Helm is the package manager for Kubernetes. This tutorial uses Helm 4.
 
 #### macOS (using Homebrew)
 
@@ -160,7 +161,7 @@ brew install helm
 
 ```bash
 # Download and install
-curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash
 ```
 
 #### Windows (using Chocolatey)
@@ -201,6 +202,24 @@ Download and install from [https://git-scm.com/download/win](https://git-scm.com
 git --version
 ```
 
+### 6. jq, yq, and Python
+
+Some commands use `jq`. The smoke test needs Python 3 and [yq](https://github.com/mikefarah/yq) v4.
+
+#### macOS (using Homebrew)
+
+```bash
+brew install jq yq python
+```
+
+#### Linux (Ubuntu/Debian)
+
+```bash
+sudo apt-get install -y jq python3
+```
+
+Install `yq` from its [releases](https://github.com/mikefarah/yq/releases). The `yq` package of Ubuntu and Debian is a different tool.
+
 ## Environment Setup
 
 ### 1. Create Working Directory
@@ -219,12 +238,14 @@ Set up some useful environment variables:
 ```bash
 # Export variables for the session
 export TUTORIAL_DIR=~/kafka-k8s-tutorial
+export TUTORIAL_FILES=$TUTORIAL_DIR/koperator-docs/content/docs/e2e-tutorial/files
 export KAFKA_NAMESPACE=kafka
 export ZOOKEEPER_NAMESPACE=zookeeper
 export MONITORING_NAMESPACE=default
 
 # Make them persistent (add to your shell profile)
 echo "export TUTORIAL_DIR=~/kafka-k8s-tutorial" >> ~/.bashrc
+echo "export TUTORIAL_FILES=$TUTORIAL_FILES" >> ~/.bashrc
 echo "export KAFKA_NAMESPACE=kafka" >> ~/.bashrc
 echo "export ZOOKEEPER_NAMESPACE=zookeeper" >> ~/.bashrc
 echo "export MONITORING_NAMESPACE=default" >> ~/.bashrc
@@ -252,12 +273,12 @@ docker system df
 
 ### 4. Download Tutorial Resources
 
-Clone the reference repository for configuration files:
+The manifests and the tests are in the source of this website. The next sections use them from `$TUTORIAL_FILES`:
 
 ```bash
 cd $TUTORIAL_DIR
-git clone https://github.com/amuraru/k8s-kafka-the-hard-way.git
-cd k8s-kafka-the-hard-way
+git clone --depth 1 --branch gh-pages https://github.com/adobe/koperator.git koperator-docs
+ls $TUTORIAL_FILES
 ```
 
 ## Verification Checklist
