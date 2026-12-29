@@ -63,6 +63,7 @@ func testConfigChangeWithDiskRemoval() bool {
 	return ginkgo.When("Config change + disk removal in one patch: cluster reconciles correctly", func() {
 		var kubectlOptions k8s.KubectlOptions
 		var err error
+		var keptPVCs []string
 
 		ginkgo.It("Acquiring K8s config and context", func() {
 			kubectlOptions, err = kubectlOptionsForCurrentContext()
@@ -71,6 +72,7 @@ func testConfigChangeWithDiskRemoval() bool {
 		})
 
 		ginkgo.It("Patching the KafkaCluster to change broker config AND remove a disk", func() {
+			keptPVCs = pvcsOfOtherDisks(kubectlOptions, configChangeRemovedMountPath)
 			ginkgo.By(fmt.Sprintf("Patching spec.readOnlyConfig (%s) and dropping storageConfig %s in one merge patch",
 				configChangeProperty, configChangeRemovedMountPath))
 			// Change both fields in a single targeted patch (not a whole-manifest re-apply, which can
@@ -87,7 +89,7 @@ func testConfigChangeWithDiskRemoval() bool {
 			}, configChangeDiskRemovalTimeout, configChangeDiskRemovalPollInterval).Should(gomega.BeTrue())
 		})
 
-		ginkgo.It("Waiting for disk removal and PVC cleanup (log.dirs excludes removed path)", func() {
+		ginkgo.It("Waiting until the brokers no longer use the removed disk", func() {
 			ginkgo.By("Waiting until broker ConfigMaps' log.dirs no longer contain the removed path")
 			gomega.Eventually(context.Background(), func() (bool, error) {
 				return brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, configChangeRemovedLogDirPath)
@@ -120,6 +122,10 @@ func testConfigChangeWithDiskRemoval() bool {
 			exclude, err := brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, configChangeRemovedLogDirPath)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(exclude).To(gomega.BeTrue(), "broker log.dirs must not contain removed path %s", configChangeRemovedLogDirPath)
+		})
+
+		ginkgo.It("Asserting only the PVCs of the removed disk are deleted", func() {
+			requireOnlyPVCs(kubectlOptions, keptPVCs)
 		})
 	})
 }
