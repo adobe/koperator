@@ -49,7 +49,7 @@ func patchKafkaClusterBrokers(kubectlOptions k8s.KubectlOptions, clusterName str
 	}
 
 	mergePatch, err := json.Marshal(map[string]any{
-		"spec": map[string]any{
+		specKey: map[string]any{
 			"brokers": mutate(current.Spec.Brokers),
 		},
 	})
@@ -116,7 +116,7 @@ func patchKafkaClusterStorageConfigs(kubectlOptions k8s.KubectlOptions, clusterN
 	// spec.brokerConfigGroups[groupName].storageConfigs swaps the storage list without
 	// touching any other field of the group or the cluster.
 	mergePatch, err := json.Marshal(map[string]any{
-		"spec": map[string]any{
+		specKey: map[string]any{
 			"brokerConfigGroups": map[string]any{
 				groupName: map[string]any{
 					"storageConfigs": mutate(group.StorageConfigs),
@@ -208,7 +208,7 @@ func patchKafkaClusterReadOnlyConfigAndRemoveDisks(kubectlOptions k8s.KubectlOpt
 	// spec.readOnlyConfig and spec.brokerConfigGroups[groupName].storageConfigs changes exactly those
 	// two fields and nothing else.
 	mergePatch, err := json.Marshal(map[string]any{
-		"spec": map[string]any{
+		specKey: map[string]any{
 			"readOnlyConfig": readOnlyConfig.String(),
 			"brokerConfigGroups": map[string]any{
 				groupName: map[string]any{

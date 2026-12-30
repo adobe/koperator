@@ -103,7 +103,7 @@ func snapshotCluster(snapshottedInfo *clusterSnapshot) bool { //nolint:unparam /
 		ginkgo.When("Snapshotting objects", func() {
 			ginkgo.It("Recording cluster-scoped resource objects", func() {
 				ginkgo.By(fmt.Sprintf("Getting cluster-scoped resources %v as json", clusterResourceNames))
-				output, err := getK8sResourcesQuiet(kubectlOptions, clusterResourceNames, "", "", "--output=json")
+				output, err := getK8sResourcesQuiet(kubectlOptions, clusterResourceNames, "", "--output=json")
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 				ginkgo.By(fmt.Sprintf("Unmarshalling cluster-scoped resources %v from json", clusterResourceNames))
@@ -126,7 +126,7 @@ func snapshotCluster(snapshottedInfo *clusterSnapshot) bool { //nolint:unparam /
 					kubectlOptions.Namespace = ns
 
 					ginkgo.By(fmt.Sprintf("Getting namespaced resources %v as json for namespace %s", namespacedResourceNames, ns))
-					output, err := getK8sResourcesQuiet(kubectlOptions, namespacedResourceNames, "", "", "--output=json")
+					output, err := getK8sResourcesQuiet(kubectlOptions, namespacedResourceNames, "", "--output=json")
 					gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 					ginkgo.By(fmt.Sprintf("Unmarshalling namespaced resources %v from json for namespace %s", namespacedResourceNames, ns))

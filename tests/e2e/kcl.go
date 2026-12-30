@@ -95,7 +95,7 @@ func kclPodOverrides(args []string, tlsSecretName string, withStdin bool) (strin
 		"apiVersion": "v1",
 		"kind":       "Pod",
 		"metadata":   metav1.ObjectMeta{},
-		"spec":       podSpec,
+		specKey:      podSpec,
 	}
 
 	rawOverrides, err := json.Marshal(overrides)
@@ -230,7 +230,7 @@ func waitKclPodTerminated(kubectlOptions k8s.KubectlOptions, podName string) (st
 
 // kclPodPhaseArgs builds the kubectl invocation that reads a kcl pod's current phase.
 func kclPodPhaseArgs(kubectlOptions k8s.KubectlOptions, podName string) []string {
-	args := []string{"get", podsResource, podName, "-o", "jsonpath={.status.phase}"}
+	args := []string{getAction, podsResource, podName, "-o", "jsonpath={.status.phase}"}
 
 	if kubectlOptions.ContextName != "" {
 		args = append(args, "--context", kubectlOptions.ContextName)

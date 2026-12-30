@@ -235,7 +235,6 @@ func cruiseControlCapacityBrokerIDs(kubectlOptions k8s.KubectlOptions) ([]string
 	lines, err := getK8sResourcesQuiet(kubectlOptions,
 		[]string{configMapsResource},
 		v1beta1.KafkaCRLabelKey+"="+kafkaClusterName+",app=cruisecontrol",
-		"",
 		"-o", "jsonpath={range .items[*]}{.data.capacity\\.json}{end}",
 	)
 	if err != nil {
@@ -274,7 +273,6 @@ func runningCruiseControlPodHasCurrentCapacityHash(kubectlOptions k8s.KubectlOpt
 	cmLines, err := getK8sResourcesQuiet(kubectlOptions,
 		[]string{configMapsResource},
 		ccSelector,
-		"",
 		"-o", "jsonpath={range .items[*]}{.data.capacity\\.json}{end}",
 	)
 	if err != nil {
@@ -289,7 +287,6 @@ func runningCruiseControlPodHasCurrentCapacityHash(kubectlOptions k8s.KubectlOpt
 	podLines, err := getK8sResources(kubectlOptions,
 		[]string{podsResource},
 		ccSelector,
-		"",
 		"--field-selector=status.phase=Running",
 		"-o", "jsonpath={range .items[*]}{.metadata.annotations.cruiseControlCapacity\\.json}{'\\n'}{end}",
 	)

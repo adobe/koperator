@@ -169,7 +169,7 @@ func (b kafkaAdminBroker) run(ctx context.Context, command string, args ...strin
 	b.options.Logger = logger.Discard // the tools print hundreds of lines
 	// The tools inherit the broker's JVM options, including its bound JMX ports.
 	return k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), ctx, &b.options, append([]string{
-		"exec", b.pod, "-c", "kafka", "--", "env", "KAFKA_JVM_PERFORMANCE_OPTS=",
+		"exec", b.pod, "-c", kafkaContainerName, "--", "env", "KAFKA_JVM_PERFORMANCE_OPTS=",
 		"/opt/kafka/bin/kafka-" + command + ".sh", "--bootstrap-server", "localhost:29092",
 	}, args...)...)
 }

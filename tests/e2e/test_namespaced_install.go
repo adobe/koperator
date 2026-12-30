@@ -122,7 +122,7 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 			}
 			before := uids()
 			config := kubectl(admin, "get", kafkaKind, kafkaClusterName, "-o", "jsonpath={.spec.readOnlyConfig}")
-			patch, err := json.Marshal(map[string]any{"spec": map[string]any{
+			patch, err := json.Marshal(map[string]any{specKey: map[string]any{
 				"readOnlyConfig": config + "\nauto.leader.rebalance.enable=true\n",
 			}})
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())

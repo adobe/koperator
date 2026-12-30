@@ -42,7 +42,7 @@ func testBrokerRecovery(brokerID string) {
 
 		ginkgo.By("killing the Kafka process without deleting the Pod or changing the KafkaCluster")
 		output, err := k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), ctx, &options,
-			"exec", broker.Name, "-c", "kafka", "--", "sh", "-c", `kill -KILL "$(pidof java)"`)
+			"exec", broker.Name, "-c", kafkaContainerName, "--", "sh", "-c", `kill -KILL "$(pidof java)"`)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "%s", output)
 
 		ginkgo.By("waiting for the operator to replace the failed Pod promptly")

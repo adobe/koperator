@@ -41,6 +41,8 @@ const (
 	kafkaTopicKind        = "kafkatopics.kafka.banzaicloud.io"
 	kafkaUserKind         = "kafkausers.kafka.banzaicloud.io"
 	kafkaClusterName      = "kafka"
+	kafkaContainerName    = "kafka"
+	kafkaNamespace        = "kafka"
 	kafkaUserName         = "test-user"
 	kafkaCRLabelKey       = v1beta1.KafkaCRLabelKey
 	testExternalTopicName = "topic-test-external"
@@ -111,6 +113,7 @@ const (
 	installAction = "install"
 	nameKey       = "name"
 	getAction     = "get"
+	specKey       = "spec"
 
 	// Template parameter keys.
 	nameField      = "Name"

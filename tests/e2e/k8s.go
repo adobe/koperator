@@ -599,9 +599,9 @@ func getK8sResources(kubectlOptions k8s.KubectlOptions, resourceKind []string, s
 // getK8sResourcesQuiet gets the specified K8S resources without verbose logging
 // This is similar to getK8sResources but suppresses terratest's internal logging
 // to avoid printing large JSON outputs during snapshotting operations.
-func getK8sResourcesQuiet(kubectlOptions k8s.KubectlOptions, resourceKind []string, selector string, names string, extraArgs ...string) ([]string, error) {
+func getK8sResourcesQuiet(kubectlOptions k8s.KubectlOptions, resourceKind []string, selector string, extraArgs ...string) ([]string, error) {
 	args := []string{getAction, strings.Join(resourceKind, ",")}
-	_, args = kubectlArgExtender(args, "", selector, names, kubectlOptions.Namespace, extraArgs)
+	_, args = kubectlArgExtender(args, "", selector, "", kubectlOptions.Namespace, extraArgs)
 
 	// Execute kubectl directly without terratest's logging to avoid JSON output pollution
 	output, err := runKubectlSilent(kubectlOptions, args...)

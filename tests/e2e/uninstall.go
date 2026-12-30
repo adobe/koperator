@@ -226,7 +226,6 @@ func requireHelmManagedResourcesRemoved(kubectlOptions k8s.KubectlOptions, crdRe
 		return getK8sResourcesQuiet(kubectlOptions,
 			availableResourceKinds,
 			selector,
-			"",
 			kubectlArgGoTemplateKindNameNamespace,
 			"--all-namespaces")
 	}, defaultDeletionTimeout, waitResourceConditionRetryInterval).Should(gomega.BeEmpty(),
