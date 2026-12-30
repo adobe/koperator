@@ -119,6 +119,12 @@ func supportedMinors(data []byte, now time.Time) ([]string, error) {
 	return result, nil
 }
 
+// boundaryMinors returns the minors to test: the oldest one, and the one before
+// the newest, because Kind and envtest need some time to publish a new minor.
+func boundaryMinors(minors []string) []string {
+	return []string{minors[0], minors[max(len(minors)-2, 0)]}
+}
+
 func selectVersion(minor string, kindTags []string, releases map[string]map[string]asset) (string, error) {
 	var candidates []string
 	for _, tag := range kindTags {
@@ -245,7 +251,7 @@ func (f fetcher) discover(ctx context.Context, now time.Time) (targets, error) {
 		return targets{}, err
 	}
 	selected := make([]string, 0, 2)
-	for _, minor := range []string{minors[0], minors[len(minors)-1]} {
+	for _, minor := range boundaryMinors(minors) {
 		tags, err := f.kindTags(ctx, minor)
 		if err != nil {
 			return targets{}, err
