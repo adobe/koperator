@@ -65,7 +65,7 @@ func renderFiles(root string, pins targets) (map[string][]byte, error) {
 		"Koperator requires **Kubernetes %s or newer** and tracks upstream-maintained minor releases. "+
 			"CI tests %s and %s using envtest and Kind. "+
 			"Pins live in [config/kubernetes-versions.env](config/kubernetes-versions.env); "+
-			"the weekly dependency updater selects the oldest/newest supported minors and the newest patches available for both test tools. "+
+			"the weekly dependency updater selects the oldest supported minor and the one before the newest (Kind and envtest need time to publish a new one), each with the newest patch available for both test tools. "+
 			"Kubernetes client-library versions do not change this policy.", floor, pins.Minimum, pins.Latest)
 	chartDocs := []replacement{
 		{`(?m)^- Kubernetes [0-9.]+\+$`, "- Kubernetes " + floor + "+"},

@@ -46,6 +46,17 @@ func TestSupportedMinors(t *testing.T) {
 	}
 }
 
+func TestBoundaryMinorsSkipTheNewest(t *testing.T) {
+	for _, tc := range []struct{ minors, want []string }{
+		{[]string{"1.35", "1.36", "1.37", "1.38"}, []string{"1.35", "1.37"}},
+		{[]string{"1.38"}, []string{"1.38", "1.38"}},
+	} {
+		if got := boundaryMinors(tc.minors); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("boundaryMinors(%v) = %v, want %v", tc.minors, got, tc.want)
+		}
+	}
+}
+
 func TestSelectVersionRequiresCommonStableAssets(t *testing.T) {
 	releases := map[string]map[string]asset{}
 	for _, version := range []string{"1.35.0", "1.35.9", "1.35.10", "1.35.11", "1.35.12-rc.1", "1.36.0"} {

@@ -64,7 +64,7 @@ This quick start guide will walk you through the process of deploying Koperator 
 
 ### Kubernetes support
 
-Koperator requires **Kubernetes 1.35.0 or newer** and tracks upstream-maintained minor releases. CI tests 1.35.0 and 1.37.0 using envtest and Kind. Pins live in [config/kubernetes-versions.env](config/kubernetes-versions.env); the weekly dependency updater selects the oldest/newest supported minors and the newest patches available for both test tools. Kubernetes client-library versions do not change this policy.
+Koperator requires **Kubernetes 1.35.0 or newer** and tracks upstream-maintained minor releases. CI tests 1.35.0 and 1.37.0 using envtest and Kind. Pins live in [config/kubernetes-versions.env](config/kubernetes-versions.env); the weekly dependency updater selects the oldest supported minor and the one before the newest (Kind and envtest need time to publish a new one), each with the newest patch available for both test tools. Kubernetes client-library versions do not change this policy.
 
 ### Prerequisites
 
