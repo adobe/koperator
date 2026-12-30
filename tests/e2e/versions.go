@@ -28,7 +28,7 @@ const (
 	PrometheusOperatorVersion = "96.10.0" // renovate: datasource=helm depName=kube-prometheus-stack registryUrl=https://prometheus-community.github.io/helm-charts
 
 	// ZookeeperOperatorVersion is the version of zookeeper-operator
-	ZookeeperOperatorVersion = "0.2.15-adobe-20261118" // renovate: datasource=docker depName=ghcr.io/adobe/helm-charts/zookeeper-operator
+	ZookeeperOperatorVersion = "0.2.15-adobe-20261230" // renovate: datasource=docker depName=ghcr.io/adobe/helm-charts/zookeeper-operator
 
 	// KclVersion is the version of the kcl Kafka CLI image used by the internal produce/consume helpers
 	KclVersion = "v0.20.0" // renovate: datasource=docker depName=ghcr.io/twmb/kcl
