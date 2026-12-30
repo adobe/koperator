@@ -331,6 +331,7 @@ release: check-release ## Tag and push a release.
 	git tag -a ${REL_TAG} -m ${RELEASE_MSG}
 	git push origin ${REL_TAG}
 
+# The k8s.io libraries stay on the minor of the latest controller-runtime, which does not build with a newer one.
 define update-module-deps
 	echo "Updating $(1) deps"; \
 	cd $(1); \
@@ -338,6 +339,11 @@ define update-module-deps
 	for m in $$(go list -mod=readonly -m -f '{{ if and (not .Replace) (not .Indirect) (not .Main)}}{{.Path}}{{end}}' all); do \
 		go get -u $$m; \
 	done; \
+	cr_gomod="$$(go mod download -json sigs.k8s.io/controller-runtime@latest | sed -n 's/.*"GoMod": "\(.*\)",/\1/p')"; \
+	k8s_minor="$$(awk '$$1 == "k8s.io/apimachinery" {split($$2, v, "."); print v[1] "." v[2]}' "$$cr_gomod")"; \
+	if [ -z "$$k8s_minor" ]; then echo "Could not determine the Kubernetes libraries of controller-runtime" >&2; exit 1; fi; \
+	k8s_mods="$$(go list -m -f '{{.Path}}' all | awk -v v="$$k8s_minor" '/^k8s\.io\/(api|apiextensions-apiserver|apimachinery|apiserver|client-go|component-base|kms)$$/ {print $$0 "@" v}')"; \
+	if [ -n "$$k8s_mods" ]; then go get $$k8s_mods; fi; \
 	if go list -m k8s.io/api >/dev/null 2>&1 && go list -m k8s.io/kubectl >/dev/null 2>&1; then \
 		api_ver="$$(go list -m -f '{{.Version}}' k8s.io/api)"; \
 		go get k8s.io/kubectl@"$$api_ver" k8s.io/cli-runtime@"$$api_ver"; \
