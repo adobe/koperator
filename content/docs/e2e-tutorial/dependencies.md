@@ -89,7 +89,7 @@ The ZooKeeper operator manages ZooKeeper clusters required by Kafka.
 ```bash
 helm install zookeeper-operator \
   oci://ghcr.io/adobe/helm-charts/zookeeper-operator \
-  --version 0.2.15-adobe-20261228 \
+  --version 0.2.15-adobe-20261230 \
   --namespace=zookeeper \
   --create-namespace
 
