@@ -64,7 +64,7 @@ jobs:
             Update Go dependencies/tooling and the managed Kubernetes test targets.
             Regenerate manifests and derived support documentation. References #386.
 
-            Kubernetes targets follow the oldest/newest upstream-supported minors.
+            Kubernetes targets are the oldest upstream-supported minor and the one before the newest.
             Review any increase to the minimum supported version. CI validation is required.
 
             ## Type of Change
