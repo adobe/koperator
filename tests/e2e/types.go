@@ -18,7 +18,7 @@ package e2e
 import (
 	"fmt"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 )
 
 type dependencyCRDsType struct {

@@ -21,7 +21,7 @@ import (
 	"fmt"
 
 	"emperror.dev/errors"
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	"github.com/twmb/franz-go/pkg/kgo"
 

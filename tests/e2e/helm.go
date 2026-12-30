@@ -27,10 +27,10 @@ import (
 	"strings"
 
 	"emperror.dev/errors"
-	"github.com/gruntwork-io/terratest/modules/helm"
-	http_helper "github.com/gruntwork-io/terratest/modules/http-helper"
-	"github.com/gruntwork-io/terratest/modules/k8s"
-	"github.com/gruntwork-io/terratest/modules/retry"
+	"github.com/gruntwork-io/terratest/modules/core/v2/retry"
+	"github.com/gruntwork-io/terratest/modules/helm/v2"
+	httphelper "github.com/gruntwork-io/terratest/modules/httphelper/v2"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	"sigs.k8s.io/yaml"
 )
@@ -96,7 +96,7 @@ func (helmDescriptor *helmDescriptor) downloadAndInstallRemoteCRDs(kubectlOption
 	)
 
 	crdContent, err := retryDownload("Downloading CRD from "+crdURL, func() (string, error) {
-		status, body, err := http_helper.HTTPGetContextE(ginkgo.GinkgoT(), context.Background(), crdURL, nil)
+		status, body, err := httphelper.HTTPGetContextE(ginkgo.GinkgoT(), context.Background(), crdURL, nil)
 		if err == nil && status != http.StatusOK {
 			err = errors.Errorf("HTTP status %d", status)
 		}

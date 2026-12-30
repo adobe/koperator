@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	properties "github.com/banzaicloud/koperator/properties/pkg"
