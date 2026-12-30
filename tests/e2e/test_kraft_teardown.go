@@ -128,7 +128,7 @@ func originalKRaftPods(ctx context.Context, pods coreclient.PodInterface, cluste
 
 func kafkaContainerStatus(pod *corev1.Pod) *corev1.ContainerStatus {
 	for i := range pod.Status.ContainerStatuses {
-		if pod.Status.ContainerStatuses[i].Name == "kafka" {
+		if pod.Status.ContainerStatuses[i].Name == kafkaContainerName {
 			return &pod.Status.ContainerStatuses[i]
 		}
 	}

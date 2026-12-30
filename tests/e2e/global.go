@@ -63,7 +63,7 @@ var (
 			Repository:   "../../charts/kafka-operator",
 			ChartVersion: LocalVersion,
 			ReleaseName:  "kafka-operator",
-			Namespace:    "kafka",
+			Namespace:    kafkaNamespace,
 			LocalCRDSubpaths: []string{
 				"crds/cruisecontroloperations.yaml",
 				"crds/kafkaclusters.yaml",

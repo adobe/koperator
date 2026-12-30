@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 
@@ -92,7 +92,7 @@ func testConfigChangeWithDiskRemoval() bool {
 		ginkgo.It("Waiting until the brokers no longer use the removed disk", func() {
 			ginkgo.By("Waiting until broker ConfigMaps' log.dirs no longer contain the removed path")
 			gomega.Eventually(context.Background(), func() (bool, error) {
-				return brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, configChangeRemovedLogDirPath)
+				return brokerConfigMapsLogDirsExcludePath(kubectlOptions, configChangeRemovedLogDirPath)
 			}, configChangeDiskRemovalTimeout, configChangeDiskRemovalPollInterval).Should(gomega.BeTrue())
 		})
 
@@ -119,7 +119,7 @@ func testConfigChangeWithDiskRemoval() bool {
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(hasProperty).To(gomega.BeTrue(), "broker config must contain %q after reconcile", configChangeProperty)
 
-			exclude, err := brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, configChangeRemovedLogDirPath)
+			exclude, err := brokerConfigMapsLogDirsExcludePath(kubectlOptions, configChangeRemovedLogDirPath)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(exclude).To(gomega.BeTrue(), "broker log.dirs must not contain removed path %s", configChangeRemovedLogDirPath)
 		})
@@ -150,7 +150,7 @@ func brokerConfigMapsContainProperty(kubectlOptions k8s.KubectlOptions, clusterN
 // the given "key=value" property line (whitespace-trimmed, exact match).
 func brokerConfigMapContainsProperty(kubectlOptions k8s.KubectlOptions, configMapName string, namespace string, property string) (bool, error) {
 	args := []string{
-		"get", "configmap", configMapName,
+		getAction, "configmap", configMapName,
 		"-n", namespace,
 		"-o", fmt.Sprintf("jsonpath={.data.%s}", kafkautils.ConfigPropertyName),
 	}

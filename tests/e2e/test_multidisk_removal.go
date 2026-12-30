@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 
@@ -100,12 +100,12 @@ func testMultiDiskRemoval() bool {
 		ginkgo.It("Waiting until the brokers no longer use the removed disks", func() {
 			ginkgo.By("Waiting until broker ConfigMaps' log.dirs no longer contain the removed path")
 			gomega.Eventually(context.Background(), func() (bool, error) {
-				return brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, removedLogDirPath)
+				return brokerConfigMapsLogDirsExcludePath(kubectlOptions, removedLogDirPath)
 			}, multidiskRemovalTimeout, multidiskRemovalPollInterval).Should(gomega.BeTrue())
 		})
 
 		ginkgo.It("Asserting broker ConfigMaps log.dirs do not contain removed path", func() {
-			exclude, err := brokerConfigMapsLogDirsExcludePath(kubectlOptions, kafkaClusterName, removedLogDirPath)
+			exclude, err := brokerConfigMapsLogDirsExcludePath(kubectlOptions, removedLogDirPath)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(exclude).To(gomega.BeTrue(), "broker log.dirs must not contain removed path %s", removedLogDirPath)
 		})
@@ -160,20 +160,20 @@ func brokerConfigMapsLogDirsIncludePath(kubectlOptions k8s.KubectlOptions, clust
 	return true, nil
 }
 
-// brokerConfigMapsLogDirsExcludePath returns true if all broker ConfigMaps (for the given cluster)
+// brokerConfigMapsLogDirsExcludePath returns true if all broker ConfigMaps (of the Kafka cluster)
 // have log.dirs that do not contain the given path. Returns error if any required ConfigMap is missing
 // or broker-config data cannot be read.
-func brokerConfigMapsLogDirsExcludePath(kubectlOptions k8s.KubectlOptions, clusterName string, path []string) (bool, error) {
+func brokerConfigMapsLogDirsExcludePath(kubectlOptions k8s.KubectlOptions, path []string) (bool, error) {
 	// Brokers 0, 1, 2 from default sample
 	for _, brokerID := range []int{0, 1, 2} {
-		configMapName := fmt.Sprintf(brokerConfigTemplateFormat, clusterName, brokerID)
+		configMapName := fmt.Sprintf(brokerConfigTemplateFormat, kafkaClusterName, brokerID)
 		logDirs, err := getBrokerConfigMapLogDirs(kubectlOptions, configMapName, kubectlOptions.Namespace)
 		if err != nil {
 			return false, err
 		}
 		for _, d := range logDirs {
 			if slices.Contains(path, d) {
-				logRetainedData(kubectlOptions, clusterName)
+				logRetainedData(kubectlOptions, kafkaClusterName)
 				return false, nil
 			}
 		}
@@ -223,7 +223,7 @@ func logRetainedData(kubectlOptions k8s.KubectlOptions, clusterName string) {
 // parsed as a slice of paths (comma-separated in the config).
 func getBrokerConfigMapLogDirs(kubectlOptions k8s.KubectlOptions, configMapName string, namespace string) ([]string, error) {
 	args := []string{
-		"get", "configmap", configMapName,
+		getAction, "configmap", configMapName,
 		"-n", namespace,
 		"-o", fmt.Sprintf("jsonpath={.data.%s}", kafkautils.ConfigPropertyName),
 	}

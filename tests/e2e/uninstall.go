@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 )
@@ -226,7 +226,6 @@ func requireHelmManagedResourcesRemoved(kubectlOptions k8s.KubectlOptions, crdRe
 		return getK8sResourcesQuiet(kubectlOptions,
 			availableResourceKinds,
 			selector,
-			"",
 			kubectlArgGoTemplateKindNameNamespace,
 			"--all-namespaces")
 	}, defaultDeletionTimeout, waitResourceConditionRetryInterval).Should(gomega.BeEmpty(),

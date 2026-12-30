@@ -19,7 +19,7 @@ package e2e
 import (
 	"time"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,7 +42,7 @@ func testBrokerRecovery(brokerID string) {
 
 		ginkgo.By("killing the Kafka process without deleting the Pod or changing the KafkaCluster")
 		output, err := k8s.RunKubectlAndGetOutputContextE(ginkgo.GinkgoT(), ctx, &options,
-			"exec", broker.Name, "-c", "kafka", "--", "sh", "-c", `kill -KILL "$(pidof java)"`)
+			"exec", broker.Name, "-c", kafkaContainerName, "--", "sh", "-c", `kill -KILL "$(pidof java)"`)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "%s", output)
 
 		ginkgo.By("waiting for the operator to replace the failed Pod promptly")

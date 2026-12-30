@@ -1,4 +1,8 @@
 version: "2"
+run:
+  # The e2e tests build only with this tag. Without it, most of tests/e2e is not linted.
+  build-tags:
+    - e2e
 linters:
   default: none
   enable:

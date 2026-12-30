@@ -24,9 +24,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gruntwork-io/terratest/modules/helm"
-	"github.com/gruntwork-io/terratest/modules/k8s"
-	"github.com/gruntwork-io/terratest/modules/logger"
+	"github.com/gruntwork-io/terratest/modules/core/v2/logger"
+	"github.com/gruntwork-io/terratest/modules/helm/v2"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 )
@@ -122,7 +122,7 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 			}
 			before := uids()
 			config := kubectl(admin, "get", kafkaKind, kafkaClusterName, "-o", "jsonpath={.spec.readOnlyConfig}")
-			patch, err := json.Marshal(map[string]any{"spec": map[string]any{
+			patch, err := json.Marshal(map[string]any{specKey: map[string]any{
 				"readOnlyConfig": config + "\nauto.leader.rebalance.enable=true\n",
 			}})
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())

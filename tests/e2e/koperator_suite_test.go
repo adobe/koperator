@@ -18,11 +18,12 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
 
-	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -181,8 +182,9 @@ var _ = ginkgo.BeforeSuite(func() {
 	})
 
 	ginkgo.By("Listing kube-system pods", func() {
-		pods := k8s.ListPods(
+		pods := k8s.ListPodsContext(
 			ginkgo.GinkgoT(),
+			context.Background(),
 			k8s.NewKubectlOptions(kubecontextName, kubeconfigPath, "kube-system"),
 			v1.ListOptions{},
 		)
