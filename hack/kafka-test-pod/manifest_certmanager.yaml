@@ -41,7 +41,10 @@ spec:
     - topicName: test-topic
       accessType: write
 ---
-# A pod containing a producer and consumer using the above credentials
+# A pod containing a producer and consumer using the above credentials.
+# Its image is not published. Build it from the root of the repository and load it into the cluster, for example:
+#   docker build -f hack/kafka-test-pod/Dockerfile -t kafka-test:latest .
+#   kind load docker-image kafka-test:latest
 apiVersion: v1
 kind: Pod
 metadata:
@@ -66,7 +69,7 @@ spec:
 
     # Container reading from topic with the consumer credentials
     - name: consumer
-      image: banzaicloud/kafka-test:latest # renovate: datasource=docker depName=banzaicloud/kafka-test
+      image: kafka-test:latest
       imagePullPolicy: IfNotPresent
       env:
         - name: KAFKA_MODE
@@ -78,7 +81,7 @@ spec:
 
     # Container writing to topic with the producer credentials
     - name: producer
-      image: banzaicloud/kafka-test:latest # renovate: datasource=docker depName=banzaicloud/kafka-test
+      image: kafka-test:latest
       imagePullPolicy: IfNotPresent
       env:
         - name: KAFKA_MODE
