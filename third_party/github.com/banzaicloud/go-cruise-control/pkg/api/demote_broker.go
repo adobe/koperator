@@ -40,6 +40,8 @@ type DemoteBrokerRequest struct {
 	BrokerIDs []int32 `param:"brokerid"`
 	// The upper bound of ongoing leadership movements
 	ConcurrentLeaderMovements int32 `param:"concurrent_leader_movements,omitempty"`
+	// Upper bound of ongoing leadership movements into/out of each broker.
+	BrokerConcurrentLeaderMovements int32 `param:"broker_concurrent_leader_movements,omitempty"`
 	// Whether to dry-run the request or not.
 	DryRun bool `param:"dryrun"`
 	// Whether to allow leader replicas to be moved to recently demoted brokers
@@ -69,8 +71,8 @@ func (s DemoteBrokerRequest) Validate() error {
 		return errors.New("list of brokers must not be empty (BrokerIDs)")
 	}
 
-	if s.ConcurrentLeaderMovements == 0 {
-		return errors.New("number of concurrent leader partition movements must be bigger then 0")
+	if s.ConcurrentLeaderMovements < 0 {
+		return errors.New("number of concurrent leader partition movements must not be negative")
 	}
 
 	return nil
@@ -78,11 +80,9 @@ func (s DemoteBrokerRequest) Validate() error {
 
 func DemoteBrokerRequestWithDefaults() *DemoteBrokerRequest {
 	return &DemoteBrokerRequest{
-		AllowCapacityEstimation:          true,
-		ConcurrentLeaderMovements:        defaultConcurrentLeaderMovements,
-		ExecutionProgressCheckIntervalMs: defaultExecutionProgressCheckIntervalMs,
-		SkipUrpDemotion:                  true,
-		ExcludeFollowerDemotion:          true,
+		AllowCapacityEstimation: true,
+		SkipUrpDemotion:         true,
+		ExcludeFollowerDemotion: true,
 	}
 }
 
@@ -105,7 +105,7 @@ func (r *DemoteBrokerResponse) UnmarshalResponse(resp *http.Response) error {
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.OptimizationResult{}

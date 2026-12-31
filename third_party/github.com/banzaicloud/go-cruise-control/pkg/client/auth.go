@@ -56,30 +56,6 @@ func (a AccessTokenAuth) Apply(r *http.Request) error {
 
 type AuthType int8
 
-func (t AuthType) String() string {
-	switch t {
-	case AuthTypeBasic:
-		return "BASIC"
-	case AuthTypeAccessToken:
-		return "ACCESS_TOKEN"
-	case AuthTypeNone:
-		fallthrough
-	default:
-		return "NONE"
-	}
-}
-
-func AuthTypeFromString(s string) AuthType {
-	switch s {
-	case AuthTypeBasic.String():
-		return AuthTypeBasic
-	case AuthTypeAccessToken.String():
-		return AuthTypeAccessToken
-	default:
-		return AuthTypeNone
-	}
-}
-
 const (
 	AuthTypeNone AuthType = iota
 	AuthTypeBasic

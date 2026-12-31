@@ -18,6 +18,7 @@ package types
 
 type AdminResult struct {
 	GenericResponse
+	Version
 
 	SelfHealingEnabledBefore map[AnomalyType]bool `json:"selfHealingEnabledBefore"`
 	SelfHealingEnabledAfter  map[AnomalyType]bool `json:"selfHealingEnabledAfter"`

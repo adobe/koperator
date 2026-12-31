@@ -33,7 +33,6 @@ const (
 	MIMETypeJSON          = "application/json"
 	ChartSetUTF8          = "utf-8"
 	JSONQueryParam        = "json"
-	ReasonQueryParam      = "reason"
 )
 
 type RequestOptions interface {
@@ -120,14 +119,6 @@ func WithContext(ctx context.Context) RequestOptionApplier {
 		*r = *r2
 		return nil
 	}
-}
-
-func WithReasonFromContext(ctx context.Context) RequestOptionApplier {
-	reason, ok := ReasonFromContext(ctx)
-	if !ok {
-		return func(r *http.Request) error { return nil }
-	}
-	return WithQuery(ReasonQueryParam, reason)
 }
 
 func WithQuery(k, v string) RequestOptionApplier {

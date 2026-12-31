@@ -19,8 +19,9 @@ package types
 const (
 	ConcurrencyTypeUndefined ConcurrencyType = iota
 	ConcurrencyTypeInterBrokerReplica
-	ConcurrencyTypeLeadership
+	ConcurrencyTypeLeadershipCluster
 	ConcurrencyTypeIntraBrokerReplica
+	ConcurrencyTypeLeadershipBroker
 )
 
 type ConcurrencyType int8
@@ -29,8 +30,10 @@ func (s ConcurrencyType) String() string {
 	switch s {
 	case ConcurrencyTypeInterBrokerReplica:
 		return "INTER_BROKER_REPLICA"
-	case ConcurrencyTypeLeadership:
-		return "LEADERSHIP"
+	case ConcurrencyTypeLeadershipCluster:
+		return "LEADERSHIP_CLUSTER"
+	case ConcurrencyTypeLeadershipBroker:
+		return "LEADERSHIP_BROKER"
 	case ConcurrencyTypeIntraBrokerReplica:
 		return "INTRA_BROKER_REPLICA"
 	case ConcurrencyTypeUndefined:
@@ -48,8 +51,10 @@ func (s *ConcurrencyType) UnmarshalJSON(data []byte) error {
 	switch removeQuotes(string(data)) {
 	case ConcurrencyTypeInterBrokerReplica.String():
 		*s = ConcurrencyTypeInterBrokerReplica
-	case ConcurrencyTypeLeadership.String():
-		*s = ConcurrencyTypeLeadership
+	case ConcurrencyTypeLeadershipCluster.String():
+		*s = ConcurrencyTypeLeadershipCluster
+	case ConcurrencyTypeLeadershipBroker.String():
+		*s = ConcurrencyTypeLeadershipBroker
 	case ConcurrencyTypeIntraBrokerReplica.String():
 		*s = ConcurrencyTypeIntraBrokerReplica
 	case ConcurrencyTypeUndefined.String():

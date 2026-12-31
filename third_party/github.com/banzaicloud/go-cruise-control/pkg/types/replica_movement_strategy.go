@@ -22,6 +22,8 @@ const (
 	ReplicaMovementStrategyPostponeURP
 	ReplicaMovementStrategyPrioritizeMinIsrWithOffline
 	ReplicaMovementStrategyPrioritizeSmall
+	ReplicaMovementStrategyPrioritizeOneAboveMinIsrWithOffline
+	ReplicaMovementStrategyBase
 )
 
 type ReplicaMovementStrategy int8
@@ -36,6 +38,10 @@ func (s ReplicaMovementStrategy) String() string {
 		return "PrioritizeMinIsrWithOfflineReplicasStrategy"
 	case ReplicaMovementStrategyPrioritizeSmall:
 		return "PrioritizeSmallReplicaMovementStrategy"
+	case ReplicaMovementStrategyPrioritizeOneAboveMinIsrWithOffline:
+		return "PrioritizeOneAboveMinIsrWithOfflineReplicasStrategy"
+	case ReplicaMovementStrategyBase:
+		return "BaseReplicaMovementStrategy"
 	case ReplicaMovementStrategyUndefined:
 		fallthrough
 	default:
@@ -57,7 +63,11 @@ func (s *ReplicaMovementStrategy) UnmarshalJSON(data []byte) error {
 		*s = ReplicaMovementStrategyPrioritizeMinIsrWithOffline
 	case ReplicaMovementStrategyPrioritizeSmall.String():
 		*s = ReplicaMovementStrategyPrioritizeSmall
-	case MonitorStateUndefined.String():
+	case ReplicaMovementStrategyPrioritizeOneAboveMinIsrWithOffline.String():
+		*s = ReplicaMovementStrategyPrioritizeOneAboveMinIsrWithOffline
+	case ReplicaMovementStrategyBase.String():
+		*s = ReplicaMovementStrategyBase
+	case ReplicaMovementStrategyUndefined.String():
 		fallthrough
 	default:
 		*s = ReplicaMovementStrategyUndefined

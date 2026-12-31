@@ -33,9 +33,9 @@ func (g ResourceType) String() string {
 	case ResourceTypeDisk:
 		return "disk"
 	case ResourceTypeNetworkIn:
-		return "networkInbound"
+		return "nw_in"
 	case ResourceTypeNetworkOut:
-		return "networkOutbound"
+		return "nw_out"
 	case ResourceTypeUndefined:
 		fallthrough
 	default:

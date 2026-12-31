@@ -17,9 +17,11 @@ limitations under the License.
 package types
 
 type StateResult struct {
-	MonitorState  LoadMonitorState `json:"MonitorState,omitempty"`
-	ExecutorState ExecutorState    `json:"ExecutorState,omitempty"`
-	AnalyzerState AnalyzerState    `json:"AnalyzerState,omitempty"`
+	Version
 
-	AnomalyDetectorState AnomalyDetectorState `json:"AnomalyDetectorState,omitempty"`
+	MonitorState  LoadMonitorState `json:"MonitorState"`
+	ExecutorState ExecutorState    `json:"ExecutorState"`
+	AnalyzerState AnalyzerState    `json:"AnalyzerState"`
+
+	AnomalyDetectorState AnomalyDetectorState `json:"AnomalyDetectorState"`
 }

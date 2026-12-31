@@ -93,7 +93,7 @@ func (r *KafkaClusterLoadResponse) UnmarshalResponse(resp *http.Response) error 
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.BrokerStats{}

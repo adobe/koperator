@@ -41,6 +41,7 @@ const (
 	BrokerSetAwareGoal
 	KafkaAssignerDiskUsageDistributionGoal
 	KafkaAssignerEvenRackAwareGoal
+	TopicLeaderReplicaDistributionGoal
 )
 
 type Goal int8
@@ -95,6 +96,8 @@ func (g Goal) String() string { // nolint:cyclop
 		goal = "KafkaAssignerDiskUsageDistributionGoal"
 	case KafkaAssignerEvenRackAwareGoal:
 		goal = "KafkaAssignerEvenRackAwareGoal"
+	case TopicLeaderReplicaDistributionGoal:
+		goal = "TopicLeaderReplicaDistributionGoal"
 	case UndefinedGoal:
 		fallthrough
 	default:
@@ -155,6 +158,8 @@ func (g *Goal) UnmarshalJSON(data []byte) error {
 		*g = KafkaAssignerDiskUsageDistributionGoal
 	case KafkaAssignerEvenRackAwareGoal.String():
 		*g = KafkaAssignerEvenRackAwareGoal
+	case TopicLeaderReplicaDistributionGoal.String():
+		*g = TopicLeaderReplicaDistributionGoal
 	default:
 		*g = UndefinedGoal
 	}
@@ -190,5 +195,6 @@ func (g Goal) All() []Goal {
 		BrokerSetAwareGoal,
 		KafkaAssignerDiskUsageDistributionGoal,
 		KafkaAssignerEvenRackAwareGoal,
+		TopicLeaderReplicaDistributionGoal,
 	}
 }

@@ -40,6 +40,8 @@ type RemoveBrokerRequest struct {
 	BrokerIDs []int32 `param:"brokerid"`
 	// The upper bound of ongoing leadership movements
 	ConcurrentLeaderMovements int32 `param:"concurrent_leader_movements,omitempty"`
+	// Upper bound of ongoing leadership movements into/out of each broker.
+	BrokerConcurrentLeaderMovements int32 `param:"broker_concurrent_leader_movements,omitempty"`
 	// The upper bound of ongoing replica movements going into/out of each broker
 	ConcurrentPartitionMovementsPerBroker int32 `param:"concurrent_partition_movements_per_broker,omitempty"`
 	// Whether to calculate proposal from available valid partitions or valid windows
@@ -51,13 +53,13 @@ type RemoveBrokerRequest struct {
 	// Whether to allow leader replicas to be moved to recently demoted brokers
 	ExcludeRecentlyDemotedBrokers bool `param:"exclude_recently_demoted_brokers,omitempty"`
 	// Whether to allow replicas to be moved to recently removed broker
-	ExcludeRecentlyRemovedBrokers bool `param:"exclude_recently_removed_brokers,omitempty"`
+	ExcludeRecentlyRemovedBrokers *bool `param:"exclude_recently_removed_brokers,omitempty"`
 	// Specify topic whose partition is excluded from replica movement
 	ExcludedTopics string `param:"excluded_topics,omitempty"`
 	// Execution progress check interval in milliseconds
 	ExecutionProgressCheckIntervalMs int64 `param:"execution_progress_check_interval_ms,omitempty"`
 	// True to compute proposals in fast mode, false otherwise
-	FastMode bool `param:"fast_mode,omitempty"`
+	FastMode *bool `param:"fast_mode,omitempty"`
 	// List of goals used to generate proposal, the default goals will be used if this parameter is not specified
 	Goals []types.Goal `param:"goals,omitempty"`
 	// Whether to use Kafka assigner mode to generate proposals
@@ -79,7 +81,7 @@ type RemoveBrokerRequest struct {
 	// Return detailed state information
 	Verbose bool `param:"verbose,omitempty"`
 	// Whether to throttle the removed broker
-	ThrottleRemovedBroker bool `param:"throttle_removed_broker,omitempty"`
+	ThrottleRemovedBroker *bool `param:"throttle_removed_broker,omitempty"`
 }
 
 func (s RemoveBrokerRequest) Validate() error {
@@ -87,16 +89,16 @@ func (s RemoveBrokerRequest) Validate() error {
 		return errors.New("list of brokers must not be empty")
 	}
 
-	if s.ConcurrentPartitionMovementsPerBroker == 0 {
-		return errors.New("number of concurrent partition movements per broker must be bigger then 0")
+	if s.ConcurrentPartitionMovementsPerBroker < 0 {
+		return errors.New("number of concurrent partition movements per broker must not be negative")
 	}
 
-	if s.ConcurrentLeaderMovements == 0 {
-		return errors.New("number of concurrent leader partition movements must be bigger then 0")
+	if s.ConcurrentLeaderMovements < 0 {
+		return errors.New("number of concurrent leader partition movements must not be negative")
 	}
 
-	if s.MaxPartitionMovementsInCluster == 0 {
-		return errors.New("the maximum number of partition movements must be bigger then 0")
+	if s.MaxPartitionMovementsInCluster < 0 {
+		return errors.New("the maximum number of partition movements must not be negative")
 	}
 
 	return nil
@@ -104,12 +106,9 @@ func (s RemoveBrokerRequest) Validate() error {
 
 func RemoveBrokerRequestWithDefaults() *RemoveBrokerRequest {
 	return &RemoveBrokerRequest{
-		AllowCapacityEstimation:               true,
-		ConcurrentLeaderMovements:             defaultConcurrentLeaderMovements,
-		ConcurrentPartitionMovementsPerBroker: defaultConcurrentPartitionMovementsPerBroker,
-		ExecutionProgressCheckIntervalMs:      defaultExecutionProgressCheckIntervalMs,
-		ThrottleRemovedBroker:                 true,
-		DataFrom:                              types.ProposalDataSourceValidWindows,
+		AllowCapacityEstimation: true,
+		ThrottleRemovedBroker:   new(true),
+		DataFrom:                types.ProposalDataSourceValidWindows,
 	}
 }
 
@@ -132,7 +131,7 @@ func (r *RemoveBrokerResponse) UnmarshalResponse(resp *http.Response) error {
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.OptimizationResult{}

@@ -104,10 +104,3 @@ func (s *MonitorState) UnmarshalJSON(data []byte) error {
 func (s *MonitorState) UnmarshalText(data []byte) error {
 	return s.UnmarshalJSON(data)
 }
-
-// MonitorStateFromString converts s string to MonitorState
-func MonitorStateFromString(s string) MonitorState {
-	var m MonitorState
-	_ = m.UnmarshalJSON([]byte(s))
-	return m
-}

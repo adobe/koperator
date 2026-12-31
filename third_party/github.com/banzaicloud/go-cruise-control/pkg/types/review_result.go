@@ -19,7 +19,7 @@ package types
 type ReviewResult struct {
 	Version
 
-	RequestInfo RequestInfo `json:"RequestInfo"`
+	RequestInfo []RequestInfo `json:"RequestInfo"`
 }
 
 type RequestInfo struct {

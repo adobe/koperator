@@ -17,7 +17,6 @@ limitations under the License.
 package client
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -29,17 +28,13 @@ import (
 	"github.com/banzaicloud/go-cruise-control/pkg/internal/encoder"
 )
 
-const reasonContextKey reasonContextKeyType = "CruiseControlRequestReason"
-
-type reasonContextKeyType string
-
 // RequestMarshaler is the interface implemented by types that can marshal themselves into valid http.Request
 type RequestMarshaler interface {
 	MarshalRequest() (*http.Request, error)
 }
 
-func MarshalRequest(v interface{}) (*http.Request, error) {
-	marshalerType := reflect.TypeOf((*RequestMarshaler)(nil)).Elem()
+func MarshalRequest(v any) (*http.Request, error) {
+	marshalerType := reflect.TypeFor[RequestMarshaler]()
 
 	// Get the Value of the v interface
 	vValue := reflect.Indirect(reflect.ValueOf(v))
@@ -57,7 +52,7 @@ func MarshalRequest(v interface{}) (*http.Request, error) {
 
 	// Check if the v implements the RequestMarshaler and call it's custom marshaling logic if so.
 	if vType.Implements(marshalerType) {
-		u, ok := vValue.Interface().(RequestMarshaler)
+		u, ok := reflect.TypeAssert[RequestMarshaler](vValue)
 		if !ok {
 			return nil, errors.Errorf("request: could not cast to %s", marshalerType)
 		}
@@ -72,7 +67,7 @@ func MarshalRequest(v interface{}) (*http.Request, error) {
 	return marshal(v)
 }
 
-func marshal(v interface{}) (*http.Request, error) {
+func marshal(v any) (*http.Request, error) {
 	p, err := encoder.MarshalParams(v)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode API request to HTTP query parameters: %w", err)
@@ -91,17 +86,4 @@ func marshal(v interface{}) (*http.Request, error) {
 	}
 
 	return r, nil
-}
-
-func ContextWithReason(ctx context.Context, reason string) context.Context {
-	return context.WithValue(ctx, reasonContextKey, reason)
-}
-
-func ReasonFromContext(ctx context.Context) (string, bool) {
-	if r := ctx.Value(reasonContextKey); r != nil {
-		if rr, ok := r.(string); ok {
-			return rr, true
-		}
-	}
-	return "", false
 }

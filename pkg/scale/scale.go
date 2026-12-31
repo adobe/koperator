@@ -96,7 +96,6 @@ func (cc *cruiseControlScaler) DropRecentlyRemovedBrokers(ctx context.Context, b
 		}
 		ids = append(ids, int32(id))
 	}
-	// Not AdminRequestWithDefaults: its values would change the concurrency limits of Cruise Control.
 	_, err := cc.client.Admin(ctx, &api.AdminRequest{DropRecentlyRemovedBrokers: ids})
 	return err
 }
@@ -262,8 +261,8 @@ func (cc *cruiseControlScaler) UserTasks(ctx context.Context, taskIDs ...string)
 // parseBrokerIDtoSlice parses brokerIDs to int slice
 func parseBrokerIDtoSlice(brokerid string) ([]int32, error) {
 	var brokerIDIntSlice []int32
-	splitBrokerIDs := strings.Split(brokerid, ",")
-	for _, brokerID := range splitBrokerIDs {
+	splitBrokerIDs := strings.SplitSeq(brokerid, ",")
+	for brokerID := range splitBrokerIDs {
 		brokerIDint, err := strconv.ParseInt(brokerID, 10, 32)
 		if err != nil {
 			return nil, err
@@ -291,6 +290,12 @@ func setTo[T any](field *T, parse func(string) (T, error)) func(string) error {
 		*field, err = parse(value)
 		return err
 	}
+}
+
+// parseOptionalBool parses a parameter that Cruise Control defaults to true: only a pointer can send false.
+func parseOptionalBool(value string) (*bool, error) {
+	b, err := strconv.ParseBool(value)
+	return new(b), err
 }
 
 // submittedTask returns the result of a request that starts a task in Cruise Control.
@@ -321,7 +326,7 @@ func (cc *cruiseControlScaler) AddBrokersWithParams(ctx context.Context, params 
 	if err := setParams(params, map[string]func(string) error{
 		ParamBrokerID:       setTo(&req.BrokerIDs, parseBrokerIDtoSlice),
 		ParamExcludeDemoted: setTo(&req.ExcludeRecentlyDemotedBrokers, strconv.ParseBool),
-		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, strconv.ParseBool),
+		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, parseOptionalBool),
 	}); err != nil {
 		return nil, err
 	}
@@ -361,7 +366,7 @@ func (cc *cruiseControlScaler) RemoveBrokersWithParams(ctx context.Context, para
 	if err := setParams(params, map[string]func(string) error{
 		ParamBrokerID:       setTo(&req.BrokerIDs, parseBrokerIDtoSlice),
 		ParamExcludeDemoted: setTo(&req.ExcludeRecentlyDemotedBrokers, strconv.ParseBool),
-		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, strconv.ParseBool),
+		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, parseOptionalBool),
 	}); err != nil {
 		return nil, err
 	}
@@ -380,7 +385,7 @@ func (cc *cruiseControlScaler) RebalanceWithParams(ctx context.Context, params m
 		ParamDestbrokerIDs:  setTo(&req.DestinationBrokerIDs, parseBrokerIDtoSlice),
 		ParamRebalanceDisk:  setTo(&req.RebalanceDisk, strconv.ParseBool),
 		ParamExcludeDemoted: setTo(&req.ExcludeRecentlyDemotedBrokers, strconv.ParseBool),
-		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, strconv.ParseBool),
+		ParamExcludeRemoved: setTo(&req.ExcludeRecentlyRemovedBrokers, parseOptionalBool),
 	}); err != nil {
 		return nil, err
 	}
