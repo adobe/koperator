@@ -1,6 +1,6 @@
 services:
   zookeeper:
-    image: ghcr.io/adobe/zookeeper-operator/zookeeper:3.9.7-0.2.15-adobe-20261118@sha256:0ba3ae211129e761c21602416a8da505c1e21c7f8d783a0406c2bcd1050b7d49
+    image: ghcr.io/adobe/zookeeper-operator/zookeeper:3.9.7-0.2.15-adobe-20261230@sha256:12794b782b07ff4192f3cbc40be15820f1bfd6ceeb3a2933af3c79bec1e08daf
     restart: unless-stopped
     hostname: zookeeper
     container_name: zookeeper
@@ -68,7 +68,7 @@ services:
       start_period: 30s
 
   kafka-0:
-    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12@sha256:c5091f13d58f89675019570a82e375c4d6c83695c098ad891d057bd10373b06f
+    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1@sha256:73d485ff43106d7d77091743cfa7a1d99001c947a48a744064e409d79e521193
     restart: unless-stopped
     user: root
     hostname: kafka-0
@@ -121,7 +121,7 @@ services:
       start_period: 30s
 
   kafka-1:
-    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12@sha256:c5091f13d58f89675019570a82e375c4d6c83695c098ad891d057bd10373b06f
+    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1@sha256:73d485ff43106d7d77091743cfa7a1d99001c947a48a744064e409d79e521193
     restart: unless-stopped
     user: root
     hostname: kafka-1
@@ -174,7 +174,7 @@ services:
       start_period: 30s
 
   kafka-2:
-    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12@sha256:c5091f13d58f89675019570a82e375c4d6c83695c098ad891d057bd10373b06f
+    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1@sha256:73d485ff43106d7d77091743cfa7a1d99001c947a48a744064e409d79e521193
     restart: unless-stopped
     user: root
     hostname: kafka-2
@@ -262,7 +262,7 @@ services:
       start_period: 30s
 
   producer:
-    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12@sha256:c5091f13d58f89675019570a82e375c4d6c83695c098ad891d057bd10373b06f
+    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1@sha256:73d485ff43106d7d77091743cfa7a1d99001c947a48a744064e409d79e521193
     restart: unless-stopped
     hostname: producer
     container_name: producer
@@ -299,7 +299,7 @@ services:
       start_period: 30s
 
   consumer:
-    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12@sha256:c5091f13d58f89675019570a82e375c4d6c83695c098ad891d057bd10373b06f
+    image: ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1@sha256:73d485ff43106d7d77091743cfa7a1d99001c947a48a744064e409d79e521193
     restart: unless-stopped
     hostname: consumer
     container_name: consumer

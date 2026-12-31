@@ -58,7 +58,7 @@ const (
 	DefaultCruiseControlImage = "adobe/cruise-control:3.1.0-adbe-20261229" // renovate: datasource=docker depName=adobe/cruise-control
 
 	// DefaultKafkaImage is the default Kafka image used when users don't specify it in KafkaClusterSpec.ClusterImage
-	DefaultKafkaImage = "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12" // renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
+	DefaultKafkaImage = "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1" // renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
 
 	// DefaultMonitorImage is the default JMX monitor image used when users don't specify it in MonitoringConfig.JmxImage
 	DefaultMonitorImage = "ghcr.io/adobe/koperator/jmx-javaagent:1.7.0" // renovate: datasource=docker depName=ghcr.io/adobe/koperator/jmx-javaagent
@@ -131,7 +131,7 @@ const (
 	defaultKafkaClusterK8sClusterDomain  = "cluster.local"
 
 	// KafkaBroker.spec.container["kafka"].image
-	defaultKafkaImage = "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.12" // renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
+	defaultKafkaImage = "ghcr.io/adobe/koperator/kafka:2.13-3.9.2-jdk21.0.13.1" // renovate: datasource=docker depName=ghcr.io/adobe/koperator/kafka
 
 	/* Monitor Config */
 
