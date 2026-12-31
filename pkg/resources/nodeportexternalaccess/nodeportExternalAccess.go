@@ -21,6 +21,7 @@ import (
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -69,12 +70,9 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 						return err
 					}
 				} else if r.KafkaCluster.Spec.RemoveUnusedIngressResources && !contourutils.ServesListener(r.KafkaCluster, eListener) {
-					// Cleaning up unused nodeport services
-					removeService := service.(client.Object)
-					if err := r.Delete(context.Background(), removeService); client.IgnoreNotFound(err) != nil {
-						return errors.Wrap(err, "error when removing unused nodeport services")
+					if err := r.deleteUnusedService(log, service.(*corev1.Service), eListener.Name); err != nil {
+						return err
 					}
-					log.V(1).Info(fmt.Sprintf("Deleted nodePort service '%s' for external listener '%s'", removeService.GetName(), eListener.Name))
 				}
 			}
 		}
@@ -82,5 +80,23 @@ func (r *Reconciler) Reconcile(log logr.Logger) error {
 
 	log.V(1).Info("Reconciled")
 
+	return nil
+}
+
+// deleteUnusedService deletes the NodePort service of a listener that no longer uses NodePort. It reads the service from
+// the cache first: most of the time there is none, and then nothing is sent to the API server.
+func (r *Reconciler) deleteUnusedService(log logr.Logger, service *corev1.Service, listener string) error {
+	ctx := context.Background()
+	err := r.Get(ctx, client.ObjectKeyFromObject(service), &corev1.Service{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err == nil {
+		err = r.Delete(ctx, service)
+	}
+	if client.IgnoreNotFound(err) != nil {
+		return errors.Wrap(err, "error when removing unused nodeport services")
+	}
+	log.V(1).Info(fmt.Sprintf("Deleted nodePort service '%s' for external listener '%s'", service.GetName(), listener))
 	return nil
 }

@@ -15,6 +15,9 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ### Fixed
 
+- (ingress) With `removeUnusedIngressResources: true`, the operator looks for unused Envoy and Contour objects after a
+  change of the `KafkaCluster` spec and otherwise at most every 12 hours, not at each reconcile. It no longer sends a `delete` for
+  each broker without a `NodePort` Service (#478).
 - (ingress) The Service of Envoy forwards the `anyCastPort` to the port on which Envoy listens. Before, these connections
   failed if `anyCastPort` and `ingressControllerTargetPort` (both 29092 by default) were different. The upgrade restarts
   Envoy once in such a cluster, not the brokers. If Envoy cannot open an `anyCastPort` below 1024, use a higher one, or

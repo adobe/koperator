@@ -19,22 +19,52 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"emperror.dev/errors"
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/pkg/util"
 )
 
+// ingressSearch names one search for unused objects: the one for one ingress of one KafkaCluster.
+type ingressSearch struct {
+	cluster types.UID
+	ingress string
+}
+
+type ingressSearchDone struct {
+	generation int64
+	at         time.Time
+}
+
+// ingressSearches has the last successful search of each ingressSearch. It is empty after a restart of the operator.
+var ingressSearches sync.Map
+
+const ingressSearchInterval = 12 * time.Hour
+
 // DeleteUnusedIngress deletes the objects with these labels and kinds that belong to one of the external listeners
 // which do not use this ingress (envoy or contour). Objects with one of the listener labels in inUse stay.
+//
+// The lists go to the API server, so that the search sees the objects as they are now. To send fewer requests, it only
+// runs after a change of the spec of the KafkaCluster, or if the last search is older than ingressSearchInterval. It does
+// not schedule a reconcile for this.
 func (r *Reconciler) DeleteUnusedIngress(log logr.Logger, ingress string, listeners, inUse []string, labels map[string]string, kinds ...schema.GroupVersionKind) error {
 	if len(listeners) == 0 {
 		return nil
+	}
+	search := ingressSearch{cluster: r.KafkaCluster.GetUID(), ingress: ingress}
+	generation := r.KafkaCluster.GetGeneration()
+	if last, found := ingressSearches.Load(search); found {
+		if done := last.(ingressSearchDone); done.generation == generation && time.Since(done.at) < ingressSearchInterval {
+			return nil
+		}
 	}
 	ctx := context.Background()
 	deleted := 0
@@ -67,6 +97,7 @@ func (r *Reconciler) DeleteUnusedIngress(log logr.Logger, ingress string, listen
 	if deleted > 0 {
 		log.Info(fmt.Sprintf("Removed '%d' resources for %s ingress", deleted, ingress))
 	}
+	ingressSearches.Store(search, ingressSearchDone{generation: generation, at: time.Now()})
 	return nil
 }
 

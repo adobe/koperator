@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -46,7 +47,8 @@ func contourScheme(t *testing.T) *runtime.Scheme {
 
 func clusterWithListener(ingressController string, accessMethod corev1.ServiceType) *v1beta1.KafkaCluster {
 	return &v1beta1.KafkaCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"},
+		// The last search for unused objects is remembered by UID, so each test needs its own.
+		ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka", UID: uuid.NewUUID()},
 		Spec: v1beta1.KafkaClusterSpec{
 			IngressController:            ingressController,
 			RemoveUnusedIngressResources: true,
@@ -90,17 +92,47 @@ func TestReconcileDeletesUnusedIngress(t *testing.T) {
 	require.Empty(t, services.Items)
 }
 
-// Most clusters do not use Contour, so its CRD is not there.
-func TestReconcileWithoutContourCRD(t *testing.T) {
+// Most clusters do not use Contour. A reconcile with nothing to remove must not delete anything.
+func TestReconcileWithNothingToRemove(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(contourScheme(t)).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+			require.Fail(t, "unexpected delete", obj.GetName())
+			return nil
+		},
+	}).Build()
+	cluster := clusterWithListener("envoy", corev1.ServiceTypeLoadBalancer)
+	require.NoError(t, New(c, cluster).Reconcile(logr.Discard()))
+	require.NoError(t, nodeportexternalaccess.New(c, cluster).Reconcile(logr.Discard()))
+}
+
+// Older releases removed the services first, so HTTPProxies can be left without any.
+func TestReconcileDeletesHTTPProxiesWithoutServices(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(contourScheme(t)).Build()
+	require.NoError(t, New(c, clusterWithListener(contourutils.IngressControllerName, corev1.ServiceTypeClusterIP)).Reconcile(logr.Discard()))
+	require.NoError(t, c.DeleteAllOf(t.Context(), &corev1.Service{}, client.InNamespace("kafka")))
+
+	require.NoError(t, New(c, clusterWithListener("envoy", corev1.ServiceTypeLoadBalancer)).Reconcile(logr.Discard()))
+	var proxies contour.HTTPProxyList
+	require.NoError(t, c.List(t.Context(), &proxies))
+	require.Empty(t, proxies.Items)
+}
+
+// The Contour CRD can be removed before the operator has removed the Contour services.
+func TestReconcileDeletesServicesWithoutContourCRD(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(contourScheme(t)).WithInterceptorFuncs(interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if kind := list.GetObjectKind().GroupVersionKind(); kind.Kind == "HTTPProxy" {
-				return &meta.NoKindMatchError{GroupKind: kind.GroupKind(), SearchedVersions: []string{kind.Version}}
+			if list.GetObjectKind().GroupVersionKind().Kind == "HTTPProxy" {
+				return &meta.NoKindMatchError{GroupKind: contour.GroupVersion.WithKind("HTTPProxy").GroupKind()}
 			}
 			return c.List(ctx, list, opts...)
 		},
 	}).Build()
+	require.NoError(t, New(c, clusterWithListener(contourutils.IngressControllerName, corev1.ServiceTypeClusterIP)).Reconcile(logr.Discard()))
+
 	require.NoError(t, New(c, clusterWithListener("envoy", corev1.ServiceTypeLoadBalancer)).Reconcile(logr.Discard()))
+	var services corev1.ServiceList
+	require.NoError(t, c.List(t.Context(), &services))
+	require.Empty(t, services.Items)
 }
 
 func TestClusterServiceSelectsOnlyBrokers(t *testing.T) {
