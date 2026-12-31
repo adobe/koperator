@@ -98,7 +98,7 @@ Koperator must run in a regular user namespace, without cluster-admin and withou
 ```bash
 make test                # Run all local non-e2e tests across modules (uses envtest)
 make test-e2e            # Run end-to-end tests
-make lint                # Run golangci-lint across all modules
+make lint                # Run golangci-lint across all modules, and deadcode
 make check               # Run tests and linters
 make generate            # Generate deepcopy, CRDs, and RBAC
 make manifests           # Generate Kubernetes manifests
