@@ -1,9 +1,8 @@
-## Kafka Operator Maintainers
+## Koperator Maintainers
 
-| Maintainer | GitHub ID | Affiliation |
-| ---------- | --------- | ----------- |
-| Avi Zimmerman | [tinyzimmer](https://github.com/tinyzimmer) | Individual |
-| Nandor Kracser  | [bonifaido](https://github.com/bonifaido) | [Banzai Cloud](https://banzaicloud.com) |
-| Peter Balogh | [pbalogh-sa](https://github.com/pbalogh-sa) | [Banzai Cloud](https://banzaicloud.com) |
-| Balint Molnar | [baluchicken](https://github.com/baluchicken) | [Banzai Cloud](https://banzaicloud.com) |
-| Janos Matyas | [matyix](https://github.com/matyix) | [Banzai Cloud](https://banzaicloud.com) |
+[Adobe](https://github.com/adobe) maintains Koperator.
+
+To report a problem or propose a change, open a [GitHub issue](https://github.com/adobe/koperator/issues) or a pull
+request, see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as [SECURITY.md](SECURITY.md) describes.
+
+Banzai Cloud, later part of Cisco, created Koperator.
