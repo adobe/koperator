@@ -20,6 +20,7 @@ REL_TAG = $(shell ./scripts/increment_version.sh -${RELEASE_TYPE} ${TAG})
 
 # Version constants
 GOLANGCI_VERSION = 2.16.0 # renovate: datasource=github-releases depName=golangci/golangci-lint
+DEADCODE_VERSION = v0.54.0 # renovate: datasource=go depName=golang.org/x/tools
 LICENSEI_VERSION = 0.9.0 # renovate: datasource=github-releases depName=goph/licensei
 CONTROLLER_GEN_VERSION = v0.23.0 # kept in sync with kubernetes-sigs/controller-tools by `make update-go-deps`
 ENVTEST_K8S_VERSION = $(KUBERNETES_MAX_VERSION)
@@ -105,8 +106,22 @@ bin/$(GOLANGCI_BIN): ## Download versioned golangci-lint.
 	GOBIN=$(PWD)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v${GOLANGCI_VERSION}
 	@mv bin/golangci-lint $@
 
+# Like the linter, deadcode must be built with a Go version that is not older than the one in go.mod.
+DEADCODE_BIN := deadcode-$(strip $(DEADCODE_VERSION))-$(shell go env GOVERSION)
+
+bin/deadcode: bin/$(DEADCODE_BIN) ## Symlink deadcode-<version> into versionless deadcode.
+	@ln -sf $(DEADCODE_BIN) bin/deadcode
+bin/$(DEADCODE_BIN): ## Download versioned deadcode.
+	@mkdir -p bin
+	GOBIN=$(PWD)/bin go install golang.org/x/tools/cmd/deadcode@$(strip $(DEADCODE_VERSION))
+	@mv bin/deadcode $@
+
+.PHONY: deadcode
+deadcode: bin/deadcode ## Fail on functions that neither the operator nor a test can reach.
+	./scripts/deadcode.sh bin/deadcode
+
 .PHONY: lint
-lint: bin/golangci-lint ## Run linter analysis.
+lint: bin/golangci-lint deadcode ## Run linter analysis.
 	@for dir in $(LINT_DIRS); do \
 		echo "Running lint in $$dir"; \
 		(cd $$dir && $(CURDIR)/bin/golangci-lint run -c $(CURDIR)/.golangci.yml --timeout=5m) || exit 1; \
