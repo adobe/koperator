@@ -364,6 +364,7 @@
        "matchBaseBranches": ["gh-pages"],
        "groupName": "gh-pages dependencies",
        "groupSlug": "gh-pages-deps",
+       "separateMajorMinor": false,
        "commitMessagePrefix": "chore(deps):",
        "commitMessageAction": "update",
        "commitMessageTopic": "gh-pages dependencies",
