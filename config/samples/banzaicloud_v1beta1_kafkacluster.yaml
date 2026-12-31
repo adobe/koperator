@@ -340,7 +340,7 @@ spec:
                 #  replicas describes how many pods will be used for the created envoy proxy
                 #  replicas: 1
                 # image describes the Envoy docker image
-                #  image: "banzaicloud/envoy:0.1.0"
+                #  image: "envoyproxy/envoy:v1.40.2"
                 # priorityClassName can be used to set the envoy pod's priority
                 # priorityClassName: "moderate-priority"
                 # enableHealthCheckHttp10 can be toggled to enable HTTP1.0 support for Envoy health-checks
@@ -413,7 +413,7 @@ spec:
   # replicas describes how many pods will be used for the created envoy proxy
   #  replicas: 1
   # image describes the Envoy docker image
-  #  image: "banzaicloud/envoy:0.1.0"
+  #  image: "envoyproxy/envoy:v1.40.2"
   # resourceRequirements works exactly like Container resources, the user can specify the limit and the requests
   # through this property
   #resourceRequirements:

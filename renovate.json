@@ -97,8 +97,7 @@
         "/(^|/)config/samples/.*\\.yaml$/",
         "/(^|/)tests/e2e/templates/.*\\.tmpl$/",
         "/(^|/)config/base/manager/manager\\.yaml$/",
-        "/(^|/)config/overlays/.*/manager_auth_proxy_patch\\.yaml$/",
-        "/(^|/)hack/kafka-test-pod/manifest_certmanager\\.yaml$/"
+        "/(^|/)config/overlays/.*/manager_auth_proxy_patch\\.yaml$/"
       ],
       "matchStrings": [
         "[\"']?[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)*(?:/[a-zA-Z0-9._-]+)+:(?<currentValue>[a-zA-Z0-9._-]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<packageName>\\S+)"
@@ -232,13 +231,12 @@
     {
       "groupName": "config samples docker images",
       "groupSlug": "config-samples-docker",
-      "description": "Was scoped to matchManagers: [helm-values], but that manager only reads files literally named values.yaml/values.yml with a nested {repository,tag} shape - it never matched anything under these paths, so this rule was a no-op. The images here are now tracked via explicit '# renovate:' comment annotations (custom.regex manager); see the customManagers entries covering config/samples, tests/e2e/templates, config/base/manager, config/overlays, and hack/kafka-test-pod.",
+      "description": "Was scoped to matchManagers: [helm-values], but that manager only reads files literally named values.yaml/values.yml with a nested {repository,tag} shape - it never matched anything under these paths, so this rule was a no-op. The images here are now tracked via explicit '# renovate:' comment annotations (custom.regex manager); see the customManagers entries covering config/samples, tests/e2e/templates, config/base/manager and config/overlays.",
       "matchFileNames": [
         "config/samples/**",
         "tests/e2e/templates/**",
         "config/base/manager/**",
-        "config/overlays/**",
-        "hack/kafka-test-pod/**"
+        "config/overlays/**"
       ],
       "matchManagers": [
         "custom.regex"
