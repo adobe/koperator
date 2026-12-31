@@ -40,15 +40,11 @@ type StopProposalExecutionRequest struct {
 	// If StopExternalAgent is set to true then it stops any ongoing execution even if it is started by an external agent.
 	// If false, only stop execution started by the current CC instance.
 	// This parameter would only be honored with Kafka 2.4 or above.
-	StopExternalAgent bool `param:"stop_external_agent,omitempty"`
+	StopExternalAgent *bool `param:"stop_external_agent,omitempty"`
 }
 
 func (s StopProposalExecutionRequest) Validate() error {
 	return nil
-}
-
-func StopProposalExecutionRequestWithDefaults() *StopProposalExecutionRequest {
-	return &StopProposalExecutionRequest{}
 }
 
 type StopProposalExecutionResponse struct {
@@ -70,7 +66,7 @@ func (r *StopProposalExecutionResponse) UnmarshalResponse(resp *http.Response) e
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.StopProposalResult{}

@@ -38,6 +38,10 @@ type FixOfflineReplicasRequest struct {
 	AllowCapacityEstimation bool `param:"allow_capacity_estimation"`
 	// The upper bound of ongoing leadership movements
 	ConcurrentLeaderMovements int32 `param:"concurrent_leader_movements,omitempty"`
+	// Upper bound of ongoing leadership movements into/out of each broker.
+	BrokerConcurrentLeaderMovements int32 `param:"broker_concurrent_leader_movements,omitempty"`
+	// Upper bound of ongoing inter broker partition movements in the cluster.
+	MaxPartitionMovementsInCluster int32 `param:"max_partition_movements_in_cluster,omitempty"`
 	// The upper bound of ongoing replica movements going into/out of each broker
 	ConcurrentPartitionMovementsPerBroker int32 `param:"concurrent_partition_movements_per_broker,omitempty"`
 	// Whether to calculate proposal from available valid partitions or valid windows
@@ -47,13 +51,13 @@ type FixOfflineReplicasRequest struct {
 	// Whether to allow leader replicas to be moved to recently demoted brokers
 	ExcludeRecentlyDemotedBrokers bool `param:"exclude_recently_demoted_brokers,omitempty"`
 	// Whether to allow replicas to be moved to recently removed broker
-	ExcludeRecentlyRemovedBrokers bool `param:"exclude_recently_removed_brokers,omitempty"`
+	ExcludeRecentlyRemovedBrokers *bool `param:"exclude_recently_removed_brokers,omitempty"`
 	// Specify topic whose partition is excluded from replica movement
 	ExcludedTopics string `param:"excluded_topics,omitempty"`
 	// Execution progress check interval in milliseconds
 	ExecutionProgressCheckIntervalMs int64 `param:"execution_progress_check_interval_ms,omitempty"`
 	// True to compute proposals in fast mode, false otherwise
-	FastMode bool `param:"fast_mode,omitempty"`
+	FastMode *bool `param:"fast_mode,omitempty"`
 	// List of goals used to generate proposal, the default goals will be used if this parameter is not specified
 	Goals []types.Goal `param:"goals,omitempty"`
 	// Replica movement strategies to use
@@ -73,12 +77,12 @@ type FixOfflineReplicasRequest struct {
 }
 
 func (s FixOfflineReplicasRequest) Validate() error {
-	if s.ConcurrentPartitionMovementsPerBroker == 0 {
-		return errors.New("number of concurrent partition movements per broker must be bigger then 0")
+	if s.ConcurrentPartitionMovementsPerBroker < 0 {
+		return errors.New("number of concurrent partition movements per broker must not be negative")
 	}
 
-	if s.ConcurrentLeaderMovements == 0 {
-		return errors.New("number of concurrent leader partition movements must be bigger then 0")
+	if s.ConcurrentLeaderMovements < 0 {
+		return errors.New("number of concurrent leader partition movements must not be negative")
 	}
 
 	return nil
@@ -86,11 +90,8 @@ func (s FixOfflineReplicasRequest) Validate() error {
 
 func FixOfflineReplicasRequestWithDefaults() *FixOfflineReplicasRequest {
 	return &FixOfflineReplicasRequest{
-		AllowCapacityEstimation:               true,
-		ConcurrentLeaderMovements:             defaultConcurrentLeaderMovements,
-		ConcurrentPartitionMovementsPerBroker: defaultConcurrentPartitionMovementsPerBroker,
-		ExecutionProgressCheckIntervalMs:      defaultExecutionProgressCheckIntervalMs,
-		DataFrom:                              types.ProposalDataSourceValidWindows,
+		AllowCapacityEstimation: true,
+		DataFrom:                types.ProposalDataSourceValidWindows,
 	}
 }
 
@@ -113,7 +114,7 @@ func (r *FixOfflineReplicasResponse) UnmarshalResponse(resp *http.Response) erro
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.OptimizationResult{}

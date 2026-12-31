@@ -36,6 +36,8 @@ type RemoveDisksRequest struct {
 
 	// Map of broker id to list of disks to remove.
 	BrokerIDAndLogDirs map[int32][]string `param:"brokerid_and_logdirs"`
+	// Whether to stop the ongoing execution, if any, and start this one.
+	StopOngoingExecution bool `param:"stop_ongoing_execution,omitempty"`
 	// Whether to dry-run the request or not.
 	DryRun bool `param:"dryrun"`
 }
@@ -67,7 +69,7 @@ func (r *RemoveDisksResponse) UnmarshalResponse(resp *http.Response) error {
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.OptimizationResult{}

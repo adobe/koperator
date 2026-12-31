@@ -40,6 +40,7 @@ type ClusterModelStatisticsData struct {
 	LeaderReplicas float32 `json:"leaderReplicas"`
 	CPU            float64 `json:"cpu"`
 	NetworkOut     float64 `json:"networkOutbound"`
+	PotentialNwOut float64 `json:"potentialNwOut"`
 	NetworkIn      float64 `json:"networkInbound"`
 	TopicReplicas  float32 `json:"topicReplicas"`
 }

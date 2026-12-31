@@ -42,10 +42,6 @@ func (s ReviewRequest) Validate() error {
 	return nil
 }
 
-func ReviewRequestWithDefaults() *ReviewRequest {
-	return &ReviewRequest{}
-}
-
 type ReviewResponse struct {
 	types.GenericResponse
 
@@ -65,7 +61,7 @@ func (r *ReviewResponse) UnmarshalResponse(resp *http.Response) error {
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.ReviewResult{}

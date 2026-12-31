@@ -39,11 +39,11 @@ type ProposalsRequest struct {
 	// Whether to allow leader replicas to be moved to recently demoted brokers.
 	ExcludeRecentlyDemotedBrokers bool `param:"exclude_recently_demoted_brokers,omitempty"`
 	// Whether to allow replicas to be moved to recently removed broker.
-	ExcludeRecentlyRemovedBrokers bool `param:"exclude_recently_removed_brokers,omitempty"`
+	ExcludeRecentlyRemovedBrokers *bool `param:"exclude_recently_removed_brokers,omitempty"`
 	// Specify topic whose partition is excluded from replica movement.
 	ExcludedTopics string `param:"excluded_topics,omitempty"`
 	// True to compute proposals in fast mode, false otherwise.
-	FastMode bool `param:"fast_mode,omitempty"`
+	FastMode *bool `param:"fast_mode,omitempty"`
 	// List of goals used to generate proposal, the default goals will be used if this parameter is not specified.
 	Goals []types.Goal `param:"goals,omitempty"`
 	// Whether to use Kafka assigner mode to generate proposals.
@@ -90,7 +90,7 @@ func (r *ProposalsResponse) UnmarshalResponse(resp *http.Response) error {
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.OptimizationResult{}

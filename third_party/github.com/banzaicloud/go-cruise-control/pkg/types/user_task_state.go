@@ -83,9 +83,3 @@ func (s *UserTaskStatus) UnmarshalJSON(data []byte) error {
 func (s *UserTaskStatus) UnmarshalText(data []byte) error {
 	return s.UnmarshalJSON(data)
 }
-
-func UserTaskStatusFromString(s string) UserTaskStatus {
-	var us UserTaskStatus
-	_ = us.UnmarshalJSON([]byte(s))
-	return us
-}

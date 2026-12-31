@@ -23,6 +23,8 @@ type ExecutorState struct {
 	TriggeredSelfHealingTaskID string `json:"triggeredSelfHealingTaskId,omitempty"`
 
 	State ExecutorStateType `json:"state"`
+	// Start of the running task, in milliseconds since the epoch.
+	TaskStartMs int64 `json:"taskStartMs,omitempty"`
 
 	RecentlyDemotedBrokers []int32 `json:"recentlyDemotedBrokers,omitempty"`
 	RecentlyRemovedBrokers []int32 `json:"recentlyRemovedBrokers,omitempty"`
@@ -32,17 +34,19 @@ type ExecutorState struct {
 	NumPendingLeadershipMovements   int32 `json:"numPendingLeadershipMovements"`
 	NumFinishedLeadershipMovements  int32 `json:"numFinishedLeadershipMovements"`
 
-	MaximumConcurrentLeaderMovements int32   `json:"maximumConcurrentLeaderMovements,omitempty"`
-	MinimumConcurrentLeaderMovements int32   `json:"minimumConcurrentLeaderMovements,omitempty"`
-	AverageConcurrentLeaderMovements float64 `json:"averageConcurrentLeaderMovements,omitempty"`
-	NumTotalPartitionMovements       int32   `json:"numTotalPartitionMovements,omitempty"`
-	NumPendingPartitionMovements     int32   `json:"numPendingPartitionMovements,omitempty"`
-	NumCancelledPartitionMovements   int32   `json:"numCancelledPartitionMovements,omitempty"`
-	NumInProgressPartitionMovements  int32   `json:"numInProgressPartitionMovements,omitempty"`
+	MaximumBrokerLeaderMovementConcurrency int32   `json:"maximumBrokerLeaderMovementConcurrency,omitempty"`
+	MinimumBrokerLeaderMovementConcurrency int32   `json:"minimumBrokerLeaderMovementConcurrency,omitempty"`
+	AverageBrokerLeaderMovementConcurrency float64 `json:"averageBrokerLeaderMovementConcurrency,omitempty"`
+	ClusterLeaderMovementConcurrency       int32   `json:"clusterLeaderMovementConcurrency,omitempty"`
+	NumTotalPartitionMovements             int32   `json:"numTotalPartitionMovements,omitempty"`
+	NumPendingPartitionMovements           int32   `json:"numPendingPartitionMovements,omitempty"`
+	NumCancelledPartitionMovements         int32   `json:"numCancelledPartitionMovements,omitempty"`
+	NumInProgressPartitionMovements        int32   `json:"numInProgressPartitionMovements,omitempty"`
 
 	AbortingPartitions            int32 `json:"abortingPartitions,omitempty"`
 	NumFinishedPartitionMovements int32 `json:"numFinishedPartitionMovements,omitempty"`
 
+	PendingLeadershipMovement   []ExecutionTask `json:"pendingLeadershipMovement,omitempty"`
 	CancelledLeadershipMovement []ExecutionTask `json:"cancelledLeadershipMovement,omitempty"`
 	InProgressPartitionMovement []ExecutionTask `json:"inProgressPartitionMovement,omitempty"`
 	PendingPartitionMovement    []ExecutionTask `json:"pendingPartitionMovement,omitempty"`

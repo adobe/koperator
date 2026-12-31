@@ -23,13 +23,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/banzaicloud/go-cruise-control/client"
-	"github.com/banzaicloud/go-cruise-control/api"
+	"github.com/banzaicloud/go-cruise-control/pkg/api"
+	"github.com/banzaicloud/go-cruise-control/pkg/client"
 )
 
 func main() {
 	// Initializing Cruise Control client with default configuration
-	cruisecontrol, err := client.NewDefaultClient()
+	cruisecontrol, err := client.NewClient(&client.Config{})
 	if err != nil {
 		panic(err)
 	}
@@ -38,11 +38,10 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30 * time.Second)
 	defer cancel() 
 
-	// Optionally set request Reason to Context which will sent to Cruise Control as part of the HTTP request
-	ctx = client.ContextWithReason("example")
-
 	// Assembling the request using default values
 	req := api.StateRequestWithDefaults()
+	// Cruise Control records the reason of a request.
+	req.Reason = "example"
 
 	// Sending the request to the State API
 	resp, err := cruisecontrol.State(ctx, req)

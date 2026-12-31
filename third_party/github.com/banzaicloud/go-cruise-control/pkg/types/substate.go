@@ -69,10 +69,3 @@ func (s *Substate) UnmarshalJSON(data []byte) error {
 func (s *Substate) UnmarshalText(data []byte) error {
 	return s.UnmarshalJSON(data)
 }
-
-// SubstateFromString converts s string to Substate
-func SubstateFromString(s string) Substate {
-	var ss Substate
-	_ = ss.UnmarshalJSON([]byte(s))
-	return ss
-}

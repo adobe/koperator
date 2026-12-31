@@ -35,7 +35,7 @@ type BootstrapRequest struct {
 	types.GenericRequest
 
 	// Whether to clear the collected metric samples during bootstrap.
-	ClearMetrics bool `param:"clearmetrics,omitempty"`
+	ClearMetrics *bool `param:"clearmetrics,omitempty"`
 	// Whether to run the request in developer mode.
 	DeveloperMode bool `param:"developer_mode,omitempty"`
 	// Timestamp in millisecond of the latest metrics sample to load during bootstrap, current time will be used
@@ -82,7 +82,7 @@ func (r *BootstrapResponse) UnmarshalResponse(resp *http.Response) error {
 		return fmt.Errorf("failed to read HTTP response body: %w", err)
 	}
 
-	var d interface{}
+	var d any
 	switch resp.StatusCode {
 	case http.StatusOK:
 		r.Result = &types.BootstrapResult{}

@@ -8,6 +8,12 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ## [Unreleased]
 
+### Changed
+
+- (cruisecontrol) The default image is `adobe/cruise-control:3.1.0-adbe-20261231`: it is smaller, and its OpenAPI
+  document has the right defaults. The brokers copy their metrics reporter from this image, so clusters on the default
+  image restart their brokers at the upgrade (#482).
+
 ### Deprecated
 
 - (ingress) `ingressControllerTargetPort` of an external listener is ignored: Envoy listens on the `anyCastPort`, and
@@ -61,6 +67,8 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 - (kafkauser) A `KafkaUser` with `includeJKS` recovers when its `Certificate` is deleted, or when the first try to
   create it fails, for example because the webhook of cert-manager does not answer. Before, each later try failed with
   "already exists" (#457).
+- (cruisecontrol) `exclude_recently_removed_brokers: "false"` on a `CruiseControlOperation` now reaches Cruise Control.
+  Before, it was ignored and recently removed brokers were always excluded. Check operations that set it (#482).
 
 ## [0.35.0] - 2026-12-29
 

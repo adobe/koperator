@@ -56,14 +56,6 @@ func (s *encoderState) reset() {
 	s.params = make(types.Params)
 }
 
-func (s encoderState) String() string {
-	ptrs := make([]uintptr, 0)
-	for p := range s.ptrSeen {
-		ptrs = append(ptrs, p)
-	}
-	return fmt.Sprintf("params: %s\nrecursion: %d\npointers seen: %v\n", s.params, s.recursion, ptrs)
-}
-
 func newEncoderState(maxRecursion uint) *encoderState {
 	return &encoderState{
 		params:    make(types.Params),
@@ -90,7 +82,7 @@ func newEncoderOptions() encoderOptions {
 
 type encoderFunc func(s *encoderState, v reflect.Value, o encoderOptions) error
 
-func MarshalParams(v interface{}) (types.Params, error) {
+func MarshalParams(v any) (types.Params, error) {
 	state := newEncoderState(defaultMaxRecursion)
 	encoder := newTypeEncoder(reflect.TypeOf(v))
 	if err := encoder(state, reflect.ValueOf(v), newEncoderOptions()); err != nil {
@@ -100,7 +92,7 @@ func MarshalParams(v interface{}) (types.Params, error) {
 }
 
 func newTypeEncoder(t reflect.Type) encoderFunc {
-	paramsMarshalerType := reflect.TypeOf((*ParamsMarshaler)(nil)).Elem()
+	paramsMarshalerType := reflect.TypeFor[ParamsMarshaler]()
 
 	if t.Implements(paramsMarshalerType) {
 		return marshalerEncoder
@@ -137,7 +129,7 @@ func newTypeEncoder(t reflect.Type) encoderFunc {
 }
 
 func marshalerEncoder(s *encoderState, v reflect.Value, o encoderOptions) error {
-	paramsMarshalerType := reflect.TypeOf((*ParamsMarshaler)(nil)).Elem()
+	paramsMarshalerType := reflect.TypeFor[ParamsMarshaler]()
 
 	if v.Kind() == reflect.Ptr && v.IsNil() {
 		if o.OmitEmpty {
@@ -145,7 +137,7 @@ func marshalerEncoder(s *encoderState, v reflect.Value, o encoderOptions) error 
 		}
 		return errors.Errorf("params: value for required key %s is empty pointer", o.ParamKey)
 	}
-	m, ok := v.Interface().(ParamsMarshaler)
+	m, ok := reflect.TypeAssert[ParamsMarshaler](v)
 	if !ok {
 		return errors.Errorf("params: casting type for key %s to %s interface failed", o.ParamKey, paramsMarshalerType)
 	}
@@ -178,7 +170,7 @@ func structEncoder(s *encoderState, v reflect.Value, o encoderOptions) error {
 	vType := vValue.Type()
 	numFields := vType.NumField()
 
-	for i := 0; i < numFields; i++ {
+	for i := range numFields {
 		vField := vType.Field(i)
 		st := &StructTag{
 			Key:       rootParamKey,
@@ -237,7 +229,7 @@ func (e arrayEncoder) encode(s *encoderState, v reflect.Value, o encoderOptions)
 	ne.reset()
 
 	l := v.Len()
-	for i := 0; i < l; i++ {
+	for i := range l {
 		err = e.elemEnc(ne, v.Index(i), o)
 		if err != nil {
 			return err
@@ -253,8 +245,8 @@ func newArrayEncoder(t reflect.Type) encoderFunc {
 }
 
 func newSliceEncoder(t reflect.Type) encoderFunc {
-	paramsMarshalerType := reflect.TypeOf((*ParamsMarshaler)(nil)).Elem()
-	stringerType := reflect.TypeOf((*fmt.Stringer)(nil)).Elem()
+	paramsMarshalerType := reflect.TypeFor[ParamsMarshaler]()
+	stringerType := reflect.TypeFor[fmt.Stringer]()
 
 	if t.Elem().Kind() == reflect.Uint8 {
 		p := reflect.PointerTo(t.Elem())
@@ -293,7 +285,7 @@ func (e *sliceEncoder) encode(s *encoderState, v reflect.Value, o encoderOptions
 }
 
 func newMapEncoder(t reflect.Type) encoderFunc {
-	stringerType := reflect.TypeOf((*fmt.Stringer)(nil)).Elem()
+	stringerType := reflect.TypeFor[fmt.Stringer]()
 
 	switch t.Key().Kind() { //nolint:exhaustive
 	case reflect.String,

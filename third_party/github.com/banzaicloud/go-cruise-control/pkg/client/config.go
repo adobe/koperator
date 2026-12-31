@@ -18,17 +18,6 @@ package client
 
 import (
 	"net/http"
-	"os"
-)
-
-const (
-	prefix            = "CC_"
-	ServerURLEnvKey   = prefix + "SERVER_URL"
-	AuthTypeEnvKey    = prefix + "AUTH_TYPE"
-	UsernameEnvKey    = prefix + "USERNAME"
-	PasswordEnvKey    = prefix + "PASSWORD"
-	AccessTokenEnvKey = prefix + "ACCESS_TOKEN"
-	UserAgentEnvKey   = prefix + "USER_AGENT"
 )
 
 // Config contains the configuration parameters for the API Client
@@ -41,13 +30,4 @@ type Config struct {
 	UserAgent   string
 
 	HTTPClient *http.Client
-}
-
-func (c *Config) ReadFromEnvironment() {
-	c.ServerURL = os.Getenv(ServerURLEnvKey)
-	c.AuthType = AuthTypeFromString(os.Getenv(AuthTypeEnvKey))
-	c.Username = os.Getenv(UsernameEnvKey)
-	c.Password = os.Getenv(PasswordEnvKey)
-	c.AccessToken = os.Getenv(AccessTokenEnvKey)
-	c.UserAgent = os.Getenv(UserAgentEnvKey)
 }

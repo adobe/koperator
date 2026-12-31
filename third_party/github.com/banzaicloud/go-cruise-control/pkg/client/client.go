@@ -89,7 +89,7 @@ func timeout(e types.APIEndpoint, method string) time.Duration {
 	}
 }
 
-func (c Client) request(ctx context.Context, req interface{}, resp types.APIResponse, e types.APIEndpoint, m string) error {
+func (c Client) request(ctx context.Context, req any, resp types.APIResponse, e types.APIEndpoint, m string) error {
 	log := logr.FromContextOrDiscard(ctx)
 
 	if limit := timeout(e, m); limit > 0 {
@@ -107,10 +107,6 @@ func (c Client) request(ctx context.Context, req interface{}, resp types.APIResp
 		WithEndpoint(e),
 		WithMethod(m),
 		WithContext(ctx),
-	}
-
-	if _, ok := req.(types.RequestReasoner); ok {
-		opts = append(opts, WithReasonFromContext(ctx))
 	}
 
 	httpResp, err := c.send(ctx, r, opts...)
@@ -201,14 +197,4 @@ func NewClient(opts *Config) (*Client, error) {
 	}
 
 	return client, nil
-}
-
-// NewDefaultClient return a new API client with default configuration. It returns an error if the configuration
-// is invalid.
-func NewDefaultClient() (*Client, error) {
-	return NewClient(&Config{
-		ServerURL: DefaultServerURL,
-		AuthType:  AuthTypeNone,
-		UserAgent: DefaultUserAgent,
-	})
 }
