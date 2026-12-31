@@ -83,6 +83,7 @@ func HasUserTaskFinished(ctx context.Context, cruisecontrol *client.Client, task
 		return true, nil
 	case types.UserTaskStatusCompletedWithError:
 		return true, errors.New("user task completed with error")
+	case types.UserTaskStatusUndefined, types.UserTaskStatusActive, types.UserTaskStatusInExecution:
 	}
 	return false, nil
 }

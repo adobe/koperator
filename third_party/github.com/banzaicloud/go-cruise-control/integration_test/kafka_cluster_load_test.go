@@ -20,7 +20,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 )
 
@@ -75,11 +74,7 @@ var _ = Describe("Kafka Cluster Load", Label("api:load", "api:state"), func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Getting server/broker stats from Cruise Control", func() {
@@ -90,9 +85,7 @@ var _ = Describe("Kafka Cluster Load", Label("api:load", "api:state"), func() {
 					AllowCapacityEstimation: true,
 					PopulateDiskInfo:        true,
 				}
-				resp, err := cruisecontrol.KafkaClusterLoad(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				resp := send(ctx, cruisecontrol.KafkaClusterLoad, req)
 
 				By("getting broker load statistics")
 				brokerStats := resp.Result.Brokers

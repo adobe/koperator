@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,11 +28,7 @@ var _ = Describe("Rightsize", Label("api:rightsize", "api:user_tasks", "api:stat
 
 		BeforeEach(func(ctx SpecContext) {
 			By("waiting until Cruise Control is ready")
-			Eventually(ctx, func() bool {
-				ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-				Expect(err).NotTo(HaveOccurred())
-				return ready
-			}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+			waitForCruiseControl(ctx)
 		})
 
 		Describe("Rightsizing topic in Kafka cluster", func() {
@@ -44,16 +39,15 @@ var _ = Describe("Rightsize", Label("api:rightsize", "api:user_tasks", "api:stat
 					req.Topic = AirPortsTopicName
 					req.PartitionCount = AirportsTopicNewPartitionSize
 
-					resp, err := cruisecontrol.Rightsize(ctx, req)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp.Failed()).To(BeFalse())
+					resp := send(ctx, cruisecontrol.Rightsize, req)
 
 					By("waiting until the rightsize task finished")
-					Eventually(ctx, func() bool {
-						finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp.TaskID)
-						Expect(err).NotTo(HaveOccurred())
-						return finished
-					}, 300, 15).Should(BeTrue())
+					waitForTask(ctx, resp.TaskID)
+
+					By("checking the partition count of the topic")
+					Eventually(ctx, func() int {
+						return len(topicPartitions(ctx, AirPortsTopicName))
+					}, taskTimeout, pollInterval).Should(Equal(AirportsTopicNewPartitionSize))
 
 				})
 			})

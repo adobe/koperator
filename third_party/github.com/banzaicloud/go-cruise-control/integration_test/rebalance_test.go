@@ -19,7 +19,6 @@ package integration_test
 import (
 	"strconv"
 
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,11 +33,7 @@ var _ = Describe("Rebalance",
 
 		BeforeEach(func(ctx SpecContext) {
 			By("waiting until Cruise Control is ready")
-			Eventually(ctx, func() bool {
-				ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-				Expect(err).NotTo(HaveOccurred())
-				return ready
-			}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+			waitForCruiseControl(ctx)
 		})
 
 		Describe("Re-balancing Kafka cluster", func() {
@@ -50,48 +45,35 @@ var _ = Describe("Rebalance",
 					req.Reason = "integration testing"
 					req.DryRun = false
 
-					resp, err := cruisecontrol.DemoteBroker(ctx, req)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp.Failed()).To(BeFalse())
+					resp := send(ctx, cruisecontrol.DemoteBroker, req)
 
 					By("waiting until executing demote request finished")
-					Eventually(ctx, func() bool {
-						finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp.TaskID)
-						Expect(err).NotTo(HaveOccurred())
-						return finished
-					}, 300, 15).Should(BeTrue())
+					waitForTask(ctx, resp.TaskID)
 
 					By("checking that the broker has no leader partitions")
 					Eventually(ctx, func() int32 {
 						req2 := api.KafkaClusterStateRequestWithDefaults()
 						req2.Reason = "integration testing"
 
-						resp3, err := cruisecontrol.KafkaClusterState(ctx, req2)
-						Expect(err).NotTo(HaveOccurred())
-						Expect(resp3.Failed()).To(BeFalse())
+						resp3 := send(ctx, cruisecontrol.KafkaClusterState, req2)
 
-						Expect(resp3.Result.KafkaBrokerState.LeaderCountByBrokerID).ToNot(BeEmpty())
+						// A broker with a count of zero is not in the count maps, so check that the broker is known.
+						Expect(resp3.Result.KafkaBrokerState.IsController).To(HaveKey(strconv.Itoa(int(brokerID))))
 						leaders := resp3.Result.KafkaBrokerState.LeaderCountByBrokerID[strconv.Itoa(int(brokerID))]
 						log.V(0).Info("leader partitions on broker",
 							"broker_id", brokerID, "leaders", leaders)
 
 						return leaders
-					}, 300, 15).Should(BeNumerically("==", 0))
+					}, 300, 2).Should(BeNumerically("==", 0))
 
 					By("re-balancing cluster after broker got demoted")
 					req3 := api.RebalanceRequestWithDefaults()
 					req3.DryRun = false
 					req3.ExcludeRecentlyDemotedBrokers = false
-					resp4, err := cruisecontrol.Rebalance(ctx, req3)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp4.Failed()).To(BeFalse())
+					resp4 := send(ctx, cruisecontrol.Rebalance, req3)
 
 					By("waiting until re-balancing Kafka cluster finished")
-					Eventually(ctx, func() bool {
-						finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp4.TaskID)
-						Expect(err).NotTo(HaveOccurred())
-						return finished
-					}, 300, 15).Should(BeTrue())
+					waitForTask(ctx, resp4.TaskID)
 				})
 			})
 		})

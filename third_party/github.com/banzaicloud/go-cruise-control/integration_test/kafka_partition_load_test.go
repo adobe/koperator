@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -27,11 +26,7 @@ var _ = Describe("Kafka Partition Load", Label("api:kafka_partition_load", "api:
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Getting partition load information from Cruise Control", func() {
@@ -39,9 +34,7 @@ var _ = Describe("Kafka Partition Load", Label("api:kafka_partition_load", "api:
 			By("requesting partition load information")
 			req := api.KafkaPartitionLoadRequestWithDefaults()
 			req.MinValidPartitionRatio = 0
-			resp, err := cruisecontrol.KafkaPartitionLoad(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			resp := send(ctx, cruisecontrol.KafkaPartitionLoad, req)
 
 			By("getting load records")
 			records := resp.Result.Records

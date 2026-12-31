@@ -19,7 +19,6 @@ package integration_test
 import (
 	"strconv"
 
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,11 +35,7 @@ var _ = Describe("Remove Broker",
 
 		BeforeEach(func(ctx SpecContext) {
 			By("waiting until Cruise Control is ready")
-			Eventually(ctx, func() bool {
-				ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-				Expect(err).NotTo(HaveOccurred())
-				return ready
-			}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+			waitForCruiseControl(ctx)
 		})
 
 		AfterEach(func(ctx SpecContext) {
@@ -49,9 +44,8 @@ var _ = Describe("Remove Broker",
 			req.BrokerIDs = []int32{brokerID}
 			req.DryRun = false
 			req.Reason = "integration testing"
-			resp, err := cruisecontrol.AddBroker(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			resp := send(ctx, cruisecontrol.AddBroker, req)
+			waitForTask(ctx, resp.TaskID)
 		})
 
 		Describe("Removing a broker in Kafka cluster", func() {
@@ -62,32 +56,25 @@ var _ = Describe("Remove Broker",
 				req.DryRun = false
 				req.Reason = "integration testing"
 
-				resp, err := cruisecontrol.RemoveBroker(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				resp := send(ctx, cruisecontrol.RemoveBroker, req)
 
 				By("waiting until the remove task finished")
-				Eventually(ctx, func() bool {
-					finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp.TaskID)
-					Expect(err).NotTo(HaveOccurred())
-					return finished
-				}, 300, 15).Should(BeTrue())
+				waitForTask(ctx, resp.TaskID)
 
 				By("checking that the broker has no partition replicas")
 				Eventually(ctx, func() int32 {
 					req2 := api.KafkaClusterStateRequestWithDefaults()
 					req2.Reason = "integration testing"
 
-					resp2, err := cruisecontrol.KafkaClusterState(ctx, req2)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp2.Failed()).To(BeFalse())
+					resp2 := send(ctx, cruisecontrol.KafkaClusterState, req2)
 
-					Expect(resp2.Result.KafkaBrokerState.ReplicaCountByBrokerID).ToNot(BeEmpty())
+					// A broker with a count of zero is not in the count maps, so check that the broker is known.
+					Expect(resp2.Result.KafkaBrokerState.IsController).To(HaveKey(strconv.Itoa(int(brokerID))))
 					replicas := resp2.Result.KafkaBrokerState.ReplicaCountByBrokerID[strconv.Itoa(int(brokerID))]
 					log.V(0).Info("partition replicas on broker",
 						"broker_id", brokerID, "replicas", replicas)
 					return replicas
-				}, 300, 15).Should(BeNumerically("==", 0))
+				}, 300, 2).Should(BeNumerically("==", 0))
 			})
 		})
 	})

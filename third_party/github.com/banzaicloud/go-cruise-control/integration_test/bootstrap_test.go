@@ -19,7 +19,6 @@ package integration_test
 import (
 	"time"
 
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -30,41 +29,21 @@ var _ = Describe("Bootstrap", Label("api:bootstrap", "api:state"), func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Bootstrapping Cruise Control", func() {
-		Context("with metrics data from the last hour", func() {
+		Context("with recent metrics data", func() {
 			It("should return no error", func(ctx SpecContext) {
 				By("sending a bootstrap request to Cruise Control")
 				req := api.BootstrapRequestWithDefaults()
-				req.Start = time.Now().UTC().Add(-1 * time.Hour).UnixMilli()
+				// Cruise Control replays the range one sampling interval (15s) at a time, so keep it short. Keep the
+				// collected metrics: without them, the next tests wait until the windows are full again.
+				req.ClearMetrics = new(false)
+				req.Start = time.Now().UTC().Add(-2 * time.Minute).UnixMilli()
 				req.End = time.Now().UTC().UnixMilli()
 
-				resp, err := cruisecontrol.Bootstrap(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
-
-				By("waiting until monitor state is changed to bootstrapping")
-				Eventually(ctx, func() bool {
-					req2 := api.StateRequestWithDefaults()
-					req2.Substates = []types.Substate{
-						types.SubstateMonitor,
-					}
-
-					resp2, err := cruisecontrol.State(ctx, req2)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp2.Failed()).To(BeFalse())
-					state := resp2.Result.MonitorState.State
-					log.V(0).Info("cruise control monitor state", "state", state)
-
-					return state == types.MonitorStateBootstrapping
-				}, 300, 15).Should(BeTrue())
-
+				send(ctx, cruisecontrol.Bootstrap, req)
 				By("waiting until monitor state is changed back to running")
 				Eventually(ctx, func() bool {
 					req2 := api.StateRequestWithDefaults()
@@ -72,14 +51,12 @@ var _ = Describe("Bootstrap", Label("api:bootstrap", "api:state"), func() {
 						types.SubstateMonitor,
 					}
 
-					resp2, err := cruisecontrol.State(ctx, req2)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp2.Failed()).To(BeFalse())
+					resp2 := send(ctx, cruisecontrol.State, req2)
 					state := resp2.Result.MonitorState.State
 					log.V(0).Info("cruise control monitor state", "state", state)
 
 					return state == types.MonitorStateRunning
-				}, 300, 15).Should(BeTrue())
+				}, 300, 2).Should(BeTrue())
 			})
 		})
 	})

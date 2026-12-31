@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	"github.com/banzaicloud/go-cruise-control/integration_test/envtest"
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/client"
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/go-logr/logr"
@@ -33,8 +32,6 @@ import (
 )
 
 const (
-	CruiseControlReadyTimeout = 6000
-
 	AirportsTopicNewPartitionSize     = 35
 	AirportsTopicOldPartitionSize     = 30
 	AirPortsTopicName                 = "airports"
@@ -59,6 +56,7 @@ var _ = BeforeSuite(func(ctx context.Context) {
 
 	By("creating test environment")
 	log, logSyncFn, err = envtest.NewLogger(GinkgoWriter)
+	Expect(err).NotTo(HaveOccurred())
 	ctx = logr.NewContext(ctx, log)
 
 	opts, err := cli.NewProjectOptions(
@@ -90,7 +88,7 @@ var _ = BeforeSuite(func(ctx context.Context) {
 		ready, err := testEnv.Ready(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		return ready
-	}, 15, 12).Should(BeTrue())
+	}, 180, 2).Should(BeTrue())
 
 	// Get Cruise Control URL
 	u, err := testEnv.CruiseControlURL()
@@ -104,11 +102,7 @@ var _ = BeforeSuite(func(ctx context.Context) {
 	Expect(err).NotTo(HaveOccurred())
 
 	By("waiting until Cruise Control is ready")
-	Eventually(func() bool {
-		ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-		Expect(err).NotTo(HaveOccurred())
-		return ready
-	}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+	waitForCruiseControl(ctx)
 })
 
 var _ = AfterSuite(func(ctx context.Context) {
