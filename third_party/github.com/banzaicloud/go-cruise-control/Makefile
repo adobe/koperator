@@ -7,7 +7,8 @@ SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 
 CRUISE_CONTROL_VERSION ?= 2.5.118-adbe-20230504
-export CRUISE_CONTROL_IMAGE ?= docker.io/adobe/cruise-control:latest
+# Test the client against the Cruise Control that the operator deploys by default.
+export CRUISE_CONTROL_IMAGE ?= $(shell sed -n 's/.*DefaultCruiseControlImage = "\([^"]*\)".*/\1/p' ../../../../api/v1beta1/kafkacluster_types.go)
 
 PROJECT_DIR := $(shell dirname $(abspath $(lastword $(MAKEFILE_LIST))))
 
@@ -18,8 +19,12 @@ help: ## Display this help.
 
 ##@ Unique targets for go-cruise-control
 
+.PHONY: integration-images
+integration-images: ## Pull the images of the integration tests
+	docker compose -f deploy/docker-compose.yml pull --quiet
+
 .PHONY: integration-test
-integration-test: ## Run go integration test against code
+integration-test: ## Run go integration test against code, in the spec order of GINKGO_SEED if it is set
 	@cd integration_test && \
  	go test \
  		-v \
@@ -27,7 +32,7 @@ integration-test: ## Run go integration test against code
  		-test.v \
  		-test.paniconexit0 \
  		-timeout 2h \
- 		-ginkgo.v .
+ 		-ginkgo.v $(if $(GINKGO_SEED),-ginkgo.seed=$(GINKGO_SEED)) .
 
 .PHONY: go.work
 go.work: ## Create Go workspace

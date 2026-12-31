@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -28,11 +27,7 @@ var _ = Describe("Proposals", Label("api:proposals", "api:state"), func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Get current optimization proposal from Cruise Control", func() {
@@ -40,9 +35,7 @@ var _ = Describe("Proposals", Label("api:proposals", "api:state"), func() {
 			By("getting proposal from Cruise Control")
 			req := api.ProposalsRequestWithDefaults()
 			req.Reason = "integration testing"
-			resp, err := cruisecontrol.Proposals(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			resp := send(ctx, cruisecontrol.Proposals, req)
 
 			By("checking proposal")
 			provisionStatuses := []types.ProvisionStatus{

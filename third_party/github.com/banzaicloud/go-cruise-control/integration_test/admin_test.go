@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -28,11 +27,7 @@ var _ = Describe("Admin", Label("api:admin", "api:state"), Ordered, func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Updating Cruise Control configuration", func() {
@@ -55,9 +50,15 @@ var _ = Describe("Admin", Label("api:admin", "api:state"), Ordered, func() {
 				req.Reason = "integration testing"
 				req.EnableSelfHealingFor = anomalies
 
-				resp, err := cruisecontrol.Admin(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				// A failure must not leave self-healing on for the other tests.
+				DeferCleanup(func(ctx SpecContext) {
+					off := api.AdminRequestWithDefaults()
+					off.Reason = "integration testing"
+					off.DisableSelfHealingFor = anomalies
+					send(ctx, cruisecontrol.Admin, off)
+				})
+
+				resp := send(ctx, cruisecontrol.Admin, req)
 
 				By("checking that self-healing is enabled for all anomaly types")
 				for _, anomaly := range anomalies {
@@ -75,9 +76,7 @@ var _ = Describe("Admin", Label("api:admin", "api:state"), Ordered, func() {
 				req.Reason = "integration testing"
 				req.DisableSelfHealingFor = anomalies
 
-				resp, err := cruisecontrol.Admin(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				resp := send(ctx, cruisecontrol.Admin, req)
 
 				By("checking that self-healing is disabled for all anomaly types")
 				for _, anomaly := range anomalies {

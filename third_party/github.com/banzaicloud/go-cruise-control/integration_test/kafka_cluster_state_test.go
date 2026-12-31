@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -51,11 +50,7 @@ var _ = Describe("Kafka Cluster State", Label("api:kafka_cluster_state", "api:st
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Getting broker/partition state from Cruise Control", func() {
@@ -63,9 +58,14 @@ var _ = Describe("Kafka Cluster State", Label("api:kafka_cluster_state", "api:st
 			It("should result no errors", func(ctx SpecContext) {
 				By("requesting cluster state information")
 				req := api.KafkaClusterStateRequestWithDefaults()
-				resp, err := cruisecontrol.KafkaClusterState(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				// The replicas can still be catching up after an earlier test.
+				Eventually(ctx, func(g Gomega) {
+					state := send(ctx, cruisecontrol.KafkaClusterState, req).Result.KafkaPartitionState
+					g.Expect(state.UnderReplicatedPartitions).To(BeEmpty())
+					g.Expect(state.WithOfflineReplicas).To(BeEmpty())
+				}, taskTimeout, pollInterval).Should(Succeed())
+
+				resp := send(ctx, cruisecontrol.KafkaClusterState, req)
 
 				By("getting brokers state")
 				brokerState := resp.Result.KafkaBrokerState
@@ -92,9 +92,14 @@ var _ = Describe("Kafka Cluster State", Label("api:kafka_cluster_state", "api:st
 				req := api.KafkaClusterStateRequestWithDefaults()
 				req.Topic = AirPortsTopicName
 				req.Verbose = true
-				resp, err := cruisecontrol.KafkaClusterState(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				// The replicas can still be catching up after an earlier test.
+				Eventually(ctx, func(g Gomega) {
+					state := send(ctx, cruisecontrol.KafkaClusterState, req).Result.KafkaPartitionState
+					g.Expect(state.UnderReplicatedPartitions).To(BeEmpty())
+					g.Expect(state.WithOfflineReplicas).To(BeEmpty())
+				}, taskTimeout, pollInterval).Should(Succeed())
+
+				resp := send(ctx, cruisecontrol.KafkaClusterState, req)
 
 				By("getting brokers state")
 				brokerState := resp.Result.KafkaBrokerState

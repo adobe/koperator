@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -28,20 +27,15 @@ var _ = Describe("Pause Sampling", Label("api:pause_sampling", "api:resume_sampl
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	AfterEach(func(ctx SpecContext) {
 		By("resuming metric sampling Cruise Control")
 		req := api.ResumeSamplingRequestWithDefaults()
 		req.Reason = "integration testing"
-		resp, err := cruisecontrol.ResumeSampling(ctx, req)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Failed()).To(BeFalse())
+		send(ctx, cruisecontrol.ResumeSampling, req)
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Pausing metric sampling in Cruise Control", func() {
@@ -49,9 +43,7 @@ var _ = Describe("Pause Sampling", Label("api:pause_sampling", "api:resume_sampl
 			By("sending a bootstrap request to Cruise Control")
 			req := api.PauseSamplingRequestWithDefaults()
 			req.Reason = "integration testing"
-			resp, err := cruisecontrol.PauseSampling(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			send(ctx, cruisecontrol.PauseSampling, req)
 
 			By("waiting until monitor state is changed to paused")
 			Eventually(ctx, func() bool {
@@ -60,14 +52,12 @@ var _ = Describe("Pause Sampling", Label("api:pause_sampling", "api:resume_sampl
 					types.SubstateMonitor,
 				}
 
-				resp2, err := cruisecontrol.State(ctx, req2)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp2.Failed()).To(BeFalse())
+				resp2 := send(ctx, cruisecontrol.State, req2)
 				state := resp2.Result.MonitorState.State
 				log.V(0).Info("cruise control monitor state", "state", state)
 
 				return state == types.MonitorStatePaused
-			}, 300, 15).Should(BeTrue())
+			}, 300, 2).Should(BeTrue())
 		})
 	})
 })

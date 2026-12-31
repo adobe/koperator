@@ -17,7 +17,8 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
+	"context"
+
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,58 +30,64 @@ var _ = Describe("Topic Configuration", Label("api:topic_configuration", "api:us
 
 		BeforeEach(func(ctx SpecContext) {
 			By("waiting until Cruise Control is ready")
-			Eventually(ctx, func() bool {
-				ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-				Expect(err).NotTo(HaveOccurred())
-				return ready
-			}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+			waitForCruiseControl(ctx)
 		})
 
-		AfterAll(func(ctx SpecContext) {
+		// hasReplicationFactor asserts that all partitions of the airports topic are healthy and have that many replicas.
+		hasReplicationFactor := func(ctx context.Context, g Gomega, factor int32) {
+			GinkgoHelper()
+			req := api.KafkaClusterStateRequestWithDefaults()
+			req.Topic = AirPortsTopicName
+			req.Verbose = true
+			state := send(ctx, cruisecontrol.KafkaClusterState, req).Result.KafkaPartitionState
+
+			g.Expect(state.Offline).To(BeEmpty())
+			g.Expect(state.WithOfflineReplicas).To(BeEmpty())
+			g.Expect(state.UnderReplicatedPartitions).To(BeEmpty())
+			g.Expect(state.UnderMinISR).To(BeEmpty())
+			g.Expect(state.Other).NotTo(BeEmpty())
+			for _, partition := range state.Other {
+				g.Expect(partition.Replicas).To(HaveLen(int(factor)))
+			}
+		}
+
+		// setReplicationFactor changes the airports topic and waits until Kafka shows the change.
+		setReplicationFactor := func(ctx context.Context, factor int32) {
+			GinkgoHelper()
 			By("sending topic configuration request to Cruise Control")
 			req := api.TopicConfigurationRequestWithDefaults()
 			req.Topic = AirPortsTopicName
-			req.ReplicationFactor = AirportsTopicOldReplicationFactor
+			req.ReplicationFactor = factor
 			req.DryRun = false
 
-			resp, err := cruisecontrol.TopicConfiguration(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			resp := send(ctx, cruisecontrol.TopicConfiguration, req)
 
-			By("waiting until the rightsize task finished")
-			Eventually(ctx, func() bool {
-				finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp.TaskID)
-				Expect(err).NotTo(HaveOccurred())
-				return finished
-			}, 300, 15).Should(BeTrue())
+			By("waiting until the topic configuration task finished")
+			waitForTask(ctx, resp.TaskID)
+
+			By("checking the replication factor of the topic")
+			Eventually(ctx, func(g Gomega) {
+				hasReplicationFactor(ctx, g, factor)
+			}).WithTimeout(taskTimeout).WithPolling(pollInterval).Should(Succeed())
+
+			By("waiting until Cruise Control is ready")
+			waitForCruiseControl(ctx)
+		}
+
+		AfterAll(func(ctx SpecContext) {
+			// Cruise Control rejects a change to the factor that the topic has, for example if the spec failed early.
+			changed := InterceptGomegaFailure(func() {
+				hasReplicationFactor(ctx, Default, AirportsTopicOldReplicationFactor)
+			})
+			if changed != nil {
+				setReplicationFactor(ctx, AirportsTopicOldReplicationFactor)
+			}
 		})
 
 		Describe("Updating topic configuration in Kafka cluster", func() {
 			Context("by increasing it's replication factor", func() {
 				It("should return no error", func(ctx SpecContext) {
-					By("sending topic configuration request to Cruise Control")
-					req := api.TopicConfigurationRequestWithDefaults()
-					req.Topic = AirPortsTopicName
-					req.ReplicationFactor = AirportsTopicNewReplicationFactor
-					req.DryRun = false
-
-					resp, err := cruisecontrol.TopicConfiguration(ctx, req)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp.Failed()).To(BeFalse())
-
-					By("waiting until the topic configuration task finished")
-					Eventually(ctx, func() bool {
-						finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp.TaskID)
-						Expect(err).NotTo(HaveOccurred())
-						return finished
-					}, 300, 15).Should(BeTrue())
-
-					By("waiting until Cruise Control analyzer is ready")
-					Eventually(ctx, func() bool {
-						ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-						Expect(err).NotTo(HaveOccurred())
-						return ready
-					}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+					setReplicationFactor(ctx, AirportsTopicNewReplicationFactor)
 				})
 			})
 		})

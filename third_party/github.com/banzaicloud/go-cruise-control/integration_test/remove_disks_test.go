@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -29,19 +28,22 @@ var _ = Describe("Remove Disks",
 	Serial,
 	func() {
 		const (
-			brokerID                              = 0
-			logDir                                = "/var/lib/kafka/data0"
-			pollIntervalSeconds                   = 15
-			cruiseControlRemoveDiskTimeoutSeconds = 600
+			brokerID = 0
+			logDir   = "/var/lib/kafka/data0"
 		)
 
 		BeforeEach(func(ctx SpecContext) {
 			By("waiting until Cruise Control is ready")
-			Eventually(ctx, func() bool {
-				ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-				Expect(err).NotTo(HaveOccurred())
-				return ready
-			}, CruiseControlReadyTimeout, pollIntervalSeconds).Should(BeTrue())
+			waitForCruiseControl(ctx)
+		})
+
+		AfterEach(func(ctx SpecContext) {
+			By("moving replicas back to the removed disk")
+			req := api.RebalanceRequestWithDefaults()
+			req.DryRun = false
+			req.RebalanceDisk = true
+			resp := send(ctx, cruisecontrol.Rebalance, req)
+			waitForTask(ctx, resp.TaskID)
 		})
 
 		Describe("Removing a disk in Kafka cluster", func() {
@@ -54,51 +56,41 @@ var _ = Describe("Remove Disks",
 				}
 				req.Reason = "integration testing"
 
-				resp, err := cruisecontrol.RemoveDisks(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				resp := send(ctx, cruisecontrol.RemoveDisks, req)
 
 				By("waiting until the remove task finished")
-				Eventually(ctx, func() bool {
-					finished, err := helpers.HasUserTaskFinished(ctx, cruisecontrol, resp.TaskID)
-					Expect(err).NotTo(HaveOccurred())
-					return finished
-				}, cruiseControlRemoveDiskTimeoutSeconds, pollIntervalSeconds).Should(BeTrue())
+				waitForTask(ctx, resp.TaskID)
 
 				By("checking that the disk has been drained")
-				req2 := api.KafkaClusterLoadRequestWithDefaults()
-				req2.PopulateDiskInfo = true
-				req2.Reason = "integration testing"
+				// The load can be older than the move, so poll.
+				Eventually(ctx, func(g Gomega) {
+					req2 := api.KafkaClusterLoadRequestWithDefaults()
+					req2.PopulateDiskInfo = true
+					req2.Reason = "integration testing"
 
-				resp2, err := cruisecontrol.KafkaClusterLoad(ctx, req2)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp2.Failed()).To(BeFalse())
+					resp2 := send(ctx, cruisecontrol.KafkaClusterLoad, req2)
 
-				Expect(resp2.Result.Brokers).ToNot(BeEmpty())
+					g.Expect(resp2.Result.Brokers).ToNot(BeEmpty())
 
-				var affectedBroker types.BrokerLoadStats
-				for _, broker := range resp2.Result.Brokers {
-					if broker.Broker == brokerID {
-						affectedBroker = broker
-						break
+					var affectedBroker types.BrokerLoadStats
+					var brokerFound bool
+					for _, broker := range resp2.Result.Brokers {
+						if broker.Broker == brokerID {
+							affectedBroker = broker
+							brokerFound = true
+							break
+						}
 					}
-				}
 
-				Expect(affectedBroker).ToNot(BeNil())
+					g.Expect(brokerFound).To(BeTrue())
 
-				var affectedDiskState types.DiskStats
-				for logDir, state := range affectedBroker.DiskState {
-					if logDir == logDir {
-						affectedDiskState = state
-						break
-					}
-				}
+					affectedDiskState, found := affectedBroker.DiskState[logDir]
+					g.Expect(found).To(BeTrue())
 
-				Expect(affectedDiskState).ToNot(BeNil())
-
-				replicas := affectedDiskState.NumReplicas
-				log.V(0).Info("partition replicas on broker disk", "broker_id", brokerID, "logDir", logDir, "replicas", replicas)
-				Expect(replicas).To(BeNumerically("==", 0))
+					replicas := affectedDiskState.NumReplicas
+					log.V(0).Info("partition replicas on broker disk", "broker_id", brokerID, "logDir", logDir, "replicas", replicas)
+					g.Expect(replicas).To(BeNumerically("==", 0))
+				}).WithTimeout(taskTimeout).WithPolling(pollInterval).Should(Succeed())
 			})
 		})
 	})

@@ -27,8 +27,8 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/cli/cli/command"
 	"github.com/docker/cli/cli/flags"
-	"github.com/docker/compose/v2/pkg/api"
-	"github.com/docker/compose/v2/pkg/compose"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/docker/compose/v5/pkg/compose"
 	"github.com/pkg/errors"
 )
 
@@ -40,7 +40,7 @@ const (
 )
 
 type Environment struct {
-	composer api.Service
+	composer api.Compose
 	project  *types.Project
 	reuse    bool
 }
@@ -125,7 +125,8 @@ func (e *Environment) Ready(ctx context.Context) (bool, error) {
 	}
 
 	for _, c := range ps {
-		if c.State != stateRunning && c.Health != healthStateHealthy {
+		// A container without a health check has no health state.
+		if c.State != stateRunning || (c.Health != "" && c.Health != healthStateHealthy) {
 			return false, nil
 		}
 	}
@@ -161,7 +162,7 @@ func (e *Environment) Services() []string {
 
 func New(o *cli.ProjectOptions, reuse bool) (*Environment, error) {
 	ctx := context.Background()
-	project, err := cli.ProjectFromOptions(ctx, o)
+	project, err := o.LoadProject(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -191,8 +192,13 @@ func New(o *cli.ProjectOptions, reuse bool) (*Environment, error) {
 		return nil, err
 	}
 
+	composer, err := compose.NewComposeService(cmd)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Environment{
-		composer: compose.NewComposeService(cmd),
+		composer: composer,
 		project:  project,
 		reuse:    reuse,
 	}, nil

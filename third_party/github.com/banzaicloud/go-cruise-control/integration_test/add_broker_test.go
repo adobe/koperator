@@ -17,7 +17,9 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
+	"context"
+	"strconv"
+
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -33,17 +35,11 @@ var _ = Describe("Add Broker", Label("api:add_broker", "api:state"), Serial, fun
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 
 		By("getting list of ready goals")
 		req := api.StateRequestWithDefaults()
-		resp, err := cruisecontrol.State(ctx, req)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Failed()).To(BeFalse())
+		resp := send(ctx, cruisecontrol.State, req)
 		readyGoals = resp.Result.AnalyzerState.ReadyGoals
 	})
 
@@ -56,9 +52,11 @@ var _ = Describe("Add Broker", Label("api:add_broker", "api:state"), Serial, fun
 				req.Reason = "integration testing"
 				req.DryRun = false
 
-				resp, err := cruisecontrol.AddBroker(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				resp := send(ctx, cruisecontrol.AddBroker, req)
+				waitForTask(ctx, resp.TaskID)
+
+				By("checking that the broker has partition replicas")
+				expectReplicasOnBroker(ctx, brokerID)
 			})
 		})
 	})
@@ -71,10 +69,21 @@ var _ = Describe("Add Broker", Label("api:add_broker", "api:state"), Serial, fun
 				req.Reason = "integration testing"
 				req.DryRun = false
 
-				resp, err := cruisecontrol.AddBroker(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				resp := send(ctx, cruisecontrol.AddBroker, req)
+				waitForTask(ctx, resp.TaskID)
+
+				By("checking that the broker has partition replicas")
+				expectReplicasOnBroker(ctx, brokerID)
 			})
 		})
 	})
 })
+
+// expectReplicasOnBroker polls, because Cruise Control serves the cluster state from a cache that lags behind Kafka.
+func expectReplicasOnBroker(ctx context.Context, brokerID int32) {
+	GinkgoHelper()
+	Eventually(ctx, func(g Gomega) {
+		resp := send(ctx, cruisecontrol.KafkaClusterState, api.KafkaClusterStateRequestWithDefaults())
+		g.Expect(resp.Result.KafkaBrokerState.ReplicaCountByBrokerID[strconv.Itoa(int(brokerID))]).To(BeNumerically(">", 0))
+	}).WithTimeout(taskTimeout).WithPolling(pollInterval).Should(Succeed())
+}

@@ -45,7 +45,8 @@ services:
     container_name: cruisecontrolmetrics
     environment:
       - METRICS_REPORTER_FILE=/opt/cruise-control/cruise-control/build/dependant-libs/cruise-control-metrics-reporter.jar
-    command: ["sh", "-c", "apt-get update && apt-get install -y netcat-openbsd && /run.sh"]
+    init: true
+    command: ["/run.sh"]
     networks:
       - kafka
     volumes:
@@ -73,7 +74,8 @@ services:
     user: root
     hostname: kafka-0
     container_name: kafka-0
-    command: ["sh", "-c", "apt-get update && apt-get install -y netcat-openbsd && /run.sh"]
+    init: true
+    command: ["/run.sh"]
     environment:
       - KAFKA_BROKER_ID=0
       - KAFKA_ADVERTISED_LISTENERS=INTERNAL://kafka-0:9092,EXTERNAL://kafka-0:9093,CONTROLLER://kafka-0:9094
@@ -108,13 +110,7 @@ services:
         source: ./kafka/run.sh
         target: /run.sh
     healthcheck:
-      test: [
-          "CMD",
-          "nc",
-          "-z",
-          "127.0.0.1",
-          "9092"
-      ]
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/9092"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -126,7 +122,8 @@ services:
     user: root
     hostname: kafka-1
     container_name: kafka-1
-    command: ["sh", "-c", "apt-get update && apt-get install -y netcat-openbsd && /run.sh"]
+    init: true
+    command: ["/run.sh"]
     environment:
       - KAFKA_BROKER_ID=1
       - KAFKA_ADVERTISED_LISTENERS=INTERNAL://kafka-1:9092,EXTERNAL://kafka-1:9093,CONTROLLER://kafka-1:9094
@@ -161,13 +158,7 @@ services:
         source: ./kafka/run.sh
         target: /run.sh
     healthcheck:
-      test: [
-          "CMD",
-          "nc",
-          "-z",
-          "127.0.0.1",
-          "9092"
-      ]
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/9092"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -179,7 +170,8 @@ services:
     user: root
     hostname: kafka-2
     container_name: kafka-2
-    command: ["sh", "-c", "apt-get update && apt-get install -y netcat-openbsd && /run.sh"]
+    init: true
+    command: ["/run.sh"]
     environment:
       - KAFKA_BROKER_ID=2
       - KAFKA_ADVERTISED_LISTENERS=INTERNAL://kafka-2:9092,EXTERNAL://kafka-2:9093,CONTROLLER://kafka-2:9094
@@ -214,13 +206,7 @@ services:
         source: ./kafka/run.sh
         target: /run.sh
     healthcheck:
-      test: [
-          "CMD",
-          "nc",
-          "-z",
-          "127.0.0.1",
-          "9092"
-      ]
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/9092"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -232,7 +218,8 @@ services:
     restart: unless-stopped
     hostname: cruisecontrol
     container_name: cruisecontrol
-    command: ["sh", "-c", "apt-get update && apt-get install -y bash procps && /opt/cruise-control/start.sh"]
+    init: true
+    command: ["/opt/cruise-control/start.sh"]
     environment:
       - BOOTSTRAP_SERVERS=kafka-0:9092,kafka-1:9092,kafka-2:9092
     ports:
@@ -272,20 +259,21 @@ services:
       - TOPIC=airports
     env_file:
       - producer/producer.env
-    command: ["sh", "-c", "apt-get update && apt-get install -y netcat-openbsd && /wait-for-it -t 120 kafka-0:9092 -- /producer/run.sh"]
+    init: true
+    command: ["/producer/run.sh"]
     networks:
       - kafka
     depends_on:
-      - kafka-0
-      - kafka-1
-      - kafka-2
+      kafka-0:
+        condition: service_healthy
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
     volumes:
       - type: bind
         source: ./producer
         target: /producer
-      - type: bind
-        source: ./wait-for-it
-        target: /wait-for-it
     healthcheck:
       test: [
           "CMD",
@@ -309,20 +297,21 @@ services:
       - TOPIC=airports
     env_file:
       - consumer/consumer.env
-    command: ["sh", "-c", "apt-get update && apt-get install -y netcat-openbsd && /wait-for-it -t 120 kafka-0:9092 -- /consumer/run.sh"]
+    init: true
+    command: ["/consumer/run.sh"]
     networks:
       - kafka
     depends_on:
-      - kafka-0
-      - kafka-1
-      - kafka-2
+      kafka-0:
+        condition: service_healthy
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
     volumes:
       - type: bind
         source: ./consumer
         target: /consumer
-      - type: bind
-        source: ./wait-for-it
-        target: /wait-for-it
     healthcheck:
       test: [
           "CMD",

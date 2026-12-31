@@ -1,0 +1,87 @@
+name: Cruise Control client
+
+# The integration tests of third_party/github.com/banzaicloud/go-cruise-control. They start Kafka and Cruise Control
+# in Docker Compose and take long, so they run only when the client or the Cruise Control image changes.
+on:
+  push:
+    branches:
+      - main
+    paths: &paths
+      - .github/workflows/cruise-control-client.yml
+      - api/v1beta1/kafkacluster_types.go
+      - third_party/github.com/banzaicloud/go-cruise-control/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  # Only an older run of the same pull request is cancelled: each push to main is checked.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  integration-test:
+    name: Integration test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # kafkacluster_types.go changes often: of that file only the Cruise Control image counts.
+      - name: Check what changed
+        id: changes
+        env:
+          # A push can have several commits. A pull request is checked against its base, the first parent.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base=HEAD^1
+          if [ -n "$BEFORE" ]; then
+            git fetch --quiet --depth=1 origin "$BEFORE"
+            base=$BEFORE
+          fi
+          run=true
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] &&
+            git diff --quiet "$base" HEAD -- .github/workflows/cruise-control-client.yml third_party/github.com/banzaicloud/go-cruise-control &&
+            ! git diff -U0 "$base" HEAD -- api/v1beta1/kafkacluster_types.go | grep '^[-+].*DefaultCruiseControlImage = ' >/dev/null; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: third_party/github.com/banzaicloud/go-cruise-control/integration_test/go.mod
+          cache: false
+
+      # A registry answers with an error now and then, and one failed pull fails the whole test run.
+      - name: Pull the images
+        if: steps.changes.outputs.run == 'true'
+        timeout-minutes: 15
+        run: |
+          attempt=1
+          until timeout --kill-after=10s 300s make -C third_party/github.com/banzaicloud/go-cruise-control integration-images; do
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::The pull of the images failed after ${attempt} attempts"
+              exit 1
+            fi
+            delay=$((5 << (attempt - 1)))
+            echo "::warning::The pull of the images failed (attempt ${attempt}/5); retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
+
+      - name: Run the client against Cruise Control and Kafka in Docker Compose
+        if: steps.changes.outputs.run == 'true'
+        env:
+          # The specs share one cluster and run in random order. One order for each pull request: a re-run
+          # or a new push repeats it.
+          GINKGO_SEED: ${{ github.event.pull_request.number || github.run_number }}
+        run: make -C third_party/github.com/banzaicloud/go-cruise-control integration-test

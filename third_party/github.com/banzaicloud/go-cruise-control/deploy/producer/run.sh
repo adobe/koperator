@@ -32,7 +32,7 @@ create_topic() {
     --create \
     --if-not-exists \
     --partitions 32 \
-    --replication-factor 3 \
+    --replication-factor 2 \
     --topic "__CruiseControlMetrics"
 }
 

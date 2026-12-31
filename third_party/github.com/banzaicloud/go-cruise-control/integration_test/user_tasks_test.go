@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -27,20 +26,14 @@ var _ = Describe("User Tasks", Label("api:user_tasks", "api:state"), func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Getting the list of user tasks from Cruise Control", func() {
 		It("should result no errors", func(ctx SpecContext) {
 			By("requesting load information")
 			req := api.UserTasksRequestWithDefaults()
-			resp, err := cruisecontrol.UserTasks(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			resp := send(ctx, cruisecontrol.UserTasks, req)
 			Expect(len(resp.Result.UserTasks)).To(BeNumerically(">", 0))
 		})
 	})

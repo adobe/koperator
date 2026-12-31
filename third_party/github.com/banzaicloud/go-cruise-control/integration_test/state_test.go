@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -28,11 +27,7 @@ var _ = Describe("State", Label("api:state"), func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Getting Cruise Control state", func() {
@@ -40,37 +35,16 @@ var _ = Describe("State", Label("api:state"), func() {
 			By("sending request for Cruise Control state")
 			req := api.StateRequestWithDefaults()
 
-			resp, err := cruisecontrol.State(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Failed()).To(BeFalse())
+			resp := send(ctx, cruisecontrol.State, req)
 
 			By("checking Executor")
-			execStateTypes := []types.ExecutorStateType{
-				types.ExecutorStateTypeNoTaskInProgress,
-				types.ExecutorStateTypeStartingExecution,
-				types.ExecutorStateTypeInterBrokerReplicaMovementTaskInProgress,
-				types.ExecutorStateTypeIntraBrokerReplicaMovementTaskInProgress,
-				types.ExecutorStateTypeLeaderMovementTaskInProgress,
-				types.ExecutorStateTypeStoppingExecution,
-				types.ExecutorStateTypeInitializingProposalExecution,
-				types.ExecutorStateTypeGeneratingProposalsForExecution,
-			}
-			Expect(resp.Result.ExecutorState.State).To(BeElementOf(execStateTypes))
+			Expect(resp.Result.ExecutorState.State).To(Equal(types.ExecutorStateTypeNoTaskInProgress))
 
 			By("checking Analyzer")
 			Expect(resp.Result.AnalyzerState.ReadyGoals).ToNot(BeEmpty())
 
 			By("checking Monitor")
-			monStateTypes := []types.MonitorState{
-				types.MonitorStateNotStarted,
-				types.MonitorStateRunning,
-				types.MonitorStatePaused,
-				types.MonitorStateSampling,
-				types.MonitorStateBootstrapping,
-				types.MonitorStateTraining,
-				types.MonitorStateLoading,
-			}
-			Expect(resp.Result.MonitorState.State).To(BeElementOf(monStateTypes))
+			Expect(resp.Result.MonitorState.State).To(Equal(types.MonitorStateRunning))
 		})
 	})
 })

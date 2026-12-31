@@ -17,7 +17,6 @@ limitations under the License.
 package integration_test
 
 import (
-	"github.com/banzaicloud/go-cruise-control/integration_test/helpers"
 	"github.com/banzaicloud/go-cruise-control/pkg/api"
 	"github.com/banzaicloud/go-cruise-control/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -28,11 +27,7 @@ var _ = Describe("Resume Sampling", Label("api:pause_sampling", "api:resume_samp
 
 	BeforeEach(func(ctx SpecContext) {
 		By("waiting until Cruise Control is ready")
-		Eventually(ctx, func() bool {
-			ready, err := helpers.IsCruiseControlReady(ctx, cruisecontrol)
-			Expect(err).NotTo(HaveOccurred())
-			return ready
-		}, CruiseControlReadyTimeout, 15).Should(BeTrue())
+		waitForCruiseControl(ctx)
 	})
 
 	Describe("Resuming metric sampling in Cruise Control", func() {
@@ -41,9 +36,7 @@ var _ = Describe("Resume Sampling", Label("api:pause_sampling", "api:resume_samp
 				By("pausing sampling")
 				req := api.PauseSamplingRequestWithDefaults()
 				req.Reason = "integration testing"
-				resp, err := cruisecontrol.PauseSampling(ctx, req)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Failed()).To(BeFalse())
+				send(ctx, cruisecontrol.PauseSampling, req)
 
 				By("waiting until monitor state is changed to paused")
 				Eventually(ctx, func() bool {
@@ -52,21 +45,17 @@ var _ = Describe("Resume Sampling", Label("api:pause_sampling", "api:resume_samp
 						types.SubstateMonitor,
 					}
 
-					resp2, err := cruisecontrol.State(ctx, req2)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp2.Failed()).To(BeFalse())
+					resp2 := send(ctx, cruisecontrol.State, req2)
 					state := resp2.Result.MonitorState.State
 					log.V(0).Info("cruise control monitor state", "state", state)
 
 					return state == types.MonitorStatePaused
-				}, 300, 15).Should(BeTrue())
+				}, 300, 2).Should(BeTrue())
 
 				By("resuming metric sampling Cruise Control")
 				req2 := api.ResumeSamplingRequestWithDefaults()
 				req2.Reason = "integration testing"
-				resp2, err := cruisecontrol.ResumeSampling(ctx, req2)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp2.Failed()).To(BeFalse())
+				send(ctx, cruisecontrol.ResumeSampling, req2)
 
 				By("waiting until monitor state is changed to running")
 				Eventually(ctx, func() bool {
@@ -75,14 +64,12 @@ var _ = Describe("Resume Sampling", Label("api:pause_sampling", "api:resume_samp
 						types.SubstateMonitor,
 					}
 
-					resp3, err := cruisecontrol.State(ctx, req3)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(resp3.Failed()).To(BeFalse())
+					resp3 := send(ctx, cruisecontrol.State, req3)
 					state := resp3.Result.MonitorState.State
 					log.V(0).Info("cruise control monitor state", "state", state)
 
 					return state == types.MonitorStateRunning
-				}, 300, 15).Should(BeTrue())
+				}, 300, 2).Should(BeTrue())
 
 			})
 		})
