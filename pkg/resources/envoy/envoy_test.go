@@ -27,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -60,7 +61,7 @@ func TestReconcileDeletesUnusedIngress(t *testing.T) {
 	}
 	for _, remove := range []bool{true, false} {
 		c := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(append(unused, kept...)...).Build()
-		cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "kafka"}}
+		cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "kafka", UID: uuid.NewUUID()}}
 		cluster.Spec.RemoveUnusedIngressResources = remove
 		cluster.Spec.ListenersConfig.ExternalListeners = []v1beta1.ExternalListenerConfig{
 			{CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "plain"}, AccessMethod: corev1.ServiceTypeNodePort},
@@ -79,11 +80,27 @@ func TestReconcileDeletesUnusedIngress(t *testing.T) {
 	}
 }
 
+// An object can be left without its Service, for example when someone deleted the Service.
+func TestReconcileDeletesIngressWithoutService(t *testing.T) {
+	t.Parallel()
+	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deployment", Namespace: "kafka", Labels: labelsForEnvoyIngress("test", "plain")}}
+	c := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(deployment).Build()
+	cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "kafka", UID: uuid.NewUUID()}}
+	cluster.Spec.RemoveUnusedIngressResources = true
+	cluster.Spec.ListenersConfig.ExternalListeners = []v1beta1.ExternalListenerConfig{
+		{CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "plain"}, AccessMethod: corev1.ServiceTypeNodePort},
+	}
+
+	require.NoError(t, New(c, cluster).Reconcile(logr.Discard()))
+	err := c.Get(t.Context(), client.ObjectKeyFromObject(deployment), &appsv1.Deployment{})
+	require.True(t, apierrors.IsNotFound(err))
+}
+
 // The label of the ingress config az1 of the listener ext is the name of the unused listener.
 func TestReconcileKeepsIngressWithLabelOfUnusedListener(t *testing.T) {
 	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).Build()
-	cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "kafka"}}
+	cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "kafka", UID: uuid.NewUUID()}}
 	cluster.Spec.RemoveUnusedIngressResources = true
 	cluster.Spec.Brokers = []v1beta1.Broker{{Id: 0, BrokerConfig: &v1beta1.BrokerConfig{BrokerIngressMapping: []string{"az1", "az1-b"}}}}
 	configs := map[string]v1beta1.IngressConfig{
