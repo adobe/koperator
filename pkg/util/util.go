@@ -27,7 +27,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,15 +43,11 @@ import (
 	"go.uber.org/zap/zapcore"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientCtrl "sigs.k8s.io/controller-runtime/pkg/client"
 	k8s_zap "sigs.k8s.io/controller-runtime/pkg/log/zap"
-
-	apiutil "github.com/banzaicloud/koperator/api/util"
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
@@ -67,47 +65,11 @@ const (
 	ExternalListenerLabelNameKey      = "eListenerName"
 )
 
-// IntstrPointer generate IntOrString pointer from int
-func IntstrPointer(i int) *intstr.IntOrString {
-	is := intstr.FromInt(i)
-	return &is
-}
-
-// Int64Pointer generates int64 pointer from int64
-func Int64Pointer(i int64) *int64 {
-	return &i
-}
-
-// Int32Pointer generates int32 pointer from int32
-func Int32Pointer(i int32) *int32 {
-	return &i
-}
-
-// BoolPointer generates bool pointer from bool
-func BoolPointer(b bool) *bool {
-	return &b
-}
-
-// IntPointer generates int pointer from int
-func IntPointer(i int) *int {
-	return &i
-}
-
-// StringPointer generates string pointer from string
-func StringPointer(s string) *string {
-	return &s
-}
-
-// QuantityPointer generates Quantity pointer from Quantity
-func QuantityPointer(q resource.Quantity) *resource.Quantity {
-	return &q
-}
-
 // MapStringStringPointer generates a map[string]*string
 func MapStringStringPointer(in map[string]string) (out map[string]*string) {
 	out = make(map[string]*string)
 	for k, v := range in {
-		out[k] = StringPointer(v)
+		out[k] = new(v)
 	}
 	return
 }
@@ -115,9 +77,7 @@ func MapStringStringPointer(in map[string]string) (out map[string]*string) {
 func MergeAnnotations(annotations ...map[string]string) map[string]string {
 	rtn := make(map[string]string)
 	for _, a := range annotations {
-		for k, v := range a {
-			rtn[k] = v
-		}
+		maps.Copy(rtn, a)
 	}
 
 	return rtn
@@ -148,20 +108,10 @@ func ConvertPropertiesToMapStringPointer(pp *properties.Properties) map[string]*
 	result := make(map[string]*string, pp.Len())
 	for _, key := range pp.Keys() {
 		if p, ok := pp.Get(key); ok {
-			result[key] = StringPointer(p.Value())
+			result[key] = new(p.Value())
 		}
 	}
 	return result
-}
-
-// StringSliceRemove will remove s from list
-func StringSliceRemove(list []string, s string) []string {
-	for i, v := range list {
-		if v == s {
-			list = append(list[:i], list[i+1:]...)
-		}
-	}
-	return list
 }
 
 // returns the union of the ids of the configured (Spec.Brokers) and the running (BrokerState) brokers
@@ -285,12 +235,12 @@ func IsIngressConfigInUse(iConfigName, defaultConfigName string, cluster *v1beta
 			return false
 		}
 		if len(brokerConfig.BrokerIngressMapping) == 0 && iConfigName == defaultConfigName ||
-			apiutil.StringSliceContains(brokerConfig.BrokerIngressMapping, iConfigName) {
+			slices.Contains(brokerConfig.BrokerIngressMapping, iConfigName) {
 			return true
 		}
 	}
 	for _, status := range cluster.Status.BrokersState {
-		if apiutil.StringSliceContains(status.ExternalListenerConfigNames, iConfigName) {
+		if slices.Contains(status.ExternalListenerConfigNames, iConfigName) {
 			return true
 		}
 	}
@@ -313,11 +263,11 @@ func ShouldIncludeBroker(brokerConfig *v1beta1.BrokerConfig, status v1beta1.Kafk
 	// in KRaft mode, controller only are excluded
 	if brokerConfig != nil && (len(brokerConfig.Roles) == 0 || brokerConfig.IsBrokerNode()) {
 		if len(brokerConfig.BrokerIngressMapping) == 0 && (ingressConfigName == defaultIngressConfigName || defaultIngressConfigName == "") ||
-			apiutil.StringSliceContains(brokerConfig.BrokerIngressMapping, ingressConfigName) {
+			slices.Contains(brokerConfig.BrokerIngressMapping, ingressConfigName) {
 			return true
 		}
 		if brokerState, ok := status.BrokersState[strconv.Itoa(brokerID)]; ok {
-			if apiutil.StringSliceContains(brokerState.ExternalListenerConfigNames, ingressConfigName) {
+			if slices.Contains(brokerState.ExternalListenerConfigNames, ingressConfigName) {
 				return true
 			}
 		}
@@ -328,7 +278,7 @@ func ShouldIncludeBroker(brokerConfig *v1beta1.BrokerConfig, status v1beta1.Kafk
 		if brokerState, ok := status.BrokersState[strconv.Itoa(brokerID)]; ok {
 			ccState := brokerState.GracefulActionState.CruiseControlState
 			if ccState.IsDownscale() && !ccState.IsSucceeded() &&
-				apiutil.StringSliceContains(brokerState.ExternalListenerConfigNames, ingressConfigName) {
+				slices.Contains(brokerState.ExternalListenerConfigNames, ingressConfigName) {
 				return true
 			}
 		}
@@ -426,18 +376,10 @@ func GetRandomString(length int) (string, error) {
 	chars := []rune(symbolSet)
 
 	var b strings.Builder
-	for i := 0; i < length; i++ {
+	for range length {
 		b.WriteRune(chars[rand.Intn(len(chars))])
 	}
 	return b.String(), nil
-}
-
-// computes the max between 2 ints
-func Max(x, y int) int {
-	if x < y {
-		return y
-	}
-	return x
 }
 
 func CreateLogger(debug bool, development bool) logr.Logger {

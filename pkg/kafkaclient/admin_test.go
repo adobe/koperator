@@ -76,12 +76,12 @@ func TestAlterPerBrokerConfigReturnsValidationError(t *testing.T) {
 		result.ResourceName = "1"
 		if cluster.CurrentNode() == 1 && alter.ValidateOnly && len(alter.Resources) == 1 && alter.Resources[0].ResourceName == "1" {
 			result.ErrorCode = kerr.InvalidConfig.Code
-			result.ErrorMessage = kmsg.StringPtr("rejected test configuration")
+			result.ErrorMessage = new("rejected test configuration")
 		}
 		resp.Resources = append(resp.Resources, result)
 		return resp, nil, true
 	})
-	changes := map[string]*string{"log.cleaner.threads": kmsg.StringPtr("not-a-number")}
+	changes := map[string]*string{"log.cleaner.threads": new("not-a-number")}
 	require.ErrorContains(t, client.AlterPerBrokerConfig(1, changes, true), "rejected test configuration")
 	var notReady errorfactory.BrokersNotReady
 	require.ErrorAs(t, client.AlterPerBrokerConfig(404, changes, true), &notReady)
@@ -221,7 +221,7 @@ func TestGetTopicRefreshesMetadataAfterLostConfigReply(t *testing.T) {
 				}
 				resp := req.ResponseKind().(*kmsg.MetadataResponse)
 				resp.Brokers, resp.ControllerID = []kmsg.MetadataResponseBroker{broker}, broker.NodeID
-				resp.Topics = []kmsg.MetadataResponseTopic{{Topic: kmsg.StringPtr(topic), ErrorCode: kerr.UnknownTopicOrPartition.Code}}
+				resp.Topics = []kmsg.MetadataResponseTopic{{Topic: new(topic), ErrorCode: kerr.UnknownTopicOrPartition.Code}}
 				return resp, nil, true
 			})
 			cluster.ControlKey(int16(kmsg.DescribeConfigs), func(kmsg.Request) (kmsg.Response, error, bool) {
@@ -261,7 +261,7 @@ func TestTopicLookupReadsConfigFromMetadataBroker(t *testing.T) {
 		resp.Brokers = []kmsg.MetadataResponseBroker{{NodeID: 1, Host: host, Port: int32(portNumber)}}
 		resp.ControllerID = 1
 		resp.Topics = []kmsg.MetadataResponseTopic{{
-			Topic: kmsg.StringPtr(topic), Partitions: []kmsg.MetadataResponseTopicPartition{{Replicas: []int32{1}}},
+			Topic: new(topic), Partitions: []kmsg.MetadataResponseTopicPartition{{Replicas: []int32{1}}},
 		}}
 		return resp, nil, true
 	})
@@ -385,7 +385,7 @@ func TestDeleteTopicWaitUsesOnlyMetadata(t *testing.T) {
 				resp := req.ResponseKind().(*kmsg.MetadataResponse)
 				resp.Brokers, resp.ControllerID = []kmsg.MetadataResponseBroker{broker}, broker.NodeID
 				result := kmsg.NewMetadataResponseTopic()
-				result.Topic = kmsg.StringPtr(topic)
+				result.Topic = new(topic)
 				if metadataPolls.Add(1) > 1 {
 					result.ErrorCode = kerr.UnknownTopicOrPartition.Code
 				}
@@ -422,7 +422,7 @@ func TestReplicaHealthIncludesInternalTopics(t *testing.T) {
 		resp := req.ResponseKind().(*kmsg.MetadataResponse)
 		resp.Brokers = []kmsg.MetadataResponseBroker{broker}
 		resp.Topics = []kmsg.MetadataResponseTopic{{
-			Topic: kmsg.StringPtr("__internal-test"), IsInternal: true,
+			Topic: new("__internal-test"), IsInternal: true,
 			Partitions: []kmsg.MetadataResponseTopicPartition{
 				{Partition: 0, Replicas: []int32{0, 1, 2}, ISR: []int32{0}, OfflineReplicas: []int32{1}},
 				{Partition: 1, Replicas: []int32{0, 1}, ISR: []int32{0}, OfflineReplicas: []int32{1}},
@@ -451,7 +451,7 @@ func TestReplicaHealthUsesReplicaDataDespiteLeaderErrors(t *testing.T) {
 			metadata := &kmsg.MetadataResponse{
 				Brokers: []kmsg.MetadataResponseBroker{{NodeID: 0}},
 				Topics: []kmsg.MetadataResponseTopic{{
-					Topic: kmsg.StringPtr("test-topic"), ErrorCode: tc.topicError,
+					Topic: new("test-topic"), ErrorCode: tc.topicError,
 					Partitions: []kmsg.MetadataResponseTopicPartition{{
 						ErrorCode: tc.partitionError, Replicas: []int32{0, 1, 2},
 						ISR: []int32{0}, OfflineReplicas: []int32{1},
@@ -470,7 +470,7 @@ func TestReplicaHealthRejectsMissingListenerWithoutOfflineReplicas(t *testing.T)
 	metadata := &kmsg.MetadataResponse{
 		Brokers: []kmsg.MetadataResponseBroker{{NodeID: 0}},
 		Topics: []kmsg.MetadataResponseTopic{{
-			Topic: kmsg.StringPtr("test-topic"),
+			Topic: new("test-topic"),
 			Partitions: []kmsg.MetadataResponseTopicPartition{{
 				ErrorCode: kerr.ListenerNotFound.Code, Replicas: []int32{0}, ISR: []int32{0},
 			}},
@@ -491,14 +491,14 @@ func TestReplicaHealthRefreshesAfterTopicDeletion(t *testing.T) {
 		resp := req.ResponseKind().(*kmsg.MetadataResponse)
 		resp.Brokers = []kmsg.MetadataResponseBroker{broker}
 		resp.Topics = []kmsg.MetadataResponseTopic{{
-			Topic:      kmsg.StringPtr("live"),
+			Topic:      new("live"),
 			Partitions: []kmsg.MetadataResponseTopicPartition{{Replicas: []int32{0, 1, 2}, ISR: []int32{0}, OfflineReplicas: []int32{1}}},
 		}}
 		if reads.Add(1) == 1 {
 			resp.Topics[0].Partitions[0].ISR = []int32{0, 1}
 			resp.Topics[0].Partitions[0].OfflineReplicas = []int32{2}
 			resp.Topics = append(resp.Topics, kmsg.MetadataResponseTopic{
-				Topic: kmsg.StringPtr("deleted"), ErrorCode: kerr.UnknownTopicOrPartition.Code,
+				Topic: new("deleted"), ErrorCode: kerr.UnknownTopicOrPartition.Code,
 			})
 		}
 		return resp, nil, true
@@ -519,7 +519,7 @@ func TestReplicaHealthRejectsIncompleteMetadata(t *testing.T) {
 				cluster.KeepControl()
 				resp := req.ResponseKind().(*kmsg.MetadataResponse)
 				resp.Brokers = []kmsg.MetadataResponseBroker{broker}
-				resp.Topics = []kmsg.MetadataResponseTopic{{Topic: kmsg.StringPtr("incomplete"), ErrorCode: code.Code}}
+				resp.Topics = []kmsg.MetadataResponseTopic{{Topic: new("incomplete"), ErrorCode: code.Code}}
 				return resp, nil, true
 			})
 			_, _, err := client.ReplicaHealth()
@@ -553,7 +553,7 @@ func TestReplicaHealthRejectsPartitionWithoutReplicas(t *testing.T) {
 		resp := req.ResponseKind().(*kmsg.MetadataResponse)
 		resp.Brokers = []kmsg.MetadataResponseBroker{broker}
 		resp.Topics = []kmsg.MetadataResponseTopic{{
-			Topic: kmsg.StringPtr("incomplete"), Partitions: []kmsg.MetadataResponseTopicPartition{{Partition: 0}},
+			Topic: new("incomplete"), Partitions: []kmsg.MetadataResponseTopicPartition{{Partition: 0}},
 		}}
 		return resp, nil, true
 	})
@@ -583,7 +583,7 @@ func TestReplicaHealthKeepsReadinessWhenRefreshTimesOut(t *testing.T) {
 			if reads.Add(1) == 1 {
 				resp := req.ResponseKind().(*kmsg.MetadataResponse)
 				resp.Brokers = []kmsg.MetadataResponseBroker{broker}
-				resp.Topics = []kmsg.MetadataResponseTopic{{Topic: kmsg.StringPtr("deleted"), ErrorCode: kerr.UnknownTopicOrPartition.Code}}
+				resp.Topics = []kmsg.MetadataResponseTopic{{Topic: new("deleted"), ErrorCode: kerr.UnknownTopicOrPartition.Code}}
 				return resp, nil, true
 			}
 			<-release

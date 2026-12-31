@@ -38,7 +38,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/util"
 
 	//nolint:staticcheck
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -263,7 +262,7 @@ func Test_resizePvc(t *testing.T) {
 					},
 				},
 				Spec: corev1.PersistentVolumeClaimSpec{
-					StorageClassName: util.StringPointer("gp2"),
+					StorageClassName: new("gp2"),
 					Resources: corev1.VolumeResourceRequirements{
 						Requests: corev1.ResourceList{
 							corev1.ResourceStorage: resource.MustParse("2Gi"),
@@ -331,7 +330,7 @@ func Test_resizePvc(t *testing.T) {
 					},
 				},
 				Spec: corev1.PersistentVolumeClaimSpec{
-					StorageClassName: util.StringPointer("gp2"),
+					StorageClassName: new("gp2"),
 					Resources: corev1.VolumeResourceRequirements{
 						Requests: corev1.ResourceList{
 							corev1.ResourceStorage: resource.MustParse("2Gi"),
@@ -386,7 +385,6 @@ func Test_resizePvc(t *testing.T) {
 	}
 
 	for _, tt := range testCase {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			err := testClient.Create(context.Background(), &tt.pvc)
 			if err != nil {
@@ -481,7 +479,7 @@ func Test_addPvc(t *testing.T) {
 							},
 						},
 						Spec: corev1.PersistentVolumeClaimSpec{
-							StorageClassName: util.StringPointer("gp2"),
+							StorageClassName: new("gp2"),
 						},
 					},
 				},
@@ -534,7 +532,7 @@ func Test_addPvc(t *testing.T) {
 							},
 						},
 						Spec: corev1.PersistentVolumeClaimSpec{
-							StorageClassName: util.StringPointer("gp2"),
+							StorageClassName: new("gp2"),
 						},
 						Status: corev1.PersistentVolumeClaimStatus{
 							Phase: corev1.ClaimPending,
@@ -555,7 +553,7 @@ func Test_addPvc(t *testing.T) {
 							},
 						},
 						Spec: corev1.PersistentVolumeClaimSpec{
-							StorageClassName: util.StringPointer("gp2"),
+							StorageClassName: new("gp2"),
 						},
 						Status: corev1.PersistentVolumeClaimStatus{
 							Phase: corev1.ClaimPending,
@@ -571,7 +569,6 @@ func Test_addPvc(t *testing.T) {
 			testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
 			setupEnvironment(t, testClient)
 			for _, pvc := range tt.pvcList.Items {
-				pvc := pvc
 				err := testClient.Create(context.Background(), &pvc)
 				if err != nil {
 					t.Error("Pvc creation failed", err)
@@ -605,7 +602,7 @@ func Test_addPvc(t *testing.T) {
 			require.Len(t, storage, 1)
 			require.Regexp(t, "^/kafka-logs-.{6}$", storage[0].MountPath)
 			require.Equal(t, "2G", storage[0].PvcSpec.Resources.Requests.Storage().String())
-			require.Equal(t, util.StringPointer("fast"), storage[0].PvcSpec.StorageClassName)
+			require.Equal(t, new("fast"), storage[0].PvcSpec.StorageClassName)
 			require.Nil(t, kafkaCluster.Spec.Brokers[1].BrokerConfig, "only the broker of the PVC gets a disk")
 		})
 	}
@@ -714,7 +711,7 @@ func Test_upScale(t *testing.T) {
 						{
 							MountPath: "/kafkalog",
 							PvcSpec: &corev1.PersistentVolumeClaimSpec{
-								StorageClassName: util.StringPointer("gp2"),
+								StorageClassName: new("gp2"),
 								AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 								Resources: corev1.VolumeResourceRequirements{
 									Requests: map[corev1.ResourceName]resource.Quantity{
@@ -729,7 +726,6 @@ func Test_upScale(t *testing.T) {
 	}
 
 	for _, test := range testCases {
-		test := test
 		t.Run(test.testName, func(t *testing.T) {
 			if err := testClient.Create(context.Background(), &test.kafkaCluster); err != nil {
 				t.Error(err)
@@ -767,8 +763,7 @@ func Test_upScale(t *testing.T) {
 
 func Test_downScale(t *testing.T) {
 	testClient := fake.NewClientBuilder().WithScheme(newAlertTestScheme(t)).Build()
-	ctx, cancelFunc := context.WithCancel(context.Background())
-	defer cancelFunc()
+	ctx := t.Context()
 
 	testCases := []struct {
 		testName        string
@@ -823,7 +818,6 @@ func Test_downScale(t *testing.T) {
 	}
 
 	for _, test := range testCases {
-		test := test
 		t.Run(test.testName, func(t *testing.T) {
 			if err := testClient.Create(context.Background(), &test.kafkaCluster); err != nil {
 				t.Error(err)

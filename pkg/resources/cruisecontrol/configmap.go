@@ -18,6 +18,7 @@ package cruisecontrol
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -161,7 +162,7 @@ type Capacity struct {
 }
 
 type JBODInvariantCapacityConfig struct {
-	Capacities []interface{} `json:"brokerCapacities"`
+	Capacities []any `json:"brokerCapacities"`
 }
 
 type previousBrokerCapacity struct {
@@ -213,7 +214,7 @@ func GenerateCapacityConfig(
 			return "", errors.Wrap(err, "could not unmarshal the user-provided broker capacity config")
 		}
 		for _, brokerCapacity := range capacityConfig.Capacities {
-			brokerCapacityMap, ok := brokerCapacity.(map[string]interface{})
+			brokerCapacityMap, ok := brokerCapacity.(map[string]any)
 			if !ok {
 				continue
 			}
@@ -270,8 +271,8 @@ func appendGeneratedBrokerCapacities(
 	userConfigBrokerIds []string,
 	oldBrokerCapacities map[string]previousBrokerCapacity,
 	removedBrokerStorage map[string][]v1beta1.StorageConfig,
-) ([]interface{}, error) {
-	var brokerCapacities []interface{}
+) ([]any, error) {
+	var brokerCapacities []any
 
 	brokerIdFromStatus := make([]string, 0, len(kafkaCluster.Status.BrokersState))
 	for brokerId := range kafkaCluster.Status.BrokersState {
@@ -281,7 +282,7 @@ func appendGeneratedBrokerCapacities(
 	sort.Strings(brokerIdFromStatus)
 
 	for _, userConfigBrokerId := range userConfigBrokerIds {
-		brokerIdFromStatus = util.StringSliceRemove(brokerIdFromStatus, userConfigBrokerId)
+		brokerIdFromStatus = slices.DeleteFunc(brokerIdFromStatus, func(id string) bool { return id == userConfigBrokerId })
 	}
 
 	if len(brokerIdFromStatus) == 0 {
@@ -548,7 +549,7 @@ func parseCapacityConfigBrokerCapacities(oldCapacityConfig string, log logr.Logg
 func parseMountPathWithSize(storage v1beta1.StorageConfig) int64 {
 	var q *resource.Quantity
 	if storage.PvcSpec != nil {
-		q = util.QuantityPointer(storage.PvcSpec.Resources.Requests["storage"])
+		q = new(storage.PvcSpec.Resources.Requests["storage"])
 	} else if storage.EmptyDir != nil {
 		q = storage.EmptyDir.SizeLimit
 	}

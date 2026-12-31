@@ -166,7 +166,7 @@ func expectOneDrainAtATime(ops []v1alpha1.CruiseControlOperation, removed ...str
 		if ops[i].CurrentTask() == nil {
 			continue
 		}
-		for _, id := range strings.Split(ops[i].CurrentTaskParameters()["brokerid"], ",") {
+		for id := range strings.SplitSeq(ops[i].CurrentTaskParameters()["brokerid"], ",") {
 			if !slices.Contains(removed, id) {
 				gomega.StopTrying(fmt.Sprintf("operation %s removes broker %q", ops[i].Name, id)).Now()
 			}

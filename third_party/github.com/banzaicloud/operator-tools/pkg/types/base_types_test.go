@@ -316,7 +316,6 @@ func TestDeploymentBaseOverride(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.base.Override(tt.spec); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("base.Override() = \n%#v\nwant\n%#v\n", got, tt.want)
@@ -520,7 +519,6 @@ func TestStatefulsetBaseOverride(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.base.Override(tt.spec); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("base.Override() = \n%#v\nwant\n%#v\n", got, tt.want)
@@ -578,7 +576,6 @@ func TestStatefulSetOverride(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.base.Override(tt.spec); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("base.Override() = \n%#v\nwant\n%#v\n", got, tt.want)
@@ -674,7 +671,6 @@ func TestPodSpecOverride(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.base.Override(tt.spec); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("base.Override() = \n%#v\nwant\n%#v\n", got, tt.want)
@@ -713,7 +709,6 @@ func TestPodTemplateOverride(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.base.Override(tt.spec); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("base.Override() = \n%#v\nwant\n%#v\n", got, tt.want)

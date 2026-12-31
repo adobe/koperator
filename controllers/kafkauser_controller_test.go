@@ -35,7 +35,6 @@ import (
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 type kafkaUserTest struct {
@@ -62,7 +61,7 @@ func newKafkaUserTest(t *testing.T, funcs interceptor.Funcs, grants ...v1alpha1.
 	user := &v1alpha1.KafkaUser{
 		ObjectMeta: metav1.ObjectMeta{Name: "user", Namespace: "kafka", UID: "user"},
 		Spec: v1alpha1.KafkaUserSpec{
-			ClusterRef: v1alpha1.ClusterReference{Name: "kafka"}, CreateCert: util.BoolPointer(false), TopicGrants: grants,
+			ClusterRef: v1alpha1.ClusterReference{Name: "kafka"}, CreateCert: new(false), TopicGrants: grants,
 		},
 	}
 	cluster := &v1beta1.KafkaCluster{ObjectMeta: metav1.ObjectMeta{Name: "kafka", Namespace: "kafka"}}

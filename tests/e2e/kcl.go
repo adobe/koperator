@@ -91,7 +91,7 @@ func kclPodOverrides(args []string, tlsSecretName string, withStdin bool) (strin
 	podSpec.Containers = []corev1.Container{container}
 
 	// kubectl requires the override document to carry a valid apiVersion.
-	overrides := map[string]interface{}{
+	overrides := map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Pod",
 		"metadata":   metav1.ObjectMeta{},

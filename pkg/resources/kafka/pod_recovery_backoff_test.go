@@ -162,7 +162,7 @@ func TestPodRecoveryBackoffRepeatedLateCrashesAndPrune(t *testing.T) {
 		160 * time.Second,
 		5 * time.Minute,
 	}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		uid := types.UID("late-crash-" + strconv.Itoa(i))
 		allow, wait := b.AllowDelete(key0, uid)
 		want := expectedDelays[len(expectedDelays)-1]

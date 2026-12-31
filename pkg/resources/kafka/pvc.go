@@ -33,7 +33,7 @@ import (
 )
 
 func (r *Reconciler) pvc(brokerId int32, storageIndex int, storage v1beta1.StorageConfig, brokerConfig *v1beta1.BrokerConfig, kRaftMode bool) (*corev1.PersistentVolumeClaim, error) {
-	errCtx := []interface{}{v1beta1.BrokerIdLabelKey, brokerId, kafkautils.MountPathAnnotationKey, storage.MountPath}
+	errCtx := []any{v1beta1.BrokerIdLabelKey, brokerId, kafkautils.MountPathAnnotationKey, storage.MountPath}
 
 	pvcSpecYaml, err := yaml.Marshal(storage.PvcSpec)
 	if err != nil {

@@ -30,7 +30,6 @@ import (
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/resources"
 	mocks "github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 func TestIsNodePortAccessMethodInUseAmongExternalListeners(t *testing.T) {
@@ -373,8 +372,8 @@ func TestHeadlessServiceKraft(t *testing.T) {
 							Kind:               "",
 							Name:               "kafka",
 							UID:                "",
-							Controller:         util.BoolPointer(true),
-							BlockOwnerDeletion: util.BoolPointer(true),
+							Controller:         new(true),
+							BlockOwnerDeletion: new(true),
 						},
 					},
 				},
@@ -444,8 +443,8 @@ func TestHeadlessControllerServiceKraft(t *testing.T) {
 							Kind:               "",
 							Name:               "kafka",
 							UID:                "",
-							Controller:         util.BoolPointer(true),
-							BlockOwnerDeletion: util.BoolPointer(true),
+							Controller:         new(true),
+							BlockOwnerDeletion: new(true),
 						},
 					},
 				},

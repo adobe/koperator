@@ -159,7 +159,7 @@ type fetcher struct {
 
 func (f fetcher) get(ctx context.Context, address string) ([]byte, error) {
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		if attempt > 0 {
 			if err := f.delay(ctx, time.Second<<uint(attempt-1)); err != nil {
 				return nil, err

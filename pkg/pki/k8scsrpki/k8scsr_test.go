@@ -53,7 +53,7 @@ func newMockCluster() *v1beta1.KafkaCluster {
 
 func TestNew(t *testing.T) {
 	pkiManager := New(&mockClient{}, newMockCluster())
-	if reflect.TypeOf(pkiManager) != reflect.TypeOf(&k8sCSR{}) {
+	if reflect.TypeOf(pkiManager) != reflect.TypeFor[*k8sCSR]() {
 		t.Error("Expected new k8sCSR from New, got:", reflect.TypeOf(pkiManager))
 	}
 }

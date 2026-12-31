@@ -478,7 +478,7 @@ func brokersWithoutJBOD(brokerIDs []string, capacityConfigJSON string) ([]string
 		return nil, errors.Wrap(err, "could not unmarshal the user-provided broker capacity config")
 	}
 	for _, brokerCapacity := range capacityConfig.Capacities {
-		brokerCapacityMap, ok := brokerCapacity.(map[string]interface{})
+		brokerCapacityMap, ok := brokerCapacity.(map[string]any)
 		if !ok {
 			continue
 		}

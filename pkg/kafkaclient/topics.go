@@ -47,7 +47,7 @@ type CreateTopicOptions struct {
 func topicMetadataRequest(names ...string) *kmsg.MetadataRequest {
 	req := kmsg.NewPtrMetadataRequest()
 	for _, name := range names {
-		req.Topics = append(req.Topics, kmsg.MetadataRequestTopic{Topic: kmsg.StringPtr(name)})
+		req.Topics = append(req.Topics, kmsg.MetadataRequestTopic{Topic: new(name)})
 	}
 	return req
 }

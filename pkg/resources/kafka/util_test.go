@@ -36,7 +36,7 @@ func TestGenerateClusterID(t *testing.T) {
 	// one random cluster ID serves for the entire Kafka cluster, therefore testing 100000 cluster IDs should be enough
 	numOfIDs := 100000
 	test := make(map[string]bool, numOfIDs)
-	for i := 0; i < numOfIDs; i++ {
+	for range numOfIDs {
 		clusterID := generateRandomClusterID()
 		decoded, err := base64.RawURLEncoding.DecodeString(clusterID)
 		if err != nil {

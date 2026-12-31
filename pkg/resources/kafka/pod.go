@@ -169,7 +169,7 @@ fi`},
 			Containers:                    append([]corev1.Container{kafkaContainer}, brokerConfig.Containers...),
 			Volumes:                       getVolumes(brokerConfig.Volumes, dataVolume, r.KafkaCluster.Spec, r.KafkaCluster.Name, id),
 			RestartPolicy:                 corev1.RestartPolicyNever,
-			TerminationGracePeriodSeconds: util.Int64Pointer(brokerConfig.GetTerminationGracePeriod()),
+			TerminationGracePeriodSeconds: new(brokerConfig.GetTerminationGracePeriod()),
 			ImagePullSecrets:              brokerConfig.GetImagePullSecrets(),
 			ServiceAccountName:            brokerConfig.GetServiceAccount(),
 			Tolerations:                   brokerConfig.GetTolerations(),
@@ -434,7 +434,7 @@ func getVolumes(brokerConfigVolumes, dataVolume []corev1.Volume, kafkaClusterSpe
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(brokerConfigTemplate+"-"+"%d", kafkaClusterName, id)},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		},
@@ -449,7 +449,7 @@ func getVolumes(brokerConfigVolumes, dataVolume []corev1.Volume, kafkaClusterSpe
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(monitoring.BrokerJmxTemplate, kafkaClusterName)},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		},
@@ -569,7 +569,7 @@ func generateVolumeForListenersCertsFromCommonSpec(commonSpec v1beta1.CommonList
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
 				SecretName:  secretName,
-				DefaultMode: util.Int32Pointer(0644),
+				DefaultMode: new(int32(0644)),
 			},
 		},
 	}
@@ -602,7 +602,7 @@ func generateVolumeForClientSSLCert(kafkaClusterSpec v1beta1.KafkaClusterSpec, c
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
 				SecretName:  clientSecretName,
-				DefaultMode: util.Int32Pointer(0644),
+				DefaultMode: new(int32(0644)),
 			},
 		},
 	}
@@ -664,13 +664,14 @@ func IgnoresDNSCacheTTL(cluster *v1beta1.KafkaCluster) bool {
 		if err != nil || brokerConfig == nil {
 			return false
 		}
-		jvmOpts := brokerConfig.KafkaJVMPerfOpts
+		var jvmOpts strings.Builder
+		jvmOpts.WriteString(brokerConfig.KafkaJVMPerfOpts)
 		for _, env := range brokerConfig.Envs {
 			if strings.Trim(env.Name, " +") == jvmPerformanceOptsEnv {
-				jvmOpts += " " + env.Value
+				jvmOpts.WriteString(" " + env.Value)
 			}
 		}
-		return slices.ContainsFunc(strings.Fields(jvmOpts), func(option string) bool {
+		return slices.ContainsFunc(strings.Fields(jvmOpts.String()), func(option string) bool {
 			return strings.HasPrefix(option, dnsCacheTTLOption) && option != dnsCacheTTLOption+dnsCacheTTLSeconds
 		})
 	})

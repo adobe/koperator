@@ -219,12 +219,10 @@ func TestRackAwarenessStateForPodForbiddenIsTyped(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error from the forbidden Node read")
 	}
-	var nodeAccessForbidden errorfactory.NodeAccessForbidden
-	if !errors.As(err, &nodeAccessForbidden) {
+	if _, ok := errors.AsType[errorfactory.NodeAccessForbidden](err); !ok {
 		t.Errorf("error %q is not typed as errorfactory.NodeAccessForbidden", err)
 	}
-	var statusUpdate errorfactory.StatusUpdateError
-	if !errors.As(err, &statusUpdate) {
+	if _, ok := errors.AsType[errorfactory.StatusUpdateError](err); !ok {
 		t.Errorf("error %q is not typed as errorfactory.StatusUpdateError", err)
 	}
 	if !apierrors.IsForbidden(err) {

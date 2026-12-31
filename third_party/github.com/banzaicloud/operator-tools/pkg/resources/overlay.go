@@ -65,15 +65,15 @@ func PatchYAMLModifier(overlay K8SResourceOverlay, parser *ObjectParser) (Object
 	}
 
 	// Build JSON Patch operations
-	var patchOps []map[string]interface{}
+	var patchOps []map[string]any
 	for _, patch := range overlay.Patches {
-		op := map[string]interface{}{
+		op := map[string]any{
 			"op":   string(patch.Type),
 			"path": utils.PointerToString(patch.Path),
 		}
 
 		if patch.Type == ReplaceOverlayPatchType {
-			var value interface{}
+			var value any
 			if patch.ParseValue {
 				// Parse the value as YAML/JSON
 				err := yaml.Unmarshal([]byte(utils.PointerToString(patch.Value)), &value)

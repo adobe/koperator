@@ -519,7 +519,7 @@ func headlessServiceEnabledFromBrokerConfig(cluster *v1beta1.KafkaCluster, broke
 	controllerHeadlessPrefix := brokerHost + "." + fmt.Sprintf(kafkautils.HeadlessControllerServiceTemplate, cluster.Name) + "."
 	perBrokerServicePrefix := fmt.Sprintf("%s.%s.svc.", brokerHost, cluster.Namespace)
 
-	for _, listener := range strings.Split(prop.Value(), ",") {
+	for listener := range strings.SplitSeq(prop.Value(), ",") {
 		_, hostPort, ok := strings.Cut(strings.TrimSpace(listener), "://")
 		if !ok {
 			continue
@@ -712,13 +712,7 @@ func mergeSuperUsersPropertyValue(source *properties.Properties, target *propert
 
 	inserted := false
 	for _, sourceSuperUser := range sourceSuperUsers {
-		found := false
-		for _, targetSuperUser := range targetSuperUsers {
-			if sourceSuperUser == targetSuperUser {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(targetSuperUsers, sourceSuperUser)
 
 		if !found {
 			inserted = true

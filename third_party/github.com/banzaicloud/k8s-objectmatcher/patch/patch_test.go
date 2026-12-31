@@ -23,40 +23,40 @@ import (
 
 func Test_unstructuredJsonMergePatch(t *testing.T) {
 	type args struct {
-		original map[string]interface{}
-		modified map[string]interface{}
-		current  map[string]interface{}
+		original map[string]any
+		modified map[string]any
+		current  map[string]any
 	}
 	tests := []struct {
 		name      string
 		args      args
-		wantPatch map[string]interface{}
+		wantPatch map[string]any
 		wantErr   bool
 	}{
 		{
 			name: "non-existent field not deleted",
 			args: args{
-				original: map[string]interface{}{
+				original: map[string]any{
 					"a": "b",
 				},
-				modified: map[string]interface{}{},
-				current:  map[string]interface{}{},
+				modified: map[string]any{},
+				current:  map[string]any{},
 			},
-			wantPatch: map[string]interface{}{},
+			wantPatch: map[string]any{},
 			wantErr:   false,
 		},
 		{
 			name: "existent field deleted",
 			args: args{
-				original: map[string]interface{}{
+				original: map[string]any{
 					"a": "b",
 				},
-				modified: map[string]interface{}{},
-				current: map[string]interface{}{
+				modified: map[string]any{},
+				current: map[string]any{
 					"a": "b",
 				},
 			},
-			wantPatch: map[string]interface{}{
+			wantPatch: map[string]any{
 				"a": nil,
 			},
 			wantErr: false,
@@ -64,14 +64,14 @@ func Test_unstructuredJsonMergePatch(t *testing.T) {
 		{
 			name: "existent field updated",
 			args: args{
-				modified: map[string]interface{}{
+				modified: map[string]any{
 					"a": "new",
 				},
-				current: map[string]interface{}{
+				current: map[string]any{
 					"a": "b",
 				},
 			},
-			wantPatch: map[string]interface{}{
+			wantPatch: map[string]any{
 				"a": "new",
 			},
 			wantErr: false,
@@ -79,12 +79,12 @@ func Test_unstructuredJsonMergePatch(t *testing.T) {
 		{
 			name: "new field added",
 			args: args{
-				modified: map[string]interface{}{
+				modified: map[string]any{
 					"a": "b",
 				},
-				current: map[string]interface{}{},
+				current: map[string]any{},
 			},
-			wantPatch: map[string]interface{}{
+			wantPatch: map[string]any{
 				"a": "b",
 			},
 			wantErr: false,
@@ -107,7 +107,7 @@ func Test_unstructuredJsonMergePatch(t *testing.T) {
 	}
 }
 
-func mustFromUnstructured(u map[string]interface{}) []byte {
+func mustFromUnstructured(u map[string]any) []byte {
 	r, err := json.ConfigCompatibleWithStandardLibrary.Marshal(u)
 	if err != nil {
 		panic(err)
@@ -115,8 +115,8 @@ func mustFromUnstructured(u map[string]interface{}) []byte {
 	return r
 }
 
-func mustToUnstructured(data []byte) map[string]interface{} {
-	m := make(map[string]interface{})
+func mustToUnstructured(data []byte) map[string]any {
+	m := make(map[string]any)
 	if err := json.Unmarshal(data, &m); err != nil {
 		panic(err)
 	}

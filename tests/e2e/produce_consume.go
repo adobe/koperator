@@ -18,6 +18,7 @@ package e2e
 import (
 	"crypto/tls"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/gruntwork-io/terratest/modules/k8s/v2"
@@ -96,13 +97,7 @@ func requireExternalProducingConsumingMessage(kubectlOptions k8s.KubectlOptions,
 		gomega.Expect(err).ShouldNot(gomega.HaveOccurred())
 
 		ginkgo.By(fmt.Sprintf("Comparing produced: '%s' and consumed message: '%s'", message, consumedMessages))
-		found := false
-		for i := range consumedMessages {
-			if consumedMessages[i] == message {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(consumedMessages, message)
 		gomega.Expect(found).Should(gomega.BeTrue())
 	})
 }

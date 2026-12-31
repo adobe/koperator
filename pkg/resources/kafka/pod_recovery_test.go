@@ -17,6 +17,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -2220,9 +2221,7 @@ func TestFailedHelperContainerAppliesBackoffAcrossRepeatedPodUIDs(t *testing.T) 
 
 	makeFailedHelperPod := func(name string, uid types.UID, image string, labels map[string]string) (*corev1.Pod, *corev1.Pod) {
 		podLabels := brokerTestLabels(cluster.Name, "0")
-		for k, v := range labels {
-			podLabels[k] = v
-		}
+		maps.Copy(podLabels, labels)
 		desired := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cluster.Namespace, Labels: podLabels},
 			Spec: corev1.PodSpec{
@@ -2915,7 +2914,6 @@ func TestKRaftControllerStoppedHelperQuorumProtection(t *testing.T) {
 	t.Run("non-headless controller with stopped helper blocks when another controller is terminating or missing", func(t *testing.T) {
 		t.Parallel()
 		for _, mode := range []string{"terminating", "missing"} {
-			mode := mode
 			t.Run(mode, func(t *testing.T) {
 				t.Parallel()
 				cluster := newKRaftCluster(false, []int32{0, 1, 2}, nil)
@@ -3178,13 +3176,13 @@ func TestBrokerPodPatchLoggedAtDebugLevelOnly(t *testing.T) {
 		}
 
 		var infoLines []string
-		r.logBrokerPodUpdateReason(newRecordingLogger(0, &infoLines), reflect.TypeOf(&corev1.Pod{}), decision)
+		r.logBrokerPodUpdateReason(newRecordingLogger(0, &infoLines), reflect.TypeFor[*corev1.Pod](), decision)
 		require.Len(t, infoLines, 1)
 		require.NotContains(t, infoLines[0], "topsecret")
 		require.NotContains(t, infoLines[0], `"patch"`)
 
 		var debugLines []string
-		r.logBrokerPodUpdateReason(newRecordingLogger(1, &debugLines), reflect.TypeOf(&corev1.Pod{}), decision)
+		r.logBrokerPodUpdateReason(newRecordingLogger(1, &debugLines), reflect.TypeFor[*corev1.Pod](), decision)
 		require.Len(t, debugLines, 2)
 		require.NotContains(t, debugLines[0], "topsecret")
 		require.Contains(t, debugLines[1], `"patch"`)
@@ -3533,9 +3531,7 @@ func TestDiskRemovalPendingBrokerConfigMapHandling(t *testing.T) {
 		pendingPod1.Spec = desired1.Spec
 		pendingPod1.Spec.NodeName = "node-1"
 		pendingPod1.Labels = make(map[string]string, len(desired1.Labels)+1)
-		for k, v := range desired1.Labels {
-			pendingPod1.Labels[k] = v
-		}
+		maps.Copy(pendingPod1.Labels, desired1.Labels)
 		pendingPod1.Labels["taint"] = "true"
 		pendingPod1.Annotations = annotatedDesired.Annotations
 		pendingPod1.UID = "uid-pending-2"

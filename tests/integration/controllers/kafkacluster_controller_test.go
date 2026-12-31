@@ -31,7 +31,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 const testHostName = "test.host.com"
@@ -89,10 +88,10 @@ var _ = Describe("KafkaCluster", func() {
 		// Set some Kafka pod and container related SecurityContext values
 		defaultGroup := kafkaCluster.Spec.BrokerConfigGroups[defaultBrokerConfigGroup]
 		defaultGroup.PodSecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot: util.BoolPointer(false),
+			RunAsNonRoot: new(false),
 		}
 		defaultGroup.SecurityContext = &corev1.SecurityContext{
-			Privileged: util.BoolPointer(true),
+			Privileged: new(true),
 		}
 		defaultGroup.InitContainers = []corev1.Container{
 			{
@@ -151,10 +150,10 @@ var _ = Describe("KafkaCluster", func() {
 		kafkaCluster.Spec.BrokerConfigGroups[defaultBrokerConfigGroup] = defaultGroup
 		// Set some CruiseControl pod and container related SecurityContext values
 		kafkaCluster.Spec.CruiseControlConfig.PodSecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot: util.BoolPointer(false),
+			RunAsNonRoot: new(false),
 		}
 		kafkaCluster.Spec.CruiseControlConfig.SecurityContext = &corev1.SecurityContext{
-			Privileged: util.BoolPointer(true),
+			Privileged: new(true),
 		}
 		kafkaCluster.Spec.EnvoyConfig.Annotations = map[string]string{
 			"envoy-annotation-key": "envoy-annotation-value",

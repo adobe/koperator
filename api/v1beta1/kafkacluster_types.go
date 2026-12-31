@@ -17,6 +17,7 @@ package v1beta1
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1021,15 +1022,15 @@ func (bConfig *BrokerConfig) GetTerminationGracePeriod() int64 {
 
 // GetStorageMountPaths returns a string with comma-separated storage mount paths that the broker uses
 func (bConfig *BrokerConfig) GetStorageMountPaths() string {
-	var mountPaths string
+	var mountPaths strings.Builder
 	for i, sc := range bConfig.StorageConfigs {
 		if i != len(bConfig.StorageConfigs)-1 {
-			mountPaths += sc.MountPath + ","
+			mountPaths.WriteString(sc.MountPath + ",")
 		} else {
-			mountPaths += sc.MountPath
+			mountPaths.WriteString(sc.MountPath)
 		}
 	}
-	return mountPaths
+	return mountPaths.String()
 }
 
 // GetNodeSelector returns the node selector for cruise control
@@ -1191,12 +1192,12 @@ func (cConfig *CruiseControlConfig) GetResources() *corev1.ResourceRequirements 
 
 // IsBrokerNode returns true when the broker is a broker node
 func (bConfig *BrokerConfig) IsBrokerNode() bool {
-	return util.StringSliceContains(bConfig.Roles, BrokerNodeProcessRole)
+	return slices.Contains(bConfig.Roles, BrokerNodeProcessRole)
 }
 
 // IsControllerNode returns true when the broker is a controller node
 func (bConfig *BrokerConfig) IsControllerNode() bool {
-	return util.StringSliceContains(bConfig.Roles, ControllerNodeProcessRole)
+	return slices.Contains(bConfig.Roles, ControllerNodeProcessRole)
 }
 
 // IsBrokerOnlyNode returns true when the broker is a broker-only node

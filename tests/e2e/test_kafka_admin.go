@@ -54,7 +54,7 @@ func testKafkaAdmin() {
 func checkKafkaTopicAdmin(ctx context.Context, broker kafkaAdminBroker, topic string) {
 	ginkgo.By("Increasing the partition count and replacing the topic configuration")
 	options := broker.options
-	gomega.Expect(applyK8sResourceFromTemplate(options, kafkaTopicTemplate, map[string]interface{}{
+	gomega.Expect(applyK8sResourceFromTemplate(options, kafkaTopicTemplate, map[string]any{
 		nameField: topic, "TopicName": topic, namespaceField: options.Namespace,
 	})).To(gomega.Succeed())
 	ginkgo.DeferCleanup(deleteK8sResourceNoErrNotFound, options, defaultDeletionTimeout, kafkaTopicKind, topic)

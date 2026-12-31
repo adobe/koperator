@@ -28,7 +28,6 @@ import (
 
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/pkg/resources/templates"
-	"github.com/banzaicloud/koperator/pkg/util"
 	kafkautils "github.com/banzaicloud/koperator/pkg/util/kafka"
 
 	policyv1 "k8s.io/api/policy/v1"
@@ -161,5 +160,5 @@ func (r *Reconciler) computeMinAvailable(log logr.Logger) (intstr.IntOrString, e
 		budget = int(staticBudget)
 	}
 
-	return intstr.FromInt(util.Max(1, brokers-budget)), nil
+	return intstr.FromInt(max(1, brokers-budget)), nil
 }

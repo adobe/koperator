@@ -125,7 +125,7 @@ func TestServiceForwardsToThePortsOfEnvoy(t *testing.T) {
 	t.Parallel()
 	for _, tlsEnabled := range []bool{true, false} {
 		cluster, listener := testKafkaCluster(tlsEnabled, testBrokerIDs...)
-		listener.AnyCastPort = util.Int32Pointer(9097)
+		listener.AnyCastPort = new(int32(9097))
 		config := v1beta1.IngressConfig{EnvoyConfig: &v1beta1.EnvoyConfig{}}
 		r := New(nil, cluster)
 		const name = util.IngressConfigGlobalName

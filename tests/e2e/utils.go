@@ -15,7 +15,7 @@
 package e2e
 
 import (
-	"sort"
+	"slices"
 )
 
 // stringSlicesInstersect returns the union of the slices from argument.
@@ -24,12 +24,8 @@ func stringSlicesInstersect(sliceA, sliceB []string) []string {
 		return nil
 	}
 
-	sort.Slice(sliceA, func(i int, j int) bool {
-		return sliceA[i] < sliceA[j]
-	})
-	sort.Slice(sliceB, func(i int, j int) bool {
-		return sliceB[i] < sliceB[j]
-	})
+	slices.Sort(sliceA)
+	slices.Sort(sliceB)
 
 	var union []string
 	for i := range sliceB {

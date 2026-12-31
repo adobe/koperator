@@ -146,13 +146,7 @@ func brokerConfigMapsLogDirsIncludePath(kubectlOptions k8s.KubectlOptions, clust
 		if err != nil {
 			return false, err
 		}
-		found := false
-		for _, d := range logDirs {
-			if d == path {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(logDirs, path)
 		if !found {
 			return false, nil
 		}
@@ -240,14 +234,14 @@ func getBrokerConfigMapLogDirs(kubectlOptions k8s.KubectlOptions, configMapName 
 	lines := strings.Split(output, "\n")
 	for i := range lines {
 		line := strings.TrimSpace(lines[i])
-		if strings.HasPrefix(line, prefix) {
-			value := strings.TrimPrefix(line, prefix)
+		if after, ok := strings.CutPrefix(line, prefix); ok {
+			value := after
 			value = strings.TrimSpace(value)
 			if value == "" {
 				return []string{}, nil
 			}
 			var paths []string
-			for _, p := range strings.Split(value, ",") {
+			for p := range strings.SplitSeq(value, ",") {
 				if q := strings.TrimSpace(p); q != "" {
 					paths = append(paths, q)
 				}

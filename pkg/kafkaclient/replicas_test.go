@@ -155,7 +155,7 @@ func TestReplicaAssignments(t *testing.T) {
 		cluster.ControlKey(int16(kmsg.Metadata), func(req kmsg.Request) (kmsg.Response, error, bool) {
 			resp := req.ResponseKind().(*kmsg.MetadataResponse)
 			topic := kmsg.NewMetadataResponseTopic()
-			topic.Topic = kmsg.StringPtr("topic")
+			topic.Topic = new("topic")
 			topic.ErrorCode = kerr.UnknownServerError.Code
 			resp.Brokers = []kmsg.MetadataResponseBroker{{NodeID: 0, Host: "127.0.0.1", Port: 1}}
 			resp.Topics = []kmsg.MetadataResponseTopic{topic}

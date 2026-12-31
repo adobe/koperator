@@ -72,7 +72,7 @@ func GrantsToACLStrings(dn string, grants []v1alpha1.UserTopicGrant) []string {
 		patternType := strings.ToUpper(string(x.PatternType))
 		for _, format := range []string{commonACLString, describeConfigsACLString} {
 			cmn := fmt.Sprintf(format, dn, patternType, x.TopicName)
-			if !apiutil.StringSliceContains(acls, cmn) {
+			if !slices.Contains(acls, cmn) {
 				acls = append(acls, cmn)
 			}
 		}
@@ -81,7 +81,7 @@ func GrantsToACLStrings(dn string, grants []v1alpha1.UserTopicGrant) []string {
 			readACL := fmt.Sprintf(readACLString, dn, patternType, x.TopicName)
 			readGroupACL := fmt.Sprintf(readGroupACLString, dn)
 			for _, y := range []string{readACL, readGroupACL} {
-				if !apiutil.StringSliceContains(acls, y) {
+				if !slices.Contains(acls, y) {
 					acls = append(acls, y)
 				}
 			}
@@ -89,7 +89,7 @@ func GrantsToACLStrings(dn string, grants []v1alpha1.UserTopicGrant) []string {
 			createACL := fmt.Sprintf(createACLString, dn, patternType, x.TopicName)
 			writeACL := fmt.Sprintf(writeACLString, dn, patternType, x.TopicName)
 			for _, y := range []string{createACL, writeACL} {
-				if !apiutil.StringSliceContains(acls, y) {
+				if !slices.Contains(acls, y) {
 					acls = append(acls, y)
 				}
 			}
@@ -150,7 +150,7 @@ type listenerSecurityProtocolMap map[string]string
 func newListenerSecurityProtocolMap(s string) listenerSecurityProtocolMap {
 	listenerSecProtoMap := make(listenerSecurityProtocolMap)
 
-	for _, listenerConfig := range strings.Split(s, ",") {
+	for listenerConfig := range strings.SplitSeq(s, ",") {
 		listenerProto := strings.SplitN(listenerConfig, ":", 2)
 		// listenerProto must have 2 parts and it is considered as invalid if it does not.
 		if len(listenerProto) != 2 {

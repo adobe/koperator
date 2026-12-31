@@ -33,8 +33,8 @@ type Unmarshaler interface {
 // If v is nil or not a pointer the Unmarshal returns an error.
 //
 // If v implements the Unmarshaler interface, Unmarshal calls the UnmarshalProperties method.
-func Unmarshal(p *Properties, v interface{}) error {
-	unmarshalerType := reflect.TypeOf((*Unmarshaler)(nil)).Elem()
+func Unmarshal(p *Properties, v any) error {
+	unmarshalerType := reflect.TypeFor[Unmarshaler]()
 	vValue := reflect.ValueOf(v)
 
 	if !vValue.IsValid() {
@@ -53,7 +53,7 @@ func Unmarshal(p *Properties, v interface{}) error {
 	}
 
 	if reflect.PointerTo(vType).Implements(unmarshalerType) {
-		if u, ok := vValue.Interface().(Unmarshaler); ok {
+		if u, ok := reflect.TypeAssert[Unmarshaler](vValue); ok {
 			return u.UnmarshalProperties(p)
 		}
 	}
@@ -62,7 +62,7 @@ func Unmarshal(p *Properties, v interface{}) error {
 
 // unmarshal reads exported fields of v and updates their values
 // with corresponding data from p Properties.
-func unmarshal(p *Properties, v interface{}) error {
+func unmarshal(p *Properties, v any) error {
 	var vValue reflect.Value
 	var vType reflect.Type
 

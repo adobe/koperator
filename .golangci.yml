@@ -20,6 +20,7 @@ linters:
     - ineffassign
     - lll
     - misspell
+    - modernize
     - nakedret
     - reassign
     - rowserrcheck
@@ -80,6 +81,10 @@ linters:
         limitations under the License.
     lll:
       line-length: 300
+    modernize:
+      # Composite literals keep naming the embedded field, e.g. ObjectMeta.
+      disable:
+        - embedlit
   exclusions:
     generated: lax
     presets:

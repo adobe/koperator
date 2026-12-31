@@ -19,8 +19,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/banzaicloud/koperator/pkg/util"
-
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -96,13 +94,13 @@ func createMinimalKafkaClusterCR(name, namespace string) *banzaicloudv1beta1.Kaf
 							},
 							// emptyDir should be ignored as pvcSpec has prio
 							EmptyDir: &corev1.EmptyDirVolumeSource{
-								SizeLimit: util.QuantityPointer(resource.MustParse("20Mi")),
+								SizeLimit: new(resource.MustParse("20Mi")),
 							},
 						},
 						{
 							MountPath: "/ephemeral-dir1",
 							EmptyDir: &corev1.EmptyDirVolumeSource{
-								SizeLimit: util.QuantityPointer(resource.MustParse("100Mi")),
+								SizeLimit: new(resource.MustParse("100Mi")),
 							},
 						},
 					},

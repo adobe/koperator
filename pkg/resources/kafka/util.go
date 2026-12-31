@@ -18,6 +18,7 @@ package kafka
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"sort"
 
 	"emperror.dev/errors"
@@ -60,9 +61,7 @@ func controllerNodeAddressesByID(kafkaCluster *v1beta1.KafkaCluster, controllerL
 		}
 	}
 
-	sort.Slice(brokerIDs, func(i, j int) bool {
-		return brokerIDs[i] < brokerIDs[j]
-	})
+	slices.Sort(brokerIDs)
 
 	return brokerIDs, idToListenerAddrMap, nil
 }

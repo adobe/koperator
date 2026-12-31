@@ -37,8 +37,7 @@ func TestExplainNodeAccessError(t *testing.T) {
 	if !apierrors.IsForbidden(explained) {
 		t.Error("the original error must stay wrapped")
 	}
-	var nodeAccessForbidden errorfactory.NodeAccessForbidden
-	if !errors.As(explained, &nodeAccessForbidden) {
+	if _, ok := errors.AsType[errorfactory.NodeAccessForbidden](explained); !ok {
 		t.Error("forbidden node access must be typed as errorfactory.NodeAccessForbidden")
 	}
 

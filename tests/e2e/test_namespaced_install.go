@@ -146,7 +146,7 @@ func testNamespacedInstall() bool { //nolint:unparam // Note: respecting Ginkgo 
 		ginkgo.It("Running the operator without permission errors", func() {
 			quiet := admin
 			quiet.Logger = logger.Discard // the log has thousands of lines
-			for _, line := range strings.Split(kubectl(quiet, "logs", "deployment/"+release+"-operator", "--all-containers"), "\n") {
+			for line := range strings.SplitSeq(kubectl(quiet, "logs", "deployment/"+release+"-operator", "--all-containers"), "\n") {
 				gomega.Expect(strings.ToLower(line)).NotTo(gomega.ContainSubstring("forbidden"))
 			}
 			restarts := kubectl(admin, "get", podsResource, "-l", "app.kubernetes.io/instance="+release,

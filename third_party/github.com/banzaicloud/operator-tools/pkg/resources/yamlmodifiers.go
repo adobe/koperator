@@ -14,21 +14,4 @@
 
 package resources
 
-import (
-	"bytes"
-	"fmt"
-)
-
 type YAMLModifierFuncs func([]byte) []byte
-
-func ReplaceAPIVersionYAMLModifier(from, to string) YAMLModifierFuncs {
-	return func(y []byte) []byte {
-		y = bytes.ReplaceAll(
-			y,
-			[]byte(fmt.Sprintf("apiVersion: %s", from)),
-			[]byte(fmt.Sprintf("apiVersion: %s", to)),
-		)
-
-		return y
-	}
-}

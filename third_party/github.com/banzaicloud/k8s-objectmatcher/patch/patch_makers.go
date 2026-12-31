@@ -23,9 +23,9 @@ import (
 )
 
 type StrategicMergePatcher interface {
-	StrategicMergePatch(original, patch []byte, dataStruct interface{}) ([]byte, error)
-	CreateTwoWayMergePatch(original, modified []byte, dataStruct interface{}) ([]byte, error)
-	CreateThreeWayMergePatch(original, modified, current []byte, dataStruct interface{}) ([]byte, error)
+	StrategicMergePatch(original, patch []byte, dataStruct any) ([]byte, error)
+	CreateTwoWayMergePatch(original, modified []byte, dataStruct any) ([]byte, error)
+	CreateThreeWayMergePatch(original, modified, current []byte, dataStruct any) ([]byte, error)
 }
 
 type JSONMergePatcher interface {
@@ -38,15 +38,15 @@ type K8sStrategicMergePatcher struct {
 	PreconditionFuncs []mergepatch.PreconditionFunc
 }
 
-func (p *K8sStrategicMergePatcher) StrategicMergePatch(original, patch []byte, dataStruct interface{}) ([]byte, error) {
+func (p *K8sStrategicMergePatcher) StrategicMergePatch(original, patch []byte, dataStruct any) ([]byte, error) {
 	return strategicpatch.StrategicMergePatch(original, patch, dataStruct)
 }
 
-func (p *K8sStrategicMergePatcher) CreateTwoWayMergePatch(original, modified []byte, dataStruct interface{}) ([]byte, error) {
+func (p *K8sStrategicMergePatcher) CreateTwoWayMergePatch(original, modified []byte, dataStruct any) ([]byte, error) {
 	return strategicpatch.CreateTwoWayMergePatch(original, modified, dataStruct, p.PreconditionFuncs...)
 }
 
-func (p *K8sStrategicMergePatcher) CreateThreeWayMergePatch(original, modified, current []byte, dataStruct interface{}) ([]byte, error) {
+func (p *K8sStrategicMergePatcher) CreateThreeWayMergePatch(original, modified, current []byte, dataStruct any) ([]byte, error) {
 	lookupPatchMeta, err := strategicpatch.NewPatchMetaFromStruct(dataStruct)
 	if err != nil {
 		return nil, errors.WrapWithDetails(err, "Failed to lookup patch meta", "current object", dataStruct)

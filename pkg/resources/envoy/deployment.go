@@ -54,7 +54,7 @@ func (r *Reconciler) deployment(log logr.Logger, extListener v1beta1.ExternalLis
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		},
@@ -102,7 +102,7 @@ func (r *Reconciler) deployment(log logr.Logger, extListener v1beta1.ExternalLis
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labelsForEnvoyIngress(r.KafkaCluster.GetName(), eListenerLabelName),
 			},
-			Replicas: util.Int32Pointer(ingressConfig.EnvoyConfig.GetReplicas()),
+			Replicas: new(ingressConfig.EnvoyConfig.GetReplicas()),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: templates.ObjectMetaLabels(r.KafkaCluster, labelsForEnvoyIngress(r.KafkaCluster.GetName(), eListenerLabelName)),

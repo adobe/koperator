@@ -32,7 +32,6 @@ import (
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/util"
 	"github.com/banzaicloud/koperator/pkg/util/cert"
 )
 
@@ -57,7 +56,7 @@ func createKafkaUser() *v1alpha1.KafkaUser {
 				SignerName: "foo.bar/foobar",
 			},
 			DNSNames:          []string{testDns},
-			ExpirationSeconds: util.Int32Pointer(7200),
+			ExpirationSeconds: new(int32(7200)),
 		},
 	}
 }

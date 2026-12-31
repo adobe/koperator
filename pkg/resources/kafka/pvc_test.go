@@ -289,8 +289,6 @@ func TestReconciler_pvc(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range testCases {
-		test := test
-
 		t.Run(test.testName, func(t *testing.T) {
 			pvc, err := r.pvc(2, 1, test.storageConfig, test.brokerConfig, test.kRaftMode)
 

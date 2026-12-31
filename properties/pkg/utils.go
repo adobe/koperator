@@ -17,8 +17,6 @@ package properties
 import (
 	"bufio"
 	"io"
-	"log"
-	"os"
 	"strings"
 
 	"emperror.dev/errors"
@@ -54,7 +52,7 @@ func UnEscapeSeparators(s string) string {
 	// Iterate over the original string to find separator characters
 	for idx, c := range orig {
 		// Set previous index by making sure that it's value is inbound
-		prevIdx := Max(idx-1, 0)
+		prevIdx := max(idx-1, 0)
 		// Iterate over the separator characters.
 		for _, sp := range Separators {
 			// If there is a separator match and the previous is an escape character
@@ -97,7 +95,7 @@ func EscapeSeparators(s string) string {
 	// Iterate over the original string to find separator characters
 	for idx, c := range orig {
 		// Set previous index by making sure that it's value is inbound
-		prevIdx := Max(idx-1, 0)
+		prevIdx := max(idx-1, 0)
 		// Iterate over the separator characters
 		for _, sp := range Separators {
 			// If there is a separator match and the previous is not an escape character
@@ -141,7 +139,7 @@ func GetSeparator(s string) (string, int, error) {
 	// Iterate over the input string
 	for idx, c := range r {
 		// Avoid out of bound access
-		prevIdx := Max(idx-1, 0)
+		prevIdx := max(idx-1, 0)
 		// Iterate over the list of separators
 		for _, sp := range Separators {
 			// If the current character is a separator and it is not escaped
@@ -209,8 +207,8 @@ func (l *Loader) parse() (*Properties, error) {
 		}
 
 		// Check for multiline property by looking for \ as the last character escaping the new line.
-		if strings.HasSuffix(line, "\\") {
-			if _, err := property.WriteString(strings.TrimSuffix(line, "\\")); err != nil {
+		if before, ok := strings.CutSuffix(line, "\\"); ok {
+			if _, err := property.WriteString(before); err != nil {
 				return nil, err
 			}
 			continue
@@ -243,31 +241,6 @@ func NewLoader() *Loader {
 func NewFromString(s string) (*Properties, error) {
 	l := NewLoader()
 	return l.Load(strings.NewReader(s))
-}
-
-// NewFromFile returns a Properties object containing the data gathered
-// by parsing the file on the given filesystem path.
-func NewFromFile(path string) (*Properties, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY, os.ModePerm)
-	if err != nil {
-		return nil, errors.NewWithDetails("properties: cannot open file", "file", path)
-	}
-	defer func() {
-		if err = file.Close(); err != nil {
-			log.Fatal(err)
-		}
-	}()
-
-	l := NewLoader()
-	return l.Load(file)
-}
-
-// Max returns the larger of x or y.
-func Max(x, y int) int {
-	if x < y {
-		return y
-	}
-	return x
 }
 
 // Return a new Property by parsing prop string and including the provided comment string.

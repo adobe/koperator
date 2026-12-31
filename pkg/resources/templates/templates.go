@@ -21,7 +21,6 @@ import (
 	apiutil "github.com/banzaicloud/koperator/api/util"
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 // ObjectMeta returns a metav1.ObjectMeta object with labels, ownerReference and name
@@ -36,8 +35,8 @@ func ObjectMeta(name string, labels map[string]string, cluster *v1beta1.KafkaClu
 				Kind:               cluster.Kind,
 				Name:               cluster.Name,
 				UID:                cluster.UID,
-				Controller:         util.BoolPointer(true),
-				BlockOwnerDeletion: util.BoolPointer(true),
+				Controller:         new(true),
+				BlockOwnerDeletion: new(true),
 			},
 		},
 	}
@@ -54,8 +53,8 @@ func ObjectMetaWithKafkaUserOwnerAndWithoutLabels(name string, user *v1alpha1.Ka
 				Kind:               user.Kind,
 				Name:               user.Name,
 				UID:                user.UID,
-				Controller:         util.BoolPointer(true),
-				BlockOwnerDeletion: util.BoolPointer(true),
+				Controller:         new(true),
+				BlockOwnerDeletion: new(true),
 			},
 		},
 	}
@@ -86,8 +85,8 @@ func ObjectMetaWithGeneratedName(
 				Kind:               cluster.Kind,
 				Name:               cluster.Name,
 				UID:                cluster.UID,
-				Controller:         util.BoolPointer(true),
-				BlockOwnerDeletion: util.BoolPointer(true),
+				Controller:         new(true),
+				BlockOwnerDeletion: new(true),
 			},
 		},
 	}

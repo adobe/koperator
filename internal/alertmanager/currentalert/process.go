@@ -206,7 +206,7 @@ func addPvc(log logr.Logger, alertLabels model.LabelSet, alertAnnotations model.
 	var storageClassName *string
 
 	if alertAnnotations["storageClass"] != "" {
-		storageClassName = util.StringPointer(string(alertAnnotations["storageClass"]))
+		storageClassName = new(string(alertAnnotations["storageClass"]))
 	}
 
 	pvc, err := getPvc(string(alertLabels["persistentvolumeclaim"]), string(alertLabels["namespace"]), client)
@@ -403,7 +403,7 @@ func upScale(log logr.Logger, labels model.LabelSet, annotations model.LabelSet,
 	} else {
 		var storageClassName *string
 		if annotations["storageClass"] != "" {
-			storageClassName = util.StringPointer(string(annotations["storageClass"]))
+			storageClassName = new(string(annotations["storageClass"]))
 		}
 
 		var brokerAnnotations map[string]string

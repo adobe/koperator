@@ -341,7 +341,7 @@ func expectCruiseControlDeployment(ctx context.Context, kafkaCluster *v1beta1.Ka
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf("%s-cruisecontrol-config", kafkaCluster.Name)},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		},
@@ -350,7 +350,7 @@ func expectCruiseControlDeployment(ctx context.Context, kafkaCluster *v1beta1.Ka
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf("%s-cc-jmx-exporter", kafkaCluster.Name)},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		},
@@ -363,8 +363,8 @@ func expectCruiseControlDeployment(ctx context.Context, kafkaCluster *v1beta1.Ka
 	))
 
 	// Check if the securityContext values are propagated correctly
-	Expect(deployment.Spec.Template.Spec.SecurityContext.RunAsNonRoot).To(Equal(util.BoolPointer(false)))
-	Expect(container.SecurityContext.Privileged).To(Equal(util.BoolPointer(true)))
+	Expect(deployment.Spec.Template.Spec.SecurityContext.RunAsNonRoot).To(Equal(new(false)))
+	Expect(container.SecurityContext.Privileged).To(Equal(new(true)))
 
 	// Check config checksum annotations
 	configMap := &corev1.ConfigMap{}

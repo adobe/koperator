@@ -19,6 +19,8 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"k8s.io/apimachinery/pkg/util/intstr"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,7 +64,7 @@ func (r *Reconciler) deployment(podAnnotations map[string]string) runtime.Object
 			Selector: &metav1.LabelSelector{
 				MatchLabels: ccLabelSelector(r.KafkaCluster.Name),
 			},
-			Replicas: util.Int32Pointer(1),
+			Replicas: new(int32(1)),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      templates.ObjectMetaLabels(r.KafkaCluster, ccLabelSelector(r.KafkaCluster.Name)),
@@ -75,7 +77,7 @@ func (r *Reconciler) deployment(podAnnotations map[string]string) runtime.Object
 					Tolerations:                   r.KafkaCluster.Spec.CruiseControlConfig.GetTolerations(),
 					NodeSelector:                  r.KafkaCluster.Spec.CruiseControlConfig.GetNodeSelector(),
 					Affinity:                      r.KafkaCluster.Spec.CruiseControlConfig.GetAffinity(),
-					TerminationGracePeriodSeconds: util.Int64Pointer(30),
+					TerminationGracePeriodSeconds: new(int64(30)),
 					InitContainers: append(initContainers, []corev1.Container{
 						{
 							Name:    "jmx-exporter",
@@ -130,7 +132,7 @@ fi`},
 							ReadinessProbe: &corev1.Probe{
 								ProbeHandler: corev1.ProbeHandler{
 									TCPSocket: &corev1.TCPSocketAction{
-										Port: *util.IntstrPointer(8090),
+										Port: intstr.FromInt32(8090),
 									},
 								},
 								TimeoutSeconds:      int32(1),
@@ -157,7 +159,7 @@ fi`},
 							VolumeSource: corev1.VolumeSource{
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(configAndVolumeNameTemplate, r.KafkaCluster.Name)},
-									DefaultMode:          util.Int32Pointer(0644),
+									DefaultMode:          new(int32(0644)),
 								},
 							},
 						},
@@ -166,7 +168,7 @@ fi`},
 							VolumeSource: corev1.VolumeSource{
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(monitoring.CruiseControlJmxTemplate, r.KafkaCluster.Name)},
-									DefaultMode:          util.Int32Pointer(0644),
+									DefaultMode:          new(int32(0644)),
 								},
 							},
 						},
@@ -219,7 +221,7 @@ func generateVolumesForSSL(cluster *v1beta1.KafkaCluster) []corev1.Volume {
 			VolumeSource: corev1.VolumeSource{
 				Secret: &corev1.SecretVolumeSource{
 					SecretName:  secretName,
-					DefaultMode: util.Int32Pointer(0644),
+					DefaultMode: new(int32(0644)),
 				},
 			},
 		},

@@ -432,7 +432,7 @@ func getScaleMock2() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompletedWithError,
@@ -444,7 +444,7 @@ func getScaleMock2() *mocks.MockCruiseControlScaler {
 			MonitorReady:  true,
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
-	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskActive,
@@ -455,7 +455,7 @@ func getScaleMock1() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompleted,
@@ -467,7 +467,7 @@ func getScaleMock1() *mocks.MockCruiseControlScaler {
 			MonitorReady:  true,
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
-	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskActive,
@@ -479,11 +479,11 @@ func getScaleMock3() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompletedWithError,
-	}), scaleResultPointer(scale.Result{
+	}), new(scale.Result{
 		TaskID:    "2",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompleted,
@@ -495,12 +495,12 @@ func getScaleMock3() *mocks.MockCruiseControlScaler {
 			MonitorReady:  true,
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
-	scaleMock.EXPECT().RemoveBrokersWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().RemoveBrokersWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskActive,
 	}), nil).AnyTimes()
-	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "2",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskActive,
@@ -513,11 +513,11 @@ func getScaleMock4() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "1",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompleted,
-	}), scaleResultPointer(scale.Result{
+	}), new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompletedWithError,
@@ -529,7 +529,7 @@ func getScaleMock4() *mocks.MockCruiseControlScaler {
 			MonitorReady:  true,
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
-	scaleMock.EXPECT().RemoveBrokersWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().RemoveBrokersWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "1",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskActive,
@@ -541,12 +541,12 @@ func getScaleMock5() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompletedWithError,
 	})}
-	userTaskResult2 := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult2 := []*scale.Result{new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompleted,
@@ -559,7 +559,7 @@ func getScaleMock5() *mocks.MockCruiseControlScaler {
 			MonitorReady:  true,
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
-	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().AddBrokersWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskActive,
@@ -571,7 +571,7 @@ func getScaleMock6() *mocks.MockCruiseControlScaler {
 	mockCtrl := gomock.NewController(GinkgoT())
 	scaleMock := mocks.NewMockCruiseControlScaler(mockCtrl)
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompletedWithError,
@@ -583,13 +583,13 @@ func getScaleMock6() *mocks.MockCruiseControlScaler {
 			MonitorReady:  true,
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
-	scaleMock.EXPECT().RebalanceWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().RebalanceWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "12346",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompleted,
 	}), nil).Times(1)
 
-	scaleMock.EXPECT().RemoveDisksWithParams(gomock.Any(), gomock.All()).Return(scaleResultPointer(scale.Result{
+	scaleMock.EXPECT().RemoveDisksWithParams(gomock.Any(), gomock.All()).Return(new(scale.Result{
 		TaskID:    "12345",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompletedWithError,
@@ -621,15 +621,11 @@ func getScaleMock7() *mocks.MockCruiseControlScaler {
 			AnalyzerReady: true,
 		}}, nil).AnyTimes()
 
-	userTaskResult := []*scale.Result{scaleResultPointer(scale.Result{
+	userTaskResult := []*scale.Result{new(scale.Result{
 		TaskID:    "11111",
 		StartedAt: "Sat, 27 Aug 2022 12:22:21 GMT",
 		State:     v1beta1.CruiseControlTaskCompleted,
 	})}
 	scaleMock.EXPECT().UserTasks(gomock.Any(), gomock.Any()).Return(userTaskResult, nil).AnyTimes()
 	return scaleMock
-}
-
-func scaleResultPointer(res scale.Result) *scale.Result {
-	return &res
 }

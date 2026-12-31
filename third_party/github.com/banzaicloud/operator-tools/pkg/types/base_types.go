@@ -15,11 +15,11 @@
 package types
 
 import (
+	"maps"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
-	"github.com/banzaicloud/operator-tools/pkg/utils"
 )
 
 const (
@@ -62,48 +62,6 @@ const (
 	ReconcileStatusPending ReconcileStatus = "Pending"
 )
 
-func (s ReconcileStatus) Stable() bool {
-	return s == ReconcileStatusUnmanaged || s == ReconcileStatusRemoved || s == ReconcileStatusAvailable
-}
-
-func (s ReconcileStatus) Available() bool {
-	return s == ReconcileStatusAvailable || s == ReconcileStatusSucceeded
-}
-
-func (s ReconcileStatus) Failed() bool {
-	return s == ReconcileStatusFailed
-}
-
-func (s ReconcileStatus) Pending() bool {
-	return s == ReconcileStatusReconciling || s == ReconcileStatusPending
-}
-
-// Computes an aggregated state based on component statuses
-func AggregatedState(componentStatuses []ReconcileStatus) ReconcileStatus {
-	overallStatus := ReconcileStatusReconciling
-	statusMap := make(map[ReconcileStatus]bool)
-	hasUnstable := false
-	for _, cs := range componentStatuses {
-		if cs != "" {
-			statusMap[cs] = true
-		}
-		if cs != "" && !cs.Stable() {
-			hasUnstable = true
-		}
-	}
-
-	if statusMap[ReconcileStatusFailed] {
-		overallStatus = ReconcileStatusFailed
-	} else if statusMap[ReconcileStatusReconciling] {
-		overallStatus = ReconcileStatusReconciling
-	}
-
-	if !hasUnstable {
-		overallStatus = ReconcileStatusSucceeded
-	}
-	return overallStatus
-}
-
 // +kubebuilder:object:generate=true
 
 // EnabledComponent implements the "enabled component" pattern
@@ -111,21 +69,6 @@ func AggregatedState(componentStatuses []ReconcileStatus) ReconcileStatus {
 // NOTE: Don't forget to annotate the embedded field with `json:",inline"` tag for controller-gen
 type EnabledComponent struct {
 	Enabled *bool `json:"enabled,omitempty"`
-}
-
-// IsDisabled returns true iff the component is explicitly disabled
-func (ec EnabledComponent) IsDisabled() bool {
-	return ec.Enabled != nil && !*ec.Enabled
-}
-
-// IsEnabled returns true iff the component is explicitly enabled
-func (ec EnabledComponent) IsEnabled() bool {
-	return utils.PointerToBool(ec.Enabled)
-}
-
-// IsSkipped returns true iff the component is neither enabled nor disabled explicitly
-func (ec EnabledComponent) IsSkipped() bool {
-	return ec.Enabled == nil
 }
 
 // +kubebuilder:object:generate=true
@@ -145,17 +88,13 @@ func (base *MetaBase) Merge(meta metav1.ObjectMeta) metav1.ObjectMeta {
 		if meta.Annotations == nil {
 			meta.Annotations = make(map[string]string)
 		}
-		for key, val := range base.Annotations {
-			meta.Annotations[key] = val
-		}
+		maps.Copy(meta.Annotations, base.Annotations)
 	}
 	if len(base.Labels) > 0 {
 		if meta.Labels == nil {
 			meta.Labels = make(map[string]string)
 		}
-		for key, val := range base.Labels {
-			meta.Labels[key] = val
-		}
+		maps.Copy(meta.Labels, base.Labels)
 	}
 	return meta
 }
@@ -307,19 +246,6 @@ type DeploymentBase struct {
 	Spec      *DeploymentSpecBase `json:"spec,omitempty"`
 }
 
-func (base *DeploymentBase) Override(deployment appsv1.Deployment) appsv1.Deployment {
-	if base == nil {
-		return deployment
-	}
-	if base.MetaBase != nil {
-		deployment.ObjectMeta = base.Merge(deployment.ObjectMeta)
-	}
-	if base.Spec != nil {
-		deployment.Spec = base.Spec.Override(deployment.Spec)
-	}
-	return deployment
-}
-
 // +kubebuilder:object:generate=true
 
 // Deprecated
@@ -411,19 +337,6 @@ type DaemonSetBase struct {
 	Spec      *DaemonSetSpecBase `json:"spec,omitempty"`
 }
 
-func (base *DaemonSetBase) Override(daemonset appsv1.DaemonSet) appsv1.DaemonSet {
-	if base == nil {
-		return daemonset
-	}
-	if base.MetaBase != nil {
-		daemonset.ObjectMeta = base.Merge(daemonset.ObjectMeta)
-	}
-	if base.Spec != nil {
-		daemonset.Spec = base.Spec.Override(daemonset.Spec)
-	}
-	return daemonset
-}
-
 // +kubebuilder:object:generate=true
 
 // Deprecated
@@ -434,26 +347,6 @@ type DaemonSetSpecBase struct {
 	MinReadySeconds      int32                           `json:"minReadySeconds,omitempty"`
 	RevisionHistoryLimit *int32                          `json:"revisionHistoryLimit,omitempty"`
 	Template             *PodTemplateBase                `json:"template,omitempty"`
-}
-
-func (base *DaemonSetSpecBase) Override(spec appsv1.DaemonSetSpec) appsv1.DaemonSetSpec {
-	if base == nil {
-		return spec
-	}
-	spec.Selector = mergeSelectors(base.Selector, spec.Selector)
-	if base.UpdateStrategy != nil {
-		spec.UpdateStrategy = *base.UpdateStrategy
-	}
-	if base.MinReadySeconds != 0 {
-		spec.MinReadySeconds = base.MinReadySeconds
-	}
-	if base.RevisionHistoryLimit != nil {
-		spec.RevisionHistoryLimit = base.RevisionHistoryLimit
-	}
-	if base.Template != nil {
-		spec.Template = base.Template.Override(spec.Template)
-	}
-	return spec
 }
 
 func mergeSelectors(base, spec *metav1.LabelSelector) *metav1.LabelSelector {
@@ -468,9 +361,7 @@ func mergeSelectors(base, spec *metav1.LabelSelector) *metav1.LabelSelector {
 		if spec.MatchLabels == nil {
 			spec.MatchLabels = make(map[string]string)
 		}
-		for k, v := range base.MatchLabels {
-			spec.MatchLabels[k] = v
-		}
+		maps.Copy(spec.MatchLabels, base.MatchLabels)
 	}
 	if base.MatchExpressions != nil {
 		spec.MatchExpressions = append(spec.MatchExpressions, base.MatchExpressions...)

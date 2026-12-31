@@ -24,12 +24,12 @@ import (
 
 func IgnorePDBSelector() CalculateOption {
 	return func(current, modified []byte) ([]byte, []byte, error) {
-		currentResource := map[string]interface{}{}
+		currentResource := map[string]any{}
 		if err := json.Unmarshal(current, &currentResource); err != nil {
 			return []byte{}, []byte{}, errors.Wrap(err, "could not unmarshal byte sequence for current")
 		}
 
-		modifiedResource := map[string]interface{}{}
+		modifiedResource := map[string]any{}
 		if err := json.Unmarshal(modified, &modifiedResource); err != nil {
 			return []byte{}, []byte{}, errors.Wrap(err, "could not unmarshal byte sequence for modified")
 		}
@@ -50,16 +50,16 @@ func IgnorePDBSelector() CalculateOption {
 	}
 }
 
-func isPDB(resource map[string]interface{}) bool {
+func isPDB(resource map[string]any) bool {
 	if av, ok := resource["apiVersion"].(string); ok {
 		return strings.HasPrefix(av, "policy/") && resource["kind"] == "PodDisruptionBudget"
 	}
 	return false
 }
 
-func getPDBSelector(resource map[string]interface{}) interface{} {
+func getPDBSelector(resource map[string]any) any {
 	if spec, ok := resource["spec"]; ok {
-		if spec, ok := spec.(map[string]interface{}); ok {
+		if spec, ok := spec.(map[string]any); ok {
 			if selector, ok := spec["selector"]; ok {
 				return selector
 			}
@@ -68,9 +68,9 @@ func getPDBSelector(resource map[string]interface{}) interface{} {
 	return nil
 }
 
-func deletePDBSelector(resource map[string]interface{}) ([]byte, error) {
+func deletePDBSelector(resource map[string]any) ([]byte, error) {
 	if spec, ok := resource["spec"]; ok {
-		if spec, ok := spec.(map[string]interface{}); ok {
+		if spec, ok := spec.(map[string]any); ok {
 			delete(spec, "selector")
 		}
 	}
