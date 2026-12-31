@@ -181,7 +181,6 @@ func TestTruncatedCommonName(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range testCases {
-		test := test
 		t.Run(test.testName, func(t *testing.T) {
 			get := EnsureValidCommonNameLen(test.commonName)
 

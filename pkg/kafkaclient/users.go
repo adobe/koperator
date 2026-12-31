@@ -182,7 +182,7 @@ func aclDeleteFilters(acls []string) ([]kmsg.DeleteACLsRequestFilter, error) {
 		}
 		filters = append(filters, kmsg.DeleteACLsRequestFilter{
 			ResourceType: resourceType, ResourceName: &fields[4], ResourcePatternType: patternType,
-			Principal: &fields[1], Host: kmsg.StringPtr("*"), Operation: operation, PermissionType: kmsg.ACLPermissionTypeAllow,
+			Principal: &fields[1], Host: new("*"), Operation: operation, PermissionType: kmsg.ACLPermissionTypeAllow,
 		})
 	}
 	return filters, nil

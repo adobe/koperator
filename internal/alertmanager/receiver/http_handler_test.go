@@ -74,9 +74,9 @@ func TestHTTPReceiverPayloads(t *testing.T) {
 				StartsAt:    now.Add(-time.Hour),
 				EndsAt:      now.Add(time.Hour),
 			}}
-			var payload interface{} = alerts
+			var payload any = alerts
 			if tc.envelope {
-				payload = map[string]interface{}{
+				payload = map[string]any{
 					"version": "4", "receiver": "actions", "status": "firing", "alerts": alerts,
 				}
 			}
@@ -105,9 +105,9 @@ func TestHTTPReceiverPayloads(t *testing.T) {
 			if tc.wantStatus == http.StatusAccepted {
 				require.Contains(t, currentalert.GetCurrentAlerts().ListAlerts(), labels.Fingerprint())
 				alerts[0].EndsAt = now.Add(-time.Minute)
-				var resolved interface{} = alerts
+				var resolved any = alerts
 				if tc.envelope {
-					resolved = map[string]interface{}{"status": "resolved", "alerts": alerts}
+					resolved = map[string]any{"status": "resolved", "alerts": alerts}
 				}
 				body, err := json.Marshal(resolved)
 				require.NoError(t, err)

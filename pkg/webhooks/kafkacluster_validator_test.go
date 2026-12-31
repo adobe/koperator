@@ -28,8 +28,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
-	"github.com/banzaicloud/koperator/pkg/util"
-
 	"github.com/banzaicloud/koperator/api/v1beta1"
 )
 
@@ -288,18 +286,18 @@ func TestCheckExternalListenerStartingPort(t *testing.T) {
 						{
 							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "collides"},
 							ExternalStartingPort: 9097,
-							AnyCastPort:          util.Int32Pointer(9098),
+							AnyCastPort:          new(int32(9098)),
 						},
 						{
 							CommonListenerSpec:   v1beta1.CommonListenerSpec{Name: "node-port"},
 							AccessMethod:         corev1.ServiceTypeNodePort,
 							ExternalStartingPort: 30000,
-							AnyCastPort:          util.Int32Pointer(30001),
+							AnyCastPort:          new(int32(30001)),
 						},
 						{
 							CommonListenerSpec:          v1beta1.CommonListenerSpec{Name: "ignored-setting"},
 							ExternalStartingPort:        19090,
-							IngressControllerTargetPort: util.Int32Pointer(19091),
+							IngressControllerTargetPort: new(int32(19091)),
 						},
 					},
 				},
@@ -379,7 +377,7 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 							AccessMethod:       corev1.ServiceTypeNodePort,
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external1"},
 							// The admin port of Envoy: a collision with LoadBalancer, but Envoy does not serve NodePort.
-							AnyCastPort: util.Int32Pointer(8081),
+							AnyCastPort: new(int32(8081)),
 						},
 						{
 							AccessMethod:       corev1.ServiceTypeNodePort,
@@ -397,17 +395,17 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
 						{
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "valid"},
-							AnyCastPort:        util.Int32Pointer(8080),
+							AnyCastPort:        new(int32(8080)),
 							Config: &v1beta1.Config{IngressConfig: map[string]v1beta1.IngressConfig{
-								"az1": {EnvoyConfig: &v1beta1.EnvoyConfig{HealthCheckPort: util.Int32Pointer(8090)}},
+								"az1": {EnvoyConfig: &v1beta1.EnvoyConfig{HealthCheckPort: new(int32(8090))}},
 							}},
 						},
 						{
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "collides"},
-							AnyCastPort:        util.Int32Pointer(9097),
+							AnyCastPort:        new(int32(9097)),
 							Config: &v1beta1.Config{IngressConfig: map[string]v1beta1.IngressConfig{
 								"az1": {EnvoyConfig: &v1beta1.EnvoyConfig{}},
-								"az2": {EnvoyConfig: &v1beta1.EnvoyConfig{AdminPort: util.Int32Pointer(9097)}},
+								"az2": {EnvoyConfig: &v1beta1.EnvoyConfig{AdminPort: new(int32(9097))}},
 							}},
 						},
 					},
@@ -422,7 +420,7 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 			testName: "invalid config: user-specified envoy admin port collides with default envoy health-check port",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				EnvoyConfig: v1beta1.EnvoyConfig{
-					AdminPort: util.Int32Pointer(8080),
+					AdminPort: new(int32(8080)),
 				},
 			},
 			expected: append(field.ErrorList{},
@@ -434,7 +432,7 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 			testName: "invalid config: default envoy admin port collides with user-specified envoy health-check port",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				EnvoyConfig: v1beta1.EnvoyConfig{
-					HealthCheckPort: util.Int32Pointer(8081),
+					HealthCheckPort: new(int32(8081)),
 				},
 			},
 			expected: append(field.ErrorList{},
@@ -446,17 +444,17 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 			testName: "invalid config: user-specified anyCastPort collided with user-specified envoy admin port and default health-check port",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				EnvoyConfig: v1beta1.EnvoyConfig{
-					AdminPort: util.Int32Pointer(29000),
+					AdminPort: new(int32(29000)),
 				},
 				ListenersConfig: v1beta1.ListenersConfig{
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
 						{
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external1"},
-							AnyCastPort:        util.Int32Pointer(29000),
+							AnyCastPort:        new(int32(29000)),
 						},
 						{
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external2"},
-							AnyCastPort:        util.Int32Pointer(8080),
+							AnyCastPort:        new(int32(8080)),
 						},
 					},
 				},
@@ -473,17 +471,17 @@ func TestCheckTargetPortsCollisionForEnvoy(t *testing.T) {
 			testName: "invalid config: user-specified anyCastPort collided with default envoy admin port and user-specified health-check port",
 			kafkaClusterSpec: v1beta1.KafkaClusterSpec{
 				EnvoyConfig: v1beta1.EnvoyConfig{
-					HealthCheckPort: util.Int32Pointer(19090),
+					HealthCheckPort: new(int32(19090)),
 				},
 				ListenersConfig: v1beta1.ListenersConfig{
 					ExternalListeners: []v1beta1.ExternalListenerConfig{
 						{
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external1"},
-							AnyCastPort:        util.Int32Pointer(19090),
+							AnyCastPort:        new(int32(19090)),
 						},
 						{
 							CommonListenerSpec: v1beta1.CommonListenerSpec{Name: "test-external2"},
-							AnyCastPort:        util.Int32Pointer(8081),
+							AnyCastPort:        new(int32(8081)),
 						},
 					},
 				},

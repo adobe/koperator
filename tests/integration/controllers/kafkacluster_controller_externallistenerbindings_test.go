@@ -33,7 +33,6 @@ import (
 func expectDefaultBrokerSettingsForExternalListenerBinding(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, randomGenTestNumber uint64) {
 	// Check Brokers
 	for _, broker := range kafkaCluster.Spec.Brokers {
-		broker := broker
 		// expect ConfigMap
 		configMap := corev1.ConfigMap{}
 		Eventually(ctx, func() error {

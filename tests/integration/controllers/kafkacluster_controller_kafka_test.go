@@ -32,7 +32,6 @@ import (
 	"github.com/banzaicloud/koperator/api/assets"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/resources/monitoring"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 func expectKafka(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster, randomGenTestNumber uint64) {
@@ -130,7 +129,7 @@ func expectKafkaPDBZK(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster) {
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
 	Expect(pdb.Labels).To(Not(HaveKey(v1beta1.IsBrokerNodeKey)))
-	Expect(pdb.Spec.MinAvailable).To(Equal(util.IntstrPointer(3)))
+	Expect(pdb.Spec.MinAvailable).To(Equal(new(intstr.FromInt32(3))))
 	Expect(pdb.Spec.Selector).NotTo(BeNil())
 	Expect(pdb.Spec.Selector.MatchLabels).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(pdb.Spec.Selector.MatchLabels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
@@ -176,7 +175,7 @@ func expectKafkaPDBKraft(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.IsBrokerNodeKey, "true"))
-	Expect(pdb.Spec.MinAvailable).To(Equal(util.IntstrPointer(2)))
+	Expect(pdb.Spec.MinAvailable).To(Equal(new(intstr.FromInt32(2))))
 	Expect(pdb.Spec.Selector).NotTo(BeNil())
 	Expect(pdb.Spec.Selector.MatchLabels).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(pdb.Spec.Selector.MatchLabels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
@@ -193,7 +192,7 @@ func expectKafkaPDBKraft(ctx context.Context, kafkaCluster *v1beta1.KafkaCluster
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
 	Expect(pdb.Labels).To(HaveKeyWithValue(v1beta1.IsControllerNodeKey, "true"))
-	Expect(pdb.Spec.MinAvailable).To(Equal(util.IntstrPointer(1)))
+	Expect(pdb.Spec.MinAvailable).To(Equal(new(intstr.FromInt32(1))))
 	Expect(pdb.Spec.Selector).NotTo(BeNil())
 	Expect(pdb.Spec.Selector.MatchLabels).To(HaveKeyWithValue(v1beta1.AppLabelKey, "kafka"))
 	Expect(pdb.Spec.Selector.MatchLabels).To(HaveKeyWithValue(v1beta1.KafkaCRLabelKey, kafkaCluster.Name))
@@ -552,7 +551,7 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf("%s-config-%d", kafkaCluster.Name, broker.Id)},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		}))
@@ -586,7 +585,7 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 			Name: "kafka-data-1",
 			VolumeSource: corev1.VolumeSource{
 				EmptyDir: &corev1.EmptyDirVolumeSource{
-					SizeLimit: util.QuantityPointer(resource.MustParse("100Mi")),
+					SizeLimit: new(resource.MustParse("100Mi")),
 				},
 			},
 		}),
@@ -597,7 +596,7 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: fmt.Sprintf(monitoring.BrokerJmxTemplate, kafkaCluster.Name)},
-					DefaultMode:          util.Int32Pointer(0644),
+					DefaultMode:          new(int32(0644)),
 				},
 			},
 		}))
@@ -610,11 +609,11 @@ func expectKafkaBrokerPod(ctx context.Context, kafkaCluster *v1beta1.KafkaCluste
 		}))
 
 	Expect(pod.Spec.RestartPolicy).To(Equal(corev1.RestartPolicyNever))
-	Expect(pod.Spec.TerminationGracePeriodSeconds).To(Equal(util.Int64Pointer(120)))
+	Expect(pod.Spec.TerminationGracePeriodSeconds).To(Equal(new(int64(120))))
 
 	// Check if the securityContext values are propagated correctly
-	Expect(pod.Spec.SecurityContext.RunAsNonRoot).To(Equal(util.BoolPointer(false)))
-	Expect(container.SecurityContext.Privileged).To(Equal(util.BoolPointer(true)))
+	Expect(pod.Spec.SecurityContext.RunAsNonRoot).To(Equal(new(false)))
+	Expect(container.SecurityContext.Privileged).To(Equal(new(true)))
 
 	// expect some other fields
 }

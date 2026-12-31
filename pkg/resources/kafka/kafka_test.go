@@ -497,8 +497,6 @@ func TestGetBrokersWithPendingOrRunningCCTask(t *testing.T) {
 	//t.Parallel()
 
 	for _, test := range testCases {
-		test := test
-
 		t.Run(test.testName, func(t *testing.T) {
 			actual := GetBrokersWithPendingOrRunningCCTask(&test.kafkaCluster)
 
@@ -984,8 +982,6 @@ func TestReorderBrokers(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range testCases {
-		test := test
-
 		t.Run(test.testName, func(t *testing.T) {
 			g := gomega.NewWithT(t)
 
@@ -1366,7 +1362,6 @@ func TestGetServerPasswordKeysAndUsers(t *testing.T) { //nolint funlen
 	mockCtrl := gomock.NewController(t)
 
 	for _, test := range testCases {
-		test := test
 		t.Run(test.testName, func(t *testing.T) {
 			mockClient := mocks.NewMockClient(mockCtrl)
 			r := Reconciler{
@@ -2307,7 +2302,6 @@ func TestBrokerNeedsVersionUpdate(t *testing.T) {
 	}
 
 	for _, test := range testCases {
-		test := test
 		t.Run(test.testName, func(t *testing.T) {
 			t.Parallel()
 			r := Reconciler{

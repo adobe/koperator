@@ -978,7 +978,7 @@ func TestKafkaClusterRateLimiterCapsFailureBackoff(t *testing.T) {
 	require.Equal(t, 5*time.Millisecond, limiter.When(req))
 
 	var max time.Duration
-	for i := 0; i < 32; i++ {
+	for range 32 {
 		if d := limiter.When(req); d > max {
 			max = d
 		}

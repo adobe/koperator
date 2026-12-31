@@ -158,7 +158,7 @@ func (helmDescriptor *helmDescriptor) installHelmChart(kubectlOptions k8s.Kubect
 			return errors.WrapIfWithDetails(err, "reading local chart YAML failed", "path", chartYAMLPath)
 		}
 
-		var chartYAML map[string]interface{}
+		var chartYAML map[string]any
 		err = yaml.Unmarshal(chartYAMLBytes, &chartYAML)
 		if err != nil {
 			return errors.WrapIfWithDetails(
@@ -401,8 +401,8 @@ func (helmRelease *HelmRelease) chartNameAndVersion() (string, string) {
 // chartNameForComparison returns the chart name to compare with the installed release.
 // For OCI refs (oci://host/path/chart-name), Helm reports only the last segment as the chart name.
 func chartNameForComparison(descriptorChartName string) string {
-	if strings.HasPrefix(descriptorChartName, "oci://") {
-		path := strings.TrimPrefix(descriptorChartName, "oci://")
+	if after, ok := strings.CutPrefix(descriptorChartName, "oci://"); ok {
+		path := after
 		if i := strings.LastIndex(path, "/"); i >= 0 && i+1 < len(path) {
 			return path[i+1:]
 		}

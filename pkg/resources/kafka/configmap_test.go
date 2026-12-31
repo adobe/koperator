@@ -660,8 +660,6 @@ zookeeper.connect=example.zk:2181/`,
 	mockCtrl := gomock.NewController(t)
 
 	for _, test := range tests {
-		test := test
-
 		if test.zkAddresses == nil {
 			test.zkAddresses = []string{"example.zk:2181"}
 		}
@@ -1237,8 +1235,6 @@ process.roles=controller
 	mockClient.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
 	for _, test := range testCases {
-		test := test
-
 		t.Run(test.testName, func(t *testing.T) {
 			r := Reconciler{
 				Reconciler: resources.Reconciler{

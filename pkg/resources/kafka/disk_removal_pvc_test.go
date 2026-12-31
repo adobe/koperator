@@ -103,7 +103,6 @@ func TestGetCreatedPvcForBroker(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			mockCtrl := gomock.NewController(t)
 			mockClient := mocks.NewMockClient(mockCtrl)

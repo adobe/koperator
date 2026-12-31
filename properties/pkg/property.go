@@ -103,7 +103,7 @@ func (p Property) List() ([]string, error) {
 }
 
 // GetByType returns the value of p Property in the requested PropertyType type.
-func (p Property) GetByType(t PropertyType) (interface{}, error) {
+func (p Property) GetByType(t PropertyType) (any, error) {
 	//nolint:exhaustive
 	switch t {
 	case Int:
@@ -121,7 +121,7 @@ func (p Property) GetByType(t PropertyType) (interface{}, error) {
 	}
 }
 
-func (p *Property) set(k string, v interface{}, c string) error {
+func (p *Property) set(k string, v any, c string) error {
 	p.key = k
 	p.comment = c
 
@@ -147,7 +147,7 @@ func (p *Property) set(k string, v interface{}, c string) error {
 		//nolint:exhaustive
 		switch sliceKind {
 		case reflect.String:
-			slice, ok := vValue.Interface().([]string)
+			slice, ok := reflect.TypeAssert[[]string](vValue)
 			if !ok {
 				return errors.NewWithDetails("properties: cannot load property into string slice", "property", k)
 			}

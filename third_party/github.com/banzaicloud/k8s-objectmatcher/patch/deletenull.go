@@ -74,12 +74,12 @@ func IgnoreMetadataFields(fields ...string) CalculateOption {
 }
 
 func deleteMetadataFields(obj []byte, fields ...string) ([]byte, error) {
-	var objectMap map[string]interface{}
+	var objectMap map[string]any
 	if err := json.Unmarshal(obj, &objectMap); err != nil {
 		return nil, errors.WrapIf(err, "could not unmarshal byte sequence")
 	}
 
-	if metadata, ok := objectMap["metadata"].(map[string]interface{}); ok {
+	if metadata, ok := objectMap["metadata"].(map[string]any); ok {
 		for _, field := range fields {
 			delete(metadata, field)
 		}
@@ -132,8 +132,8 @@ func init() {
 	)
 }
 
-func DeleteNullInJson(jsonBytes []byte) ([]byte, map[string]interface{}, error) {
-	var patchMap map[string]interface{}
+func DeleteNullInJson(jsonBytes []byte) ([]byte, map[string]any, error) {
+	var patchMap map[string]any
 
 	err := json.Unmarshal(jsonBytes, &patchMap)
 	if err != nil {
@@ -153,9 +153,9 @@ func DeleteNullInJson(jsonBytes []byte) ([]byte, map[string]interface{}, error) 
 	return o, filteredMap, err
 }
 
-func deleteNullInObj(m map[string]interface{}) (map[string]interface{}, error) {
+func deleteNullInObj(m map[string]any) (map[string]any, error) {
 	var err error
-	filteredMap := make(map[string]interface{})
+	filteredMap := make(map[string]any)
 
 	for key, val := range m {
 		if val == nil || isZero(reflect.ValueOf(val)) {
@@ -164,7 +164,7 @@ func deleteNullInObj(m map[string]interface{}) (map[string]interface{}, error) {
 		switch typedVal := val.(type) {
 		default:
 			return nil, errors.Errorf("unknown type: %v", reflect.TypeOf(typedVal))
-		case []interface{}:
+		case []any:
 			slice, err := deleteNullInSlice(typedVal)
 			if err != nil {
 				return nil, errors.Errorf("could not delete null values from subslice")
@@ -172,13 +172,13 @@ func deleteNullInObj(m map[string]interface{}) (map[string]interface{}, error) {
 			filteredMap[key] = slice
 		case string, float64, bool, int64, nil:
 			filteredMap[key] = val
-		case map[string]interface{}:
+		case map[string]any:
 			if len(typedVal) == 0 {
 				filteredMap[key] = typedVal
 				continue
 			}
 
-			var filteredSubMap map[string]interface{}
+			var filteredSubMap map[string]any
 			filteredSubMap, err = deleteNullInObj(typedVal)
 			if err != nil {
 				return nil, errors.Wrap(err, "could not delete null values from filtered sub map")
@@ -192,8 +192,8 @@ func deleteNullInObj(m map[string]interface{}) (map[string]interface{}, error) {
 	return filteredMap, nil
 }
 
-func deleteNullInSlice(m []interface{}) ([]interface{}, error) {
-	filteredSlice := make([]interface{}, len(m))
+func deleteNullInSlice(m []any) ([]any, error) {
+	filteredSlice := make([]any, len(m))
 	for key, val := range m {
 		if val == nil {
 			continue
@@ -201,7 +201,7 @@ func deleteNullInSlice(m []interface{}) ([]interface{}, error) {
 		switch typedVal := val.(type) {
 		default:
 			return nil, errors.Errorf("unknown type: %v", reflect.TypeOf(typedVal))
-		case []interface{}:
+		case []any:
 			filteredSubSlice, err := deleteNullInSlice(typedVal)
 			if err != nil {
 				return nil, errors.Errorf("could not delete null values from subslice")
@@ -209,7 +209,7 @@ func deleteNullInSlice(m []interface{}) ([]interface{}, error) {
 			filteredSlice[key] = filteredSubSlice
 		case string, float64, bool, int64, nil:
 			filteredSlice[key] = val
-		case map[string]interface{}:
+		case map[string]any:
 			filteredMap, err := deleteNullInObj(typedVal)
 			if err != nil {
 				return nil, errors.Wrap(err, "could not delete null values from filtered sub map")
@@ -221,7 +221,7 @@ func deleteNullInSlice(m []interface{}) ([]interface{}, error) {
 }
 
 func deleteDataField(obj []byte, fieldName string) ([]byte, error) {
-	var objectMap map[string]interface{}
+	var objectMap map[string]any
 	err := json.Unmarshal(obj, &objectMap)
 	if err != nil {
 		return []byte{}, errors.Wrap(err, "could not unmarshal byte sequence")
@@ -236,7 +236,7 @@ func deleteDataField(obj []byte, fieldName string) ([]byte, error) {
 }
 
 func deleteStatusField(obj []byte) ([]byte, error) {
-	var objectMap map[string]interface{}
+	var objectMap map[string]any
 	err := json.Unmarshal(obj, &objectMap)
 	if err != nil {
 		return []byte{}, errors.Wrap(err, "could not unmarshal byte sequence")
@@ -251,18 +251,18 @@ func deleteStatusField(obj []byte) ([]byte, error) {
 }
 
 func deleteVolumeClaimTemplateFields(obj []byte) ([]byte, error) {
-	resource := map[string]interface{}{}
+	resource := map[string]any{}
 	err := json.Unmarshal(obj, &resource)
 	if err != nil {
 		return []byte{}, errors.Wrap(err, "could not unmarshal byte sequence")
 	}
 
 	if spec, ok := resource["spec"]; ok {
-		if spec, ok := spec.(map[string]interface{}); ok {
+		if spec, ok := spec.(map[string]any); ok {
 			if vcts, ok := spec["volumeClaimTemplates"]; ok {
-				if vcts, ok := vcts.([]interface{}); ok {
+				if vcts, ok := vcts.([]any); ok {
 					for _, vct := range vcts {
-						if vct, ok := vct.(map[string]interface{}); ok {
+						if vct, ok := vct.(map[string]any); ok {
 							vct["kind"] = ""
 							vct["apiVersion"] = ""
 							vct["status"] = map[string]string{
@@ -301,8 +301,8 @@ func isZero(v reflect.Value) bool {
 		return z
 	case reflect.Struct:
 		z := true
-		for i := 0; i < v.NumField(); i++ {
-			z = z && isZero(v.Field(i))
+		for _, field := range v.Fields() {
+			z = z && isZero(field)
 		}
 		return z
 	}

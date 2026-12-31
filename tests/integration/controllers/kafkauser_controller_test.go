@@ -36,7 +36,6 @@ import (
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 var _ = Describe("KafkaTopic", func() {
@@ -107,7 +106,7 @@ var _ = Describe("KafkaTopic", func() {
 						PatternType: v1alpha1.KafkaPatternTypeLiteral,
 					},
 				},
-				CreateCert: util.BoolPointer(false),
+				CreateCert: new(false),
 			},
 		}
 
@@ -173,7 +172,7 @@ var _ = Describe("KafkaTopic", func() {
 				Spec: v1alpha1.KafkaUserSpec{
 					ClusterRef:  v1alpha1.ClusterReference{Namespace: kafkaCluster.Namespace, Name: kafkaClusterCRName},
 					TopicGrants: grants,
-					CreateCert:  util.BoolPointer(false),
+					CreateCert:  new(false),
 				},
 			}
 			Expect(k8sClient.Create(ctx, user)).To(Succeed())

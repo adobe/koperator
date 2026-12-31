@@ -37,7 +37,7 @@ func requireDeployingKafkaTopic(kubectlOptions k8s.KubectlOptions, topicName str
 	ginkgo.It("Deploying KafkaTopic CR", func() {
 		err := applyK8sResourceFromTemplate(kubectlOptions,
 			kafkaTopicTemplate,
-			map[string]interface{}{
+			map[string]any{
 				nameField:      topicName,
 				"TopicName":    topicName,
 				namespaceField: kubectlOptions.Namespace,
@@ -63,7 +63,7 @@ func requireDeleteKafkaUser(kubectlOptions k8s.KubectlOptions, userName string) 
 // requireDeployingKafkaUser creates a KafkaUser resource from a template
 func requireDeployingKafkaUser(kubectlOptions k8s.KubectlOptions, userName string, tlsSecretName string) {
 	ginkgo.It("Deploying KafkaUser CR", func() {
-		templateParameters := map[string]interface{}{
+		templateParameters := map[string]any{
 			nameField:      userName,
 			namespaceField: kubectlOptions.Namespace,
 			"ClusterName":  kafkaClusterName,

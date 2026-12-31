@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -131,7 +132,7 @@ func currentEnvK8sContext() (kubeconfigPath string, kubecontextName string, err 
 		return "", "", errors.WrapIfWithDetails(err, "reading KUBECONFIG file failed", "path", kubeconfigPath)
 	}
 
-	structuredKubeconfig := make(map[string]interface{})
+	structuredKubeconfig := make(map[string]any)
 	err = yaml.Unmarshal(kubeconfigBytes, &structuredKubeconfig)
 	if err != nil {
 		return "", "", errors.WrapIfWithDetails(
@@ -249,13 +250,7 @@ func installK8sCRDs(kubectlOptions k8s.KubectlOptions, crdManifestPaths ...strin
 	for crdIndex, crd := range crds {
 		crdName := crdNames[crdIndex]
 
-		isFound := false
-		for _, clusterCRDName := range clusterCRDNames {
-			if clusterCRDName == crdNamePrefix+crdName {
-				isFound = true
-				break
-			}
-		}
+		isFound := slices.Contains(clusterCRDNames, crdNamePrefix+crdName)
 
 		if isFound {
 			clusterCRD, err := getK8sCRD(kubectlOptions, crdName)
@@ -502,7 +497,7 @@ func applyK8sResourceManifestFromString(kubectlOptions k8s.KubectlOptions, manif
 
 // applyK8sResourceFromTemplate generates manifest from the specified go-template based on values
 // and applies the specified manifest to the provided kubectl context and namespace.
-func applyK8sResourceFromTemplate(kubectlOptions k8s.KubectlOptions, templateFile string, values map[string]interface{}) error {
+func applyK8sResourceFromTemplate(kubectlOptions k8s.KubectlOptions, templateFile string, values map[string]any) error {
 	ginkgo.By(fmt.Sprintf("Generating K8s manifest from template %s", templateFile))
 	var manifest bytes.Buffer
 	rawTemplate, err := os.ReadFile(templateFile)
@@ -869,8 +864,8 @@ func checkAllKafkaPodsInNamespace(kubectlOptions k8s.KubectlOptions, namespace s
 		return err
 	}
 
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	for _, line := range lines {
+	lines := strings.SplitSeq(strings.TrimSpace(output), "\n")
+	for line := range lines {
 		if line == "" {
 			continue
 		}

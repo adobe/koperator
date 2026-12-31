@@ -33,7 +33,6 @@ import (
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/pkg/errorfactory"
-	"github.com/banzaicloud/koperator/pkg/util"
 	certutil "github.com/banzaicloud/koperator/pkg/util/cert"
 	pkicommon "github.com/banzaicloud/koperator/pkg/util/pki"
 )
@@ -287,7 +286,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 	}
 	if _, err := manager.ReconcileUserCertificate(ctx, newMockUser(), clusterDomain); err == nil {
 		t.Error("Expected resource not ready error, got nil")
-	} else if reflect.TypeOf(err) != reflect.TypeOf(errorfactory.ResourceNotReady{}) {
+	} else if reflect.TypeOf(err) != reflect.TypeFor[errorfactory.ResourceNotReady]() {
 		t.Error("Expected resource not ready error, got:", reflect.TypeOf(err))
 	}
 	if err := manager.client.Delete(context.TODO(), newMockUserSecret()); err != nil {
@@ -316,7 +315,7 @@ func TestReconcileUserCertificate(t *testing.T) {
 
 	// Test cert duration
 	user = newMockUser()
-	user.Spec.ExpirationSeconds = util.Int32Pointer(7200)
+	user.Spec.ExpirationSeconds = new(int32(7200))
 
 	if _, err := manager.ReconcileUserCertificate(ctx, user, clusterDomain); err != nil {
 		t.Error("Expected no error, got:", err)

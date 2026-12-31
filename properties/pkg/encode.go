@@ -32,8 +32,8 @@ type Marshaler interface {
 // If v is nil or not a pointer the Marshal returns an error.
 //
 // If v implements the Marshaler interface, Marshal calls the MarshalProperties method.
-func Marshal(v interface{}) (*Properties, error) {
-	marshalerType := reflect.TypeOf((*Marshaler)(nil)).Elem()
+func Marshal(v any) (*Properties, error) {
+	marshalerType := reflect.TypeFor[Marshaler]()
 	vValue := reflect.ValueOf(v)
 
 	if !vValue.IsValid() {
@@ -52,14 +52,14 @@ func Marshal(v interface{}) (*Properties, error) {
 	}
 
 	if vType.Implements(marshalerType) {
-		if u, ok := vValue.Interface().(Marshaler); ok {
+		if u, ok := reflect.TypeAssert[Marshaler](vValue); ok {
 			return u.MarshalProperties()
 		}
 	}
 	return marshal(v)
 }
 
-func marshal(v interface{}) (*Properties, error) {
+func marshal(v any) (*Properties, error) {
 	vValue := reflect.Indirect(reflect.ValueOf(v))
 	vType := vValue.Type()
 

@@ -1645,13 +1645,13 @@ func (r *Reconciler) deleteBrokerPod(log logr.Logger, currentPod *corev1.Pod, de
 }
 
 func (r *Reconciler) isLabelsOnlyPatch(patchBytes []byte) bool {
-	var patchMap map[string]interface{}
+	var patchMap map[string]any
 	if err := json.Unmarshal(patchBytes, &patchMap); err != nil {
 		return false
 	}
 	// Check if the only change is in the metadata.labels field
 	if len(patchMap) == 1 {
-		if metadata, ok := patchMap["metadata"].(map[string]interface{}); ok {
+		if metadata, ok := patchMap["metadata"].(map[string]any); ok {
 			if len(metadata) == 1 {
 				if _, ok := metadata["labels"]; ok {
 					return true

@@ -45,7 +45,7 @@ func TestTopicAdministration(t *testing.T) {
 
 		opts := &CreateTopicOptions{
 			Name: topic, Partitions: 1, ReplicationFactor: 1,
-			Config: map[string]*string{"retention.ms": kmsg.StringPtr("60000")},
+			Config: map[string]*string{"retention.ms": new("60000")},
 		}
 		require.NoError(t, client.CreateTopic(opts))
 		var createErr errorfactory.CreateTopicError
@@ -56,7 +56,7 @@ func TestTopicAdministration(t *testing.T) {
 		require.NotNil(t, detail)
 		require.Equal(t, int32(1), detail.NumPartitions)
 		require.Equal(t, int16(1), detail.ReplicationFactor)
-		require.Equal(t, map[string]*string{"retention.ms": kmsg.StringPtr("60000")}, detail.ConfigEntries)
+		require.Equal(t, map[string]*string{"retention.ms": new("60000")}, detail.ConfigEntries)
 
 		changed, err := client.EnsurePartitionCount(topic, 1)
 		require.NoError(t, err)
@@ -64,13 +64,13 @@ func TestTopicAdministration(t *testing.T) {
 		changed, err = client.EnsurePartitionCount(topic, 2)
 		require.NoError(t, err)
 		require.True(t, changed)
-		require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}))
+		require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{"cleanup.policy": new("compact")}))
 
 		detail, err = client.GetTopic(t.Context(), topic)
 		require.NoError(t, err)
 		require.NotNil(t, detail)
 		require.Equal(t, int32(2), detail.NumPartitions)
-		require.Equal(t, map[string]*string{"cleanup.policy": kmsg.StringPtr("compact")}, detail.ConfigEntries)
+		require.Equal(t, map[string]*string{"cleanup.policy": new("compact")}, detail.ConfigEntries)
 		require.NoError(t, client.EnsureTopicConfig(topic, map[string]*string{}))
 		detail, err = client.GetTopic(t.Context(), topic)
 		require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestEnsurePartitionCountReturnsBrokerRejection(t *testing.T) {
 		resp := req.ResponseKind().(*kmsg.CreatePartitionsResponse)
 		resp.Topics = []kmsg.CreatePartitionsResponseTopic{{
 			Topic: topic, ErrorCode: kerr.TopicAuthorizationFailed.Code,
-			ErrorMessage: kmsg.StringPtr("partition change rejected by broker"),
+			ErrorMessage: new("partition change rejected by broker"),
 		}}
 		return resp, nil, true
 	})
@@ -108,7 +108,7 @@ func TestCreateTopicReturnsBrokerMessage(t *testing.T) {
 		resp := req.ResponseKind().(*kmsg.CreateTopicsResponse)
 		resp.Topics = []kmsg.CreateTopicsResponseTopic{{
 			Topic: topic, ErrorCode: kerr.InvalidConfig.Code,
-			ErrorMessage: kmsg.StringPtr("topic configuration rejected by broker"),
+			ErrorMessage: new("topic configuration rejected by broker"),
 		}}
 		return resp, nil, true
 	})
@@ -129,7 +129,7 @@ func TestTopicMetadataRejection(t *testing.T) {
 				resp := req.ResponseKind().(*kmsg.MetadataResponse)
 				resp.Brokers, resp.ControllerID = []kmsg.MetadataResponseBroker{broker}, broker.NodeID
 				resp.Topics = []kmsg.MetadataResponseTopic{{
-					Topic: kmsg.StringPtr(topic), ErrorCode: kerr.TopicAuthorizationFailed.Code,
+					Topic: new(topic), ErrorCode: kerr.TopicAuthorizationFailed.Code,
 				}}
 				return resp, nil, true
 			}
@@ -166,7 +166,7 @@ func TestEnsureTopicConfigReturnsBrokerRejection(t *testing.T) {
 		}}
 		return resp, nil, true
 	})
-	err := client.EnsureTopicConfig(topic, map[string]*string{"retention.ms": kmsg.StringPtr("invalid")})
+	err := client.EnsureTopicConfig(topic, map[string]*string{"retention.ms": new("invalid")})
 	require.ErrorIs(t, err, kerr.InvalidConfig)
 }
 
@@ -176,7 +176,7 @@ func TestDeleteTopicReturnsBrokerRejectionBeforePolling(t *testing.T) {
 	cluster.ControlKey(int16(kmsg.DeleteTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
 		resp := req.ResponseKind().(*kmsg.DeleteTopicsResponse)
 		resp.Topics = []kmsg.DeleteTopicsResponseTopic{{
-			Topic: kmsg.StringPtr(topic), ErrorCode: kerr.TopicDeletionDisabled.Code,
+			Topic: new(topic), ErrorCode: kerr.TopicDeletionDisabled.Code,
 		}}
 		return resp, nil, true
 	})
@@ -220,7 +220,7 @@ func TestDeleteTopicStopsWaiting(t *testing.T) {
 		require.NoError(t, client.open(t.Context(), kgo.Dialer(dial)))
 		cluster.ControlKey(int16(kmsg.DeleteTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
 			resp := req.ResponseKind().(*kmsg.DeleteTopicsResponse)
-			resp.Topics = []kmsg.DeleteTopicsResponseTopic{{Topic: kmsg.StringPtr(topic)}}
+			resp.Topics = []kmsg.DeleteTopicsResponseTopic{{Topic: new(topic)}}
 			return resp, nil, true
 		})
 		start := time.Now()

@@ -30,7 +30,6 @@ import (
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 var _ = Describe("KafkaTopic", func() {
@@ -122,8 +121,8 @@ var _ = Describe("KafkaTopic", func() {
 				NumPartitions:     17,
 				ReplicationFactor: 19,
 				ConfigEntries: map[string]*string{
-					"key1": util.StringPointer("value1"),
-					"key2": util.StringPointer("value2"),
+					"key1": new("value1"),
+					"key2": new("value2"),
 				},
 			}))
 
@@ -149,7 +148,7 @@ var _ = Describe("KafkaTopic", func() {
 				Partitions:        11,
 				ReplicationFactor: 13,
 				Config: map[string]*string{
-					"key": util.StringPointer("value"),
+					"key": new("value"),
 				},
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -200,8 +199,8 @@ var _ = Describe("KafkaTopic", func() {
 				NumPartitions:     17,
 				ReplicationFactor: 13,
 				ConfigEntries: map[string]*string{
-					"key1": util.StringPointer("value1"),
-					"key2": util.StringPointer("value2"),
+					"key1": new("value1"),
+					"key2": new("value2"),
 				},
 			}))
 

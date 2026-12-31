@@ -15,6 +15,10 @@
 
 package util
 
+import (
+	"maps"
+)
+
 // Well-known label keys/values applied to Kafka resources.
 const (
 	appLabelKey        = "app"
@@ -22,12 +26,12 @@ const (
 	kafkaCRLabelKey    = "kafka_cr"
 )
 
+// CloneMap returns a copy of original. The copy of a nil map is an empty map.
 func CloneMap(original map[string]string) map[string]string {
-	m := make(map[string]string, len(original))
-	for k, v := range original {
-		m[k] = v
+	if original == nil {
+		return map[string]string{}
 	}
-	return m
+	return maps.Clone(original)
 }
 
 // MergeLabels merges two given labels
@@ -35,9 +39,7 @@ func MergeLabels(l ...map[string]string) map[string]string {
 	res := make(map[string]string)
 
 	for _, v := range l {
-		for lKey, lValue := range v {
-			res[lKey] = lValue
-		}
+		maps.Copy(res, v)
 	}
 	return res
 }
@@ -54,14 +56,4 @@ func LabelsForBroker(name string) map[string]string {
 
 func LabelsForController(name string) map[string]string {
 	return map[string]string{"isControllerNode": "true", appLabelKey: kafkaAppLabelValue, kafkaCRLabelKey: name}
-}
-
-// StringSliceContains returns true if list contains s
-func StringSliceContains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

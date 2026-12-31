@@ -85,8 +85,6 @@ func TestDecodePrivateKeyBytes(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range testCases {
-		test := test
-
 		t.Run(test.testName, func(t *testing.T) {
 			key, err := DecodePrivateKeyBytes(test.privKey)
 			if err != nil {

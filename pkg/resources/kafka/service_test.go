@@ -30,7 +30,6 @@ import (
 	"github.com/banzaicloud/koperator/pkg/kafkaclient"
 	"github.com/banzaicloud/koperator/pkg/resources"
 	mocks "github.com/banzaicloud/koperator/pkg/resources/kafka/mocks"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 func TestService(t *testing.T) {
@@ -88,8 +87,8 @@ func TestService(t *testing.T) {
 			Kind:               "",
 			Name:               "kafka",
 			UID:                "",
-			Controller:         util.BoolPointer(true),
-			BlockOwnerDeletion: util.BoolPointer(true),
+			Controller:         new(true),
+			BlockOwnerDeletion: new(true),
 		},
 	}
 

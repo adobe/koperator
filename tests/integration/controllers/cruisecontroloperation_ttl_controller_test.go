@@ -31,7 +31,6 @@ import (
 
 	"github.com/banzaicloud/koperator/api/v1alpha1"
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/util"
 )
 
 const (
@@ -75,7 +74,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	When("there is a finished (completed) operation with TTL", Serial, func() {
 		JustBeforeEach(func(ctx SpecContext) {
 			operation := generateCruiseControlOperation(opName, namespace, kafkaCluster.GetName())
-			operation.Spec.TTLSecondsAfterFinished = util.IntPointer(5)
+			operation.Spec.TTLSecondsAfterFinished = new(5)
 			err := k8sClient.Create(ctx, &operation)
 			Expect(err).NotTo(HaveOccurred())
 
@@ -106,7 +105,7 @@ var _ = Describe("CruiseControlTaskReconciler", func() {
 	When("there is a finished (completedWithError and errorPolicy: ignore) operation with TTL", Serial, func() {
 		JustBeforeEach(func(ctx SpecContext) {
 			operation := generateCruiseControlOperation(opName, namespace, kafkaCluster.GetName())
-			operation.Spec.TTLSecondsAfterFinished = util.IntPointer(5)
+			operation.Spec.TTLSecondsAfterFinished = new(5)
 			operation.Spec.ErrorPolicy = v1alpha1.ErrorPolicyIgnore
 			err := k8sClient.Create(ctx, &operation)
 			Expect(err).NotTo(HaveOccurred())

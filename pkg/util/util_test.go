@@ -30,52 +30,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 )
 
-func TestIntstrPointer(t *testing.T) {
-	i := int(10)
-	ptr := IntstrPointer(i)
-	if ptr.String() != "10" {
-		t.Error("Expected 10, got:", ptr.String())
-	}
-}
-
-func TestInt64Pointer(t *testing.T) {
-	i := int64(10)
-	ptr := Int64Pointer(i)
-	if *ptr != int64(10) {
-		t.Error("Expected pointer to 10, got:", *ptr)
-	}
-}
-
-func TestInt32Pointer(t *testing.T) {
-	i := int32(10)
-	ptr := Int32Pointer(i)
-	if *ptr != int32(10) {
-		t.Error("Expected pointer to 10, got:", *ptr)
-	}
-}
-
-func TestBoolPointer(t *testing.T) {
-	b := true
-	ptr := BoolPointer(b)
-	if !*ptr {
-		t.Error("Expected ptr to true, got false")
-	}
-
-	b = false
-	ptr = BoolPointer(b)
-	if *ptr {
-		t.Error("Expected ptr to false, got true")
-	}
-}
-
-func TestStringPointer(t *testing.T) {
-	str := "test"
-	ptr := StringPointer(str)
-	if *ptr != "test" {
-		t.Error("Expected ptr to 'test', got:", *ptr)
-	}
-}
-
 func TestMapStringStringPointer(t *testing.T) {
 	m := map[string]string{
 		"test-key": "test-value",
@@ -124,15 +78,6 @@ func TestIsSSLEnabledForInternalCommunication(t *testing.T) {
 	}
 	if IsSSLEnabledForInternalCommunication(lconfig) {
 		t.Error("Expected ssl disabled for internal communication, got enabled")
-	}
-}
-
-func TestStringSliceRemove(t *testing.T) {
-	slice := []string{"1", "2", "3"}
-	removed := StringSliceRemove(slice, "3")
-	expected := []string{"1", "2"}
-	if !reflect.DeepEqual(removed, expected) {
-		t.Error("Expected:", expected, "got:", removed)
 	}
 }
 

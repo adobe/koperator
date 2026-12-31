@@ -49,7 +49,7 @@ func newMockCluster() *v1beta1.KafkaCluster {
 func TestGetPKIManager(t *testing.T) {
 	cluster := newMockCluster()
 	mock := GetPKIManager(&mockClient{}, cluster, v1beta1.PKIBackendProvided)
-	if reflect.TypeOf(mock) != reflect.TypeOf(&mockPKIManager{}) {
+	if reflect.TypeOf(mock) != reflect.TypeFor[*mockPKIManager]() {
 		t.Error("Expected mock client got:", reflect.TypeOf(mock))
 	}
 	ctx := context.Background()

@@ -118,7 +118,6 @@ func TestGetPreviousCapacityConfig(t *testing.T) {
 	}
 
 	for _, test := range testCases {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			builder := fake.NewClientBuilder().WithScheme(scheme)
 			if test.includeConfig {
@@ -616,7 +615,6 @@ func TestRemovedBrokerCapacityFromPVCs(t *testing.T) {
 			run:  func(r *Reconciler) error { return r.Reconcile(logr.Discard()) },
 		},
 	} {
-		caller := caller
 		t.Run(caller.name+"/removed broker with two disks and no ConfigMap gets real paths and sizes", func(t *testing.T) {
 			t.Parallel()
 			cluster := newClusterWithRemovedBroker()

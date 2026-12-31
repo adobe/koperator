@@ -74,7 +74,7 @@ func newMock(cluster *v1beta1.KafkaCluster) (*certManager, error) {
 
 func TestNew(t *testing.T) {
 	pkiManager := New(&mockClient{}, newMockCluster())
-	if reflect.TypeOf(pkiManager) != reflect.TypeOf(&certManager{}) {
+	if reflect.TypeOf(pkiManager) != reflect.TypeFor[*certManager]() {
 		t.Error("Expected new certmanager from New, got:", reflect.TypeOf(pkiManager))
 	}
 }

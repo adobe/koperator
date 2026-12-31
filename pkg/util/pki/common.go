@@ -148,7 +148,7 @@ func BrokerUserForCluster(cluster *v1beta1.KafkaCluster, extListenerStatuses map
 	additionalHosts := make([]string, 0, len(extListenerStatuses))
 	for _, listenerStatus := range extListenerStatuses {
 		for _, status := range listenerStatus {
-			host := strings.Split(status.Address, ":")[0]
+			host, _, _ := strings.Cut(status.Address, ":")
 			additionalHosts = append(additionalHosts, host)
 		}
 	}

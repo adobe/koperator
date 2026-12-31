@@ -123,12 +123,12 @@ func (p *Properties) Len() int {
 }
 
 // Add a new Property to Properties with the given name and value.
-func (p *Properties) Set(key string, value interface{}) error {
+func (p *Properties) Set(key string, value any) error {
 	return p.SetWithComment(key, value, "")
 }
 
 // Add a new Property to Properties with the given name and value.
-func (p *Properties) SetWithComment(key string, value interface{}, comment string) error {
+func (p *Properties) SetWithComment(key string, value any, comment string) error {
 	prop := Property{}
 	err := prop.set(key, value, comment)
 	if err != nil {

@@ -63,7 +63,7 @@ func TestGetControllerTLSConfig(t *testing.T) {
 	// Test non-existent controller secret
 	if _, err := manager.GetControllerTLSConfig(t.Context()); err == nil {
 		t.Error("Expected error got nil")
-	} else if reflect.TypeOf(err) != reflect.TypeOf(errorfactory.ResourceNotReady{}) {
+	} else if reflect.TypeOf(err) != reflect.TypeFor[errorfactory.ResourceNotReady]() {
 		t.Error("Expected not ready error, got:", reflect.TypeOf(err))
 	}
 
@@ -73,7 +73,7 @@ func TestGetControllerTLSConfig(t *testing.T) {
 	}
 	if _, err := manager.GetControllerTLSConfig(t.Context()); err == nil {
 		t.Error("Expected error got nil")
-	} else if reflect.TypeOf(err) != reflect.TypeOf(errorfactory.InternalError{}) {
+	} else if reflect.TypeOf(err) != reflect.TypeFor[errorfactory.InternalError]() {
 		t.Error("Expected internal error, got:", reflect.TypeOf(err))
 	}
 }

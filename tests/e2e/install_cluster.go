@@ -87,7 +87,7 @@ func requireCreatingZookeeperCluster(kubectlOptions k8s.KubectlOptions) {
 			ginkgo.By("Deploying the sample ZookeeperCluster")
 			err := applyK8sResourceFromTemplate(kubectlOptions,
 				zookeeperClusterTemplate,
-				map[string]interface{}{
+				map[string]any{
 					nameField:      zookeeperClusterName,
 					namespaceField: kubectlOptions.Namespace,
 					"Replicas":     zookeeperClusterReplicaCount,

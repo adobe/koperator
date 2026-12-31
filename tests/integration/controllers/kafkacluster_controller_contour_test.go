@@ -29,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/banzaicloud/koperator/api/v1beta1"
-	"github.com/banzaicloud/koperator/pkg/util"
 	contourutils "github.com/banzaicloud/koperator/pkg/util/contour"
 	"github.com/banzaicloud/koperator/pkg/util/kafka"
 )
@@ -56,7 +55,7 @@ var _ = Describe("KafkaClusterWithContourIngressController", Label("contour"), f
 		contourListener := kafkaCluster.Spec.ListenersConfig.ExternalListeners[0]
 		contourListener.AccessMethod = corev1.ServiceTypeClusterIP
 		contourListener.ExternalStartingPort = -1
-		contourListener.AnyCastPort = util.Int32Pointer(8443)
+		contourListener.AnyCastPort = new(int32(8443))
 		contourListener.Type = "plaintext"
 		contourListener.Name = "listener1"
 		contourListener.ServiceAnnotations = map[string]string{
