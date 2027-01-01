@@ -17,20 +17,25 @@
 package e2e
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
+	"github.com/twmb/franz-go/pkg/kgo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
@@ -74,7 +79,7 @@ func addEnvoyListener(cluster *v1beta1.KafkaCluster) {
 		ingressConfigs[name] = v1beta1.IngressConfig{
 			IngressServiceSettings: v1beta1.IngressServiceSettings{
 				HostnameOverride: inClusterHostname(envoyServiceName(name)),
-				ServiceType:      corev1.ServiceTypeClusterIP,
+				ServiceType:      corev1.ServiceTypeLoadBalancer,
 			},
 			EnvoyConfig: &v1beta1.EnvoyConfig{BrokerHostnameTemplate: inClusterHostname(envoyBrokerServiceName("%id"))},
 		}
@@ -183,7 +188,77 @@ func requireMessagesThroughEnvoy(kubectlOptions k8s.KubectlOptions, brokerIDs ..
 		}
 	})
 
+	requireMessagesFromOutsideThroughEnvoy(kubectlOptions, brokerIDs...)
+
 	requireDeleteKafkaTopic(kubectlOptions, testExternalTopicName)
+}
+
+// requireMessagesFromOutsideThroughEnvoy is a client outside of the cluster: it runs in the test process and
+// reaches Envoy through its LoadBalancer Services.
+func requireMessagesFromOutsideThroughEnvoy(kubectlOptions k8s.KubectlOptions, brokerIDs ...int32) {
+	ginkgo.It("Producing and consuming a message from outside of the cluster", func(ctx ginkgo.SpecContext) {
+		// The advertised host names resolve only inside the cluster. A real installation has DNS records that lead
+		// from them to the load balancers, here the dialer of the client does that.
+		loadBalancers := map[string]string{}
+		var bootstraps []string
+		for _, name := range envoyIngressConfigs {
+			host := inClusterHostname(envoyServiceName(name))
+			gomega.Eventually(func() (string, error) {
+				service, err := k8s.GetServiceContextE(ginkgo.GinkgoT(), ctx, &kubectlOptions, envoyServiceName(name))
+				if err != nil || len(service.Status.LoadBalancer.Ingress) == 0 {
+					return "", err
+				}
+				loadBalancers[host] = service.Status.LoadBalancer.Ingress[0].IP
+				return loadBalancers[host], nil
+			}, envoyReadyTimeout, 5*time.Second).ShouldNot(gomega.BeEmpty(), "load balancer of %s", name)
+			bootstraps = append(bootstraps, fmt.Sprintf("%s:%d", host, envoyPort))
+		}
+		for _, id := range brokerIDs {
+			host := inClusterHostname(envoyBrokerServiceName(fmt.Sprint(id)))
+			loadBalancers[host] = loadBalancers[inClusterHostname(envoyServiceName(envoyIngressConfigOf(id)))]
+			bootstraps = append(bootstraps, fmt.Sprintf("%s:%d", host, envoyPort))
+		}
+
+		secret, err := k8s.GetSecretContextE(ginkgo.GinkgoT(), ctx, &kubectlOptions, envoyTLSSecretName)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		roots := x509.NewCertPool()
+		gomega.Expect(roots.AppendCertsFromPEM(secret.Data["ca.crt"])).To(gomega.BeTrue())
+		dialer := kgo.Dialer(func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			ip, ok := loadBalancers[host]
+			if !ok {
+				return nil, fmt.Errorf("no load balancer for the advertised host %s", host)
+			}
+			// Envoy chooses the broker by the server name.
+			tlsDialer := &tls.Dialer{Config: &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12}}
+			return tlsDialer.DialContext(ctx, network, net.JoinHostPort(ip, port))
+		})
+
+		message := "from outside " + time.Now().String()
+		producer, err := kgo.NewClient(dialer, kgo.SeedBrokers(bootstraps[0]))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer producer.Close()
+		produceCtx, cancel := context.WithTimeout(ctx, externalProducerTimeout)
+		defer cancel()
+		record := &kgo.Record{Topic: testExternalTopicName, Value: []byte(message)}
+		gomega.Expect(producer.ProduceSync(produceCtx, record).FirstErr()).To(gomega.Succeed())
+
+		for _, bootstrap := range bootstraps {
+			consumer, err := kgo.NewClient(dialer, kgo.SeedBrokers(bootstrap), kgo.ConsumeTopics(testExternalTopicName))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			consumeCtx, cancel := context.WithTimeout(ctx, externalConsumerTimeout)
+			var values []string
+			for !slices.Contains(values, message) && consumeCtx.Err() == nil {
+				consumer.PollFetches(consumeCtx).EachRecord(func(r *kgo.Record) { values = append(values, string(r.Value)) })
+			}
+			cancel()
+			consumer.Close()
+			gomega.Expect(values).To(gomega.ContainElement(message), "through %s", bootstrap)
+		}
+	})
 }
 
 // selfSignedCertificate returns a certificate that is its own CA, and its private key.
