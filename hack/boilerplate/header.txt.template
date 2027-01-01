@@ -1,9 +1,9 @@
-Copyright {{ date "2006" now }} {{ .copyright.owner }}
-Copyright {{ date "2006" now }} {{ .copyright.adobe.notice }}
+Copyright {{ .copyright.owner }}
+Copyright {{ .copyright.adobe.notice }}
 
 {{ .license.content }}
 @-if(.spdx.enabled)
-SPDX-FileCopyrightText: {{ date "2006" now }} {{ .copyright.owner }} <{{ .copyright.contact }}>
+SPDX-FileCopyrightText: {{ .copyright.owner }} <{{ .copyright.contact }}>
 
 SPDX-License-Identifier: {{ .license.id }}
 @-end
