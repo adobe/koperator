@@ -10,9 +10,9 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ### Changed
 
-- (cruisecontrol) The default image is `adobe/cruise-control:3.1.0-adbe-20261231`: it is smaller, and its OpenAPI
+- (cruisecontrol) The default image is `adobe/cruise-control:3.1.0-adbe-20270104`: it is smaller, and its OpenAPI
   document has the right defaults. The brokers copy their metrics reporter from this image, so clusters on the default
-  image restart their brokers at the upgrade (#482).
+  image restart their brokers at the upgrade (#482, #487).
 
 ### Deprecated
 
@@ -21,6 +21,8 @@ For 0.34.0 and older, see the [GitHub Releases page](https://github.com/adobe/ko
 
 ### Fixed
 
+- (cruisecontrol) With the default image, removing a disk can no longer stall for three minutes per partition, when
+  leaders changed shortly before. Cruise Control waited for leader elections that Kafka refused (#487).
 - (ingress) With `removeUnusedIngressResources: true`, the operator looks for unused Envoy and Contour objects after a
   change of the `KafkaCluster` spec and otherwise at most every 12 hours, not at each reconcile. It no longer sends a `delete` for
   each broker without a `NodePort` Service (#478).
