@@ -2,7 +2,7 @@
 
 ARG scala_version=2.13
 #Kafka 4 is kRaft only
-ARG KAFKA_VERSION=4.2.2 # renovate: datasource=github-tags depName=apache/kafka
+ARG KAFKA_VERSION=4.3.2 # renovate: datasource=github-tags depName=apache/kafka
 ARG java_version=25
 ARG java_download_version=${java_version}
 ARG java_download_base_url=https://download.oracle.com/java
