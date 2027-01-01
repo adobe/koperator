@@ -33,6 +33,8 @@ const (
 	requestTimeout = 3 * time.Minute
 	readyTimeout   = 10 * time.Minute
 	taskTimeout    = 10 * time.Minute
+	// Cruise Control uses the same metadata of Kafka for up to 10 seconds, METADATA_TTL in LoadMonitor.java.
+	metadataTTL = 10 * time.Second
 )
 
 // send repeats a request until Cruise Control accepts it. Right after a change of the cluster, Cruise Control
@@ -58,6 +60,8 @@ func waitForCruiseControl(ctx context.Context) {
 	}).WithTimeout(readyTimeout).WithPolling(pollInterval).Should(Succeed())
 }
 
+// waitForTask waits until a task is done and Cruise Control sees its result. A request that it plans from older
+// metadata can do nothing, and still be reported as completed.
 func waitForTask(ctx context.Context, taskID string) {
 	GinkgoHelper()
 	Eventually(ctx, func(g Gomega) {
@@ -68,6 +72,10 @@ func waitForTask(ctx context.Context, taskID string) {
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(finished).To(BeTrue())
 	}).WithTimeout(taskTimeout).WithPolling(pollInterval).Should(Succeed())
+	select {
+	case <-time.After(metadataTTL):
+	case <-ctx.Done():
+	}
 }
 
 // topicPartitions returns the healthy partitions of a topic.

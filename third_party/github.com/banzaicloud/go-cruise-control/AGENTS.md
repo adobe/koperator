@@ -61,5 +61,6 @@ Read the server source for these, in `cruise-control/src/main/java/com/linkedin/
 - `make integration-test`: starts Kafka and Cruise Control in Docker Compose, and takes several minutes. In CI it runs
   only when this directory or the Cruise Control image changes. A test must wait for the work that it starts and undo
   its changes, because the tests share one cluster and run in random order.
-  Poll after a task: Cruise Control serves the cluster state and load from a cache that lags behind Kafka. To repeat
+  Poll after a task: Cruise Control serves the cluster state and load from a cache that lags behind Kafka.
+  It also plans from metadata that is up to 10 seconds old, so `waitForTask` waits that long. To repeat
   the order of a run, set `GINKGO_SEED` to the `Random Seed` that it printed. CI uses the number of the pull request.
