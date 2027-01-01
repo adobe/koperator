@@ -185,11 +185,6 @@ func (t *TestItem) withGroupVersionResource(gvr *schema.GroupVersionResource) *T
 	return t
 }
 
-func (t *TestItem) withIgnoreVersions(v []string) *TestItem {
-	t.ignoreVersions = v
-	return t
-}
-
 func testMatchOnObject(testItem *TestItem, ignoreField string) error {
 	var existing metav1.Object
 	var err error

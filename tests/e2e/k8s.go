@@ -24,19 +24,16 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"slices"
 	"strings"
 	"text/template"
 	"time"
 
 	"emperror.dev/errors"
 	"github.com/Masterminds/sprig/v3"
-	"github.com/cisco-open/k8s-objectmatcher/patch"
 	"github.com/gruntwork-io/terratest/modules/core/v2/logger"
 	"github.com/gruntwork-io/terratest/modules/core/v2/shell"
 	"github.com/gruntwork-io/terratest/modules/k8s/v2"
 	ginkgo "github.com/onsi/ginkgo/v2"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
@@ -46,10 +43,10 @@ import (
 const (
 	// allowedCRDByteCount is the limitation of the number of bytes a CRD is
 	// allowed to have when being applied by K8s API server/kubectl.
-	allowedCRDByteCount = 262144 //nolint:unused // Note: this const is currently only used in helper functions which are not yet called on so this linter transitively fails for this const
+	allowedCRDByteCount = 262144
 
 	// crdNamePrefix is the prefix of the CRD names when listed through kubectl.
-	crdNamePrefix = "customresourcedefinition.apiextensions.k8s.io/" //nolint:unused // Note: this const is currently only used in helper functions which are not yet called on so this linter transitively fails for this const
+	crdNamePrefix = "customresourcedefinition.apiextensions.k8s.io/"
 
 	// verboseLoggingEnabled is the string value for enabling verbose logging
 	verboseLoggingEnabled = "true"
@@ -57,7 +54,7 @@ const (
 
 // applyK8sResourceManifests applies the specified manifest to the provided
 // kubectl context and namespace.
-func applyK8sResourceManifest(kubectlOptions k8s.KubectlOptions, manifestPath string) { //nolint:unused // Note: this might come in handy for manual K8s resource operations.
+func applyK8sResourceManifest(kubectlOptions k8s.KubectlOptions, manifestPath string) {
 	ginkgo.By(fmt.Sprintf("Applying k8s manifest %s", manifestPath))
 	k8s.KubectlApplyContext(ginkgo.GinkgoT(), context.Background(), &kubectlOptions, manifestPath)
 }
@@ -81,7 +78,7 @@ func isExistingK8SResource(
 // createOrReplaceK8sResourcesFromManifest creates non-existent Kubernetes
 // resources or replaces existing ones from the specified manifest to the
 // provided kubectl context and namespace.
-func createOrReplaceK8sResourcesFromManifest( //nolint:unused // Note: this might come in handy for manual K8s resource operations such as too long CRDs.
+func createOrReplaceK8sResourcesFromManifest(
 	kubectlOptions k8s.KubectlOptions,
 	resourceKind string,
 	resourceName string,
@@ -154,30 +151,6 @@ func currentEnvK8sContext() (kubeconfigPath string, kubecontextName string, err 
 	return kubeconfigPath, kubecontext, nil
 }
 
-// getK8sCRD queries and returns the CRD of the specified CRD name from the
-// provided Kubernetes context.
-func getK8sCRD(kubectlOptions k8s.KubectlOptions, crdName string) ([]byte, error) { //nolint:unused // Note: this might come in handy for manual CRD operations.
-	if crdName == "" {
-		return nil, errors.Errorf("invalid empty CRD name")
-	}
-
-	ginkgo.By(fmt.Sprintf("Getting CRD %s", crdName))
-	// CRDs are cluster-scoped, so we need to remove the namespace from kubectlOptions
-	clusterScopedOptions := kubectlOptions
-	clusterScopedOptions.Namespace = ""
-	output, err := k8s.RunKubectlAndGetOutputContextE(
-		ginkgo.GinkgoT(),
-		context.Background(),
-		&clusterScopedOptions,
-		[]string{getAction, "crd", outputFlag, "json", crdName}...,
-	)
-	if err != nil {
-		return nil, errors.WrapIfWithDetails(err, "retrieving K8s CRD failed", "crdName", crdName)
-	}
-
-	return []byte(output), nil
-}
-
 // installK8sCRD installs a CRD from the specified path using the provided
 // Kubernetes context. If the CRD is too long, create or replace will be used,
 // otherwise apply is used.
@@ -193,7 +166,7 @@ func getK8sCRD(kubectlOptions k8s.KubectlOptions, crdName string) ([]byte, error
 // size, create is not idempotent, replace is only idempotent if the resources
 // are existing already). Tried dropping the descriptions in the CRDs, but still
 // too large.
-func installK8sCRD(kubectlOptions k8s.KubectlOptions, crd []byte, shouldBeValidated bool) error { //nolint:unused // Note: this might come in handy for manual CRD installations.
+func installK8sCRD(kubectlOptions k8s.KubectlOptions, crd []byte, shouldBeValidated bool) error {
 	tempPath, err := createTempFileFromBytes(crd, "", "", 0)
 	if err != nil {
 		return errors.WrapIf(err, "creating temporary file for CRD failed")
@@ -209,89 +182,6 @@ func installK8sCRD(kubectlOptions k8s.KubectlOptions, crd []byte, shouldBeValida
 		createOrReplaceK8sResourcesFromManifest(kubectlOptions, "crd", object.GetName(), tempPath, shouldBeValidated)
 	default: // Note: regular CRD.
 		applyK8sResourceManifest(kubectlOptions, tempPath)
-	}
-
-	return nil
-}
-
-// installK8sCRDs checks whether the CRDs specified with their manifest paths exist
-// with the same content, installs them if they are missing and errors if it
-// finds mismatching existing CRDs.
-func installK8sCRDs(kubectlOptions k8s.KubectlOptions, crdManifestPaths ...string) error { //nolint:unused // Note: this might come in handy for manual CRD installations.
-	crds, err := k8sResourcesFromManifestPaths(crdManifestPaths...)
-	if err != nil {
-		return errors.WrapIfWithDetails(
-			err,
-			"retrieving CRDs from manifest paths failed",
-			"crdManifestPaths", crdManifestPaths,
-		)
-	}
-
-	crdNames := make([]string, 0, len(crds))
-
-	for _, crd := range crds {
-		object, err := k8sObjectFromResourceManifest(crd)
-		if err != nil {
-			return errors.WrapIfWithDetails(
-				err,
-				"retrieving CRD object from resource manifest failed",
-				"crd", string(crd),
-			)
-		}
-
-		crdNames = append(crdNames, object.GetName())
-	}
-
-	clusterCRDNames, err := listK8sCRDs(kubectlOptions)
-	if err != nil {
-		return errors.WrapIf(err, "listing K8s CRDs failed")
-	}
-
-	for crdIndex, crd := range crds {
-		crdName := crdNames[crdIndex]
-
-		isFound := slices.Contains(clusterCRDNames, crdNamePrefix+crdName)
-
-		if isFound {
-			clusterCRD, err := getK8sCRD(kubectlOptions, crdName)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "retrieving K8s CRD failed", "crdName", crdName)
-			}
-
-			ginkgo.By(fmt.Sprintf("Comparing existing and desired CRD %s", crdName))
-
-			typedClusterCRD := new(apiextensionsv1.CustomResourceDefinition)
-			err = yaml.Unmarshal(clusterCRD, typedClusterCRD)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "parsing K8s CRD failed", "clusterCRD", string(clusterCRD))
-			}
-
-			typedCRD := new(apiextensionsv1.CustomResourceDefinition)
-			err = yaml.Unmarshal(crd, typedCRD)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "parsing CRD failed", "crd", string(crd))
-			}
-
-			patchResult, err := patch.DefaultPatchMaker.Calculate(typedClusterCRD, typedCRD)
-			if err != nil {
-				return errors.WrapIfWithDetails(
-					err,
-					"calculating actual and desired CRD diff failed",
-					"clusterCRD", clusterCRD,
-					"crd", crd,
-				)
-			}
-
-			if !patchResult.IsEmpty() {
-				return errors.NewWithDetails("actual and desired CRDs mismatch", "patch", patchResult.String())
-			}
-		} else {
-			ginkgo.By(fmt.Sprintf("Installing CRD %s", crdName))
-			err := installK8sCRD(kubectlOptions, crd, false)
-			if err != nil {
-				return errors.WrapIfWithDetails(err, "installing CRD failed", "crd", crd)
-			}
-		}
 	}
 
 	return nil
@@ -398,40 +288,6 @@ func kubectlOptionsForCurrentContext() (k8s.KubectlOptions, error) {
 	}
 
 	return kubectlOptions(kubecontextName, kubeconfigPath, ""), nil
-}
-
-// listK8sCRDs lists the available CRDs from the specified kubectl context and
-// namespace optionally filtering for the specified CRD names.
-func listK8sCRDs(kubectlOptions k8s.KubectlOptions, crdNames ...string) ([]string, error) { //nolint:unused // Note: this might come in handy for manual CRD operations.
-	if len(crdNames) == 0 {
-		ginkgo.By("Listing CRDs")
-	} else {
-		ginkgo.By(fmt.Sprintf("Listing CRDs filtered for CRD names %+v", crdNames))
-	}
-
-	// CRDs are cluster-scoped, so we need to remove the namespace from kubectlOptions
-	clusterScopedOptions := kubectlOptions
-	clusterScopedOptions.Namespace = ""
-	args := append([]string{getAction, "crd", outputFlag, nameKey}, crdNames...)
-	output, err := k8s.RunKubectlAndGetOutputContextE(
-		ginkgo.GinkgoT(),
-		context.Background(),
-		&clusterScopedOptions,
-		args...,
-	)
-	if err != nil {
-		return nil, errors.WrapIfWithDetails(err, "listing K8s CRDs failed failed", "crdNames", crdNames)
-	}
-
-	// Trim the trailing newline before splitting so a trailing empty-string
-	// element never leaks into the result (see listK8sResourceKinds), and drop
-	// any warning lines - consistent with the other list helpers.
-	output = strings.TrimRight(output, "\n")
-	if output == "" {
-		return nil, nil
-	}
-
-	return kubectlRemoveWarnings(strings.Split(output, "\n")), nil
 }
 
 // deleteK8sResourceOpts deletes K8s resources based on the kind and name or kind and selector.
