@@ -58,26 +58,3 @@ func testProduceConsumeInternalSSL(tlsSecretName string) bool {
 		requireDeleteKafkaUser(kubectlOptions, kafkaUserName)
 	})
 }
-
-func testProduceConsumeExternal(tlsSecretName string) bool { //nolint:unused // Note: unused linter disabled until External e2e tests are turned on.
-	return ginkgo.When("Externally produce and consume message to/from Kafka cluster", func() {
-		var kubectlOptions k8s.KubectlOptions
-		var err error
-
-		ginkgo.It("Acquiring K8s config and context", func() {
-			kubectlOptions, err = kubectlOptionsForCurrentContext()
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		})
-
-		kubectlOptions.Namespace = koperatorLocalHelmDescriptor.Namespace
-
-		requireDeployingKafkaTopic(kubectlOptions, testExternalTopicName)
-		// requireAvailableExternalKafkaAddress is not necessary now but I think later can be useful
-		// when we need to wait before consuming producing to get LB service ip address and domain resolution
-		// in those cases when externalListener added dynamically.
-		// Currently we dont know much about our testing environment.
-		// requireAvailableExternalKafkaAddress(kubectlOptions, "", kafkaClusterName)
-		requireExternalProducingConsumingMessage(kubectlOptions, testExternalTopicName, tlsSecretName)
-		requireDeleteKafkaTopic(kubectlOptions, testExternalTopicName)
-	})
-}

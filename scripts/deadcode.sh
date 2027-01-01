@@ -18,7 +18,7 @@
 #
 # Each module has its own dependency versions, so one run cannot load them all. A library is also used by the
 # operator, so a function of a library is dead only if the run of the operator and the runs of the library both
-# report it.
+# report it. Nothing imports a test module, so its own run decides.
 set -euo pipefail
 export LC_ALL=C
 
@@ -39,7 +39,6 @@ run() {
 
 run . -filter='^github\.com/banzaicloud/' >"$tmp/operator"
 
-# The e2e tests are not in this list yet.
 grep -vE '^(api|properties|third_party)/' "$tmp/operator" >"$tmp/dead" || true
 
 # <library> <other module that calls it>
@@ -59,6 +58,15 @@ properties
 third_party/github.com/banzaicloud/operator-tools
 third_party/github.com/banzaicloud/k8s-objectmatcher third_party/github.com/banzaicloud/k8s-objectmatcher/tests
 third_party/github.com/banzaicloud/go-cruise-control third_party/github.com/banzaicloud/go-cruise-control/integration_test
+EOF
+
+# <test module> <its import path> <build tags>
+while read -r module path tags; do
+	run "$module" ${tags:+-tags "$tags"} -filter="^${path//./\\.}" | sed "s#^\([^/]\)#$module/\1#" >>"$tmp/dead"
+done <<EOF
+tests/e2e github.com/banzaicloud/koperator/tests/e2e e2e
+third_party/github.com/banzaicloud/k8s-objectmatcher/tests github.com/banzaicloud/k8s-objectmatcher/tests
+third_party/github.com/banzaicloud/go-cruise-control/integration_test github.com/banzaicloud/go-cruise-control/integration_test
 EOF
 
 if [ -s "$tmp/dead" ]; then

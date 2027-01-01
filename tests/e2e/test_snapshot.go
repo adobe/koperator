@@ -33,10 +33,6 @@ type clusterSnapshot struct {
 	resources []metav1.PartialObjectMetadata
 }
 
-func (s *clusterSnapshot) Resources() []metav1.PartialObjectMetadata {
-	return s.resources
-}
-
 // ResourcesAsComparisonType returns a slice of a helper type that makes comparisons easier
 func (s *clusterSnapshot) ResourcesAsComparisonType() []localComparisonPartialObjectMetadataType {
 	var localList []localComparisonPartialObjectMetadataType

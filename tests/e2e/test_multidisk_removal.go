@@ -138,22 +138,6 @@ func testMultiDiskRemoval() bool {
 	})
 }
 
-// brokerConfigMapsLogDirsIncludePath returns true if all broker ConfigMaps have log.dirs that contain the given path.
-func brokerConfigMapsLogDirsIncludePath(kubectlOptions k8s.KubectlOptions, clusterName string, path string) (bool, error) {
-	for _, brokerID := range []int{0, 1, 2} {
-		configMapName := fmt.Sprintf(brokerConfigTemplateFormat, clusterName, brokerID)
-		logDirs, err := getBrokerConfigMapLogDirs(kubectlOptions, configMapName, kubectlOptions.Namespace)
-		if err != nil {
-			return false, err
-		}
-		found := slices.Contains(logDirs, path)
-		if !found {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 // brokerConfigMapsLogDirsExcludePath returns true if all broker ConfigMaps (of the Kafka cluster)
 // have log.dirs that do not contain the given path. Returns error if any required ConfigMap is missing
 // or broker-config data cannot be read.

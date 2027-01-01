@@ -50,39 +50,6 @@ type helmDescriptor struct {
 	LocalCRDTemplateRenderValues map[string]string
 }
 
-// crdPath returns the path of the CRD belonging to the Helm descriptor based on
-// the chart version and local/remote Helm chart.
-func (helmDescriptor *helmDescriptor) crdPath() (string, error) { //nolint:unused // Note: this might come in handy for manual CRD operations such as too long CRDs.
-	if helmDescriptor == nil {
-		return "", errors.Errorf("invalid nil Helm descriptor")
-	}
-
-	if helmDescriptor.IsRemote() {
-		return fmt.Sprintf(
-			helmDescriptor.RemoteCRDPathVersionTemplate,
-			strings.TrimPrefix(helmDescriptor.ChartVersion, "v"),
-		), nil
-	}
-
-	localCRDsBytes := []byte(helm.RenderTemplateContext(
-		ginkgo.GinkgoT(),
-		context.Background(),
-		&helm.Options{
-			SetValues: helmDescriptor.LocalCRDTemplateRenderValues,
-		},
-		helmDescriptor.Repository,
-		helmDescriptor.ReleaseName,
-		[]string{
-			"crds/cruisecontroloperations.yaml",
-			"crds/kafkaclusters.yaml",
-			"crds/kafkatopics.yaml",
-			"crds/kafkausers.yaml",
-		},
-	))
-
-	return createTempFileFromBytes(localCRDsBytes, "", "", 0)
-}
-
 // downloadAndInstallRemoteCRDs downloads CRDs from RemoteCRDPathVersionTemplate and installs them
 func (helmDescriptor *helmDescriptor) downloadAndInstallRemoteCRDs(kubectlOptions k8s.KubectlOptions) error {
 	if helmDescriptor.RemoteCRDPathVersionTemplate == "" {
